@@ -125,7 +125,8 @@ export class SkiaScrollBar extends SkiaLayout implements IScrollBar {
     if (this.AutoHide && !isScrolling) {
       this.hideTimer = window.setTimeout(() => { this.hideTimer = 0; this.hideAbort = new AbortController(); void this.FadeToAsync(0, Math.max(0, this.HideDurationSecs * 1000), undefined, this.hideAbort.signal); }, this.HideDelaySecs * 1000);
     }
-    this.RepaintComposition();
+    // the thumb moved inside this cached bar: the bar's own picture records it again, and every parent above it
+    this.thumb.RepaintComposition();
   }
 
   private CancelHide(): void {

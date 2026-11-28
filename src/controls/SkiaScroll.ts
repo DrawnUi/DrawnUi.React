@@ -6,8 +6,9 @@ import { type IScrollBar, type ScrollBarVisibility, SkiaScrollBar } from "./Skia
 import type { IRefreshIndicator } from "./RefreshIndicator";
 import { type GestureEventProcessingInfo, SKPoint, type SkiaGesturesParameters } from "../core/Gestures";
 import {
-  RubberBandUtils, ScrollFlingAnimator, Spring, SpringWithVelocityAnimator, VelocityAccumulator,
+  type DecelerationTimingParameters, RubberBandUtils, ScrollFlingAnimator, Spring, SpringWithVelocityAnimator, VelocityAccumulator,
 } from "../core/ScrollAnimators";
+import { Easing } from "../core/Easing";
 
 /** DrawnUi ScaledPoint: same point in points and pixels. */
 export interface ScaledPoint { Units: SKPoint; Pixels: SKPoint }
@@ -996,7 +997,7 @@ export class SkiaScroll extends SkiaControl {
   /** DrawnUi StartToFlingFrom + PrepareToFlingAfterInitialized: cut the curve so it stops exactly at the edge. */
   private StartToFlingFrom(animator: ScrollFlingAnimator, from: number, velocity: number, horizontal: boolean): boolean {
     animator.InitializeWithVelocity(from, velocity, 1 - this.DecelerationRatio);
-    const p = animator.Parameters!;
+    const p = animator.Parameters as DecelerationTimingParameters;
     const b = this.ContentOffsetBounds;
     const min = horizontal ? b.Left : b.Top, max = horizontal ? b.Right : b.Bottom;
     const destination = p.Destination;
@@ -1012,7 +1013,8 @@ export class SkiaScroll extends SkiaControl {
   }
 
   /**
-   * One wheel notch = WheelLineSize points, hard-clamped, animated over AutoScrollingSpeedMs. An event moves by its share
+   * One wheel notch = WheelLineSize points, hard-clamped, gliding over ScrollingSpeedMs along SpringOut and never past its
+   * target (as DrawnUi.Net ScrollToY and DrawnUi.Rust Step: the page rests 400 ms after the last notch). An event moves by its share
    * of a notch (Canvas.WheelDeltaPerNotch), so a touchpad's many small events scroll as far as the fingers moved (C#
    * aaa871c3); an event under half a notch moves the content at once (no glide). Events arriving while the previous one is still animating add onto its target, so a fast wheel spin
    * travels N steps instead of restarting from the barely-moved current offset.
@@ -1041,6 +1043,20 @@ export class SkiaScroll extends SkiaControl {
   private static wheelLatch?: { Scroll: SkiaScroll; At: number };
 
   /** It scrolls with the wheel on this axis (a vertical scroll leaves the sideways part of a diagonal swipe to what is around it). */
+  /** The wheel's glide to (x, y): ScrollingSpeedMs along SpringOut, never past the target (C# ScrollToY, Rust Step). */
+  private WheelStepTo(x: number, y: number, horizontal: boolean): void {
+    if (!this.pursuing) this.indexOrder = undefined;
+    this.StopAnimators();
+    const c = this.ClampOffset(x, y, this.ContentOffsetBounds, true);
+    const from = horizontal ? this.offsetX : this.offsetY, to = horizontal ? c.X : c.Y;
+    this.scrollToTargetX = horizontal && to !== from ? to : null;
+    this.scrollToTargetY = !horizontal && to !== from ? to : null;
+    if (to === from) return;
+    const animator = horizontal ? this.animatorFlingX : this.animatorFlingY;
+    animator.InitializeEasedStep(from, to, this.ScrollingSpeedMs / 1000, (t) => Easing.SpringOut.Ease(t));
+    animator.Start();
+  }
+
   private WheelUsable(horizontal?: boolean): boolean {
     return this.RespondsToGestures && this.Orientation !== "Neither" && !(horizontal && this.Orientation === "Vertical");
   }
@@ -1063,7 +1079,8 @@ export class SkiaScroll extends SkiaControl {
     // as a stream and move the content at once, as the browser scrolls a page: easing each one over 600 ms kept the
     // content behind the fingers, a visible delay before it started to move
     const glide = perNotch <= 0 || Math.abs(delta) >= perNotch / 2;
-    this.ScrollTo(x, y, glide ? this.AutoScrollingSpeedMs / 1000 : 0, true);
+    if (glide) this.WheelStepTo(x, y, horizontal);
+    else this.ScrollTo(x, y, 0, true);
     // a restarted glide starts at the event, not at its first frame: a fast trackpad swipe sends a notch-sized event
     // before every frame, and a glide drawn at progress 0 on each of them left the content standing still until the
     // events stopped, then it jumped (DrawnUi.Rust dfe36fe). Never before the last frame, at most one frame back.

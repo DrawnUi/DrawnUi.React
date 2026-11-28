@@ -49,6 +49,13 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.0.4
+
+- **Mouse wheel:** a notch glides its 150 points and the page comes to rest right after the wheel stops, as in DrawnUI for
+  .NET and Rust.
+- **Scroll bars:** the thumb follows the content and shows how much of it is in view while you scroll, also on a
+  custom `SkiaScrollBar` given as a child (`Tag="ScrollBar"`).
+
 ## What's new in 1.0.3
 
 - **FPS label:** shows the frame rate the canvas draws (0 on a still screen); set `ForceRefresh` to keep it drawing.

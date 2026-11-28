@@ -57,11 +57,28 @@ export class DecelerationTimingParameters {
   }
 }
 
+/**
+ * A step from one value to another over a fixed time along an easing, never past its target (DrawnUi.Net ScrollToY's
+ * RangeAnimator with ScrollingEasing, DrawnUi.Rust Step): the wheel's glide.
+ */
+export class EasedStepParameters {
+  constructor(readonly From: number, readonly Destination: number, readonly DurationSecs: number, readonly Ease: (x: number) => number) {}
+  ValueAt(secs: number): number {
+    const t = this.DurationSecs > 0 ? Math.min(1, secs / this.DurationSecs) : 1;
+    const v = this.From + this.Ease(t) * (this.Destination - this.From);
+    return Math.min(Math.max(v, Math.min(this.From, this.Destination)), Math.max(this.From, this.Destination));
+  }
+  VelocityAt(secs: number): number {
+    const h = 0.001, a = this.ValueAt(Math.max(0, secs - h)), b = this.ValueAt(secs + h);
+    return (b - a) / (2 * h);
+  }
+}
+
 /** DrawnUi ScrollFlingAnimator: drives an offset along a deceleration curve; stops when the change rate stalls. */
 export class ScrollFlingAnimator extends SkiaValueAnimator {
   SelfFinished = false;
   ValueThreshold = 0.1;
-  Parameters?: DecelerationTimingParameters;
+  Parameters?: DecelerationTimingParameters | EasedStepParameters;
   CurrentVelocity = 0;
   private lastValue = 0;
   private lastUpdateTime = 0;
@@ -83,6 +100,15 @@ export class ScrollFlingAnimator extends SkiaValueAnimator {
     this.Parameters = DecelerationTimingParameters.ToDestination(position, target, timeSecs, deceleration, 0.001);
     this.Speed = timeSecs;
     this.ValueThreshold = valueThreshold;
+    this.lastValue = position;
+    this.belowThresholdFrames = 0;
+  }
+
+  /** Reaches target exactly at timeSecs along the easing, never past it (the wheel's glide); no early stop. */
+  InitializeEasedStep(position: number, target: number, timeSecs: number, ease: (x: number) => number): void {
+    this.Parameters = new EasedStepParameters(position, target, timeSecs, ease);
+    this.Speed = timeSecs;
+    this.ValueThreshold = 0;
     this.lastValue = position;
     this.belowThresholdFrames = 0;
   }
