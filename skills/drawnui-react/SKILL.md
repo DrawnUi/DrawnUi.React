@@ -115,7 +115,9 @@ createRoot(document.getElementById("root")!).render(
 - `SkiaScroll` extras are JSX children with a `Tag`: `Tag="Header"`, `"Footer"`, `"RefreshIndicator"`,
   `"ScrollBar"`, `"ScrollBarHorizontal"`; everything else is the single `Content`. Header modes: in the flow,
   `HeaderSticky`, `HeaderBehind` + `HeaderParallaxRatio`; `ScrollBarsVisibility`, or `<SkiaScrollBar Tag="ScrollBar" IsDraggable />`
-  for a desktop bar the user can drag (thumb drag, track press; `HideDelaySecs` / `HideDurationSecs` auto-hide); `RefreshEnabled` +
+  for a desktop bar the user can drag (thumb drag, track press). `AutoHide` is on by default: the bar shows while the
+  content scrolls and fades `HideDelaySecs` (1) after it stops, over `HideDurationSecs` (0.25); `AutoHide={false}`
+  keeps it always visible. A grab on a hidden `IsDraggable` bar shows it again at once; hovering does not. `RefreshEnabled` +
   `RefreshCommand`, `SnapToChildren`, `TrackIndexPosition` / `CurrentIndex`.
 - A Fill child inside a `SkiaRow` auto-sizes (C# rule). Use a `SkiaGrid` with `*` columns, or the stack itself.
 - A Column with no width and not Fill (a centered card stack, say) is as wide as its widest child needs, Fill children
@@ -130,6 +132,14 @@ createRoot(document.getElementById("root")!).render(
   `rgb()` / `rgba()`. When app code paints with CanvasKit directly (an offscreen `Surface`, a `Paint`), convert with
   `Super.ParseColor(color)`; never call `CK.parseColorString` (CSS order, reads `#22FFFFFF` as opaque cyan) or build
   `CK.Color(...)` from a DrawnUi string. `#RRGGBBAA` must never surface in app code.
+- Shrinking an image with CanvasKit directly (thumbnails, icon export): use Skia's quality levels, not bicubic alone.
+  `drawImageRectCubic` never reads mipmaps, so a big reduction (1024 to 72) comes out jagged. Build mipmaps once
+  (`img.makeCopyWithDefaultMipmaps()`, then delete the original) and shrink with `drawImageRectOptions(img, src, dst,
+  CK.FilterMode.Linear, CK.MipmapMode.Linear, paint)`; keep cubic (`1/3, 1/3` = Mitchell) for enlarging. On an
+  image decoded or drawn on the CPU, `MipmapMode.Linear` also makes the mipmaps itself (a 512 px pattern of 2 px lines
+  shrunk to 64 px keeps every line, in Node and in WebGL); `MipmapMode.None` and cubic lose such lines.
+- An app icon or any PNG that must have no alpha channel: copy the pixels into `CK.MakeImage` with
+  `alphaType: CK.AlphaType.Opaque` and encode that; the PNG comes out RGB (color type 2).
 - Images (`SkiaImageManager`, as DrawnUi.Net): every control on the same source shares one decoded image
   (`ReuseBitmaps`, on; off, each control gets a copy of its own of the one cached copy). Cached images are fetched
   again after `CacheLongevitySecs` (1800). The cache keeps at most `CacheBudgetMb` megabytes of decoded pixels (128,
@@ -337,6 +347,20 @@ createRoot(document.getElementById("root")!).render(
   what is under it; moves and the wheel pass on. Every such control is skipped by the keyboard and reported disabled,
   also when the value changes later. A scroll or drawer that is off still lets its content take taps. Code can still
   change any of them.
+  A custom control that switches itself off (a `SkiaLayer` subclass used as a button) does what `SkiaButton` does, in
+  two places (same contract as DrawnUi.Net): `override AcceptsInput()` returning false (plus `NotifyAccessibility()`
+  on change) is for keyboard and screen readers only (aria-disabled, no Tab stop); the pointer dispatch never reads
+  it, so its own `Tapped` still fires until `ProcessGestures` starts with
+  `if (off) return this.BlockedGestureResult(args);` (no press, no Tapped, nothing under it reacts; moves and the wheel
+  go on to a scroll behind it). Undo a press in progress when it turns off.
+- 3D raised button with no shader (the add3d gallery's `Button3D`): a `SkiaShape` face (CornerRadius 10, height 40,
+  `BevelType="Bevel"` + `SkiaBevel({ Depth: 1.2, LightColor: "#FFFFFF", ShadowColor: "#000000", Opacity: 0.5 })`,
+  vertical `FillGradient` lighter 20 % / face / darker 10 % at 0, 0.55, 1) inside a `SkiaLayer` 4 pt taller with
+  `UseCache="Image"`; `Shadows`: a hard copy (`Blur 0, Y 4`, face color 45 % darker) = its side, plus a soft one
+  (`Blur 8, Y 7, Opacity 0.35`). Pressed: face `TranslationY = 4`, side shadow `Y = 0`; hover: face 14 % lighter;
+  caption engraved by two offset copies (-1 dark, +1 light). Register a code-built control as a JSX tag with
+  `Registry.Name = Class` + `const Name = "Name" as unknown as FC<DrawnProps<Class>>`; the tag constructs it with no
+  arguments, so everything set from JSX goes through setters.
 - Keyboard: `KeyboardManager.Subscribe(down, char, up?)` (DOM `event.code` names). `SkiaEditor` focuses on tap; a
   hidden textarea feeds IME / soft keyboard / clipboard into the same editing methods. Subscribers see every key,
   also those typed into a page input or sent to a focused button: before acting on a key or calling preventDefault,
