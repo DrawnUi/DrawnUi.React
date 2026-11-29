@@ -51,8 +51,8 @@ DrawnUI is MIT licensed in every language and on every platform: desktop, mobile
 
 ## What's new in 1.1.0
 
-- **Masonry columns follow window width:** with `Split = 0`, a `SkiaMasonry` fits as many columns as its cells'
-  `MinimumWidthRequest` allows and counts them again on every resize; without a minimum width it keeps one column.
+- **Masonry columns follow window width:** with `Split = 0` and a `MinimumColumnWidth`, a `SkiaMasonry` fits as many
+  columns as the width allows and counts them again on every resize, its cells filling their column.
 - **Menus:** menu lines mark keyboard position with their highlight alone, no focus outline around them.
 
 ## What's new in 1.0.4

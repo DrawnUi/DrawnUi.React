@@ -17,8 +17,8 @@ function OpenRepository(): void {
   window.open("https://github.com/DrawnUi/DrawnUi.React", "_blank", "noopener,noreferrer");
 }
 
-/** A card's narrowest width: two columns once the page is 640 points wide inside (the masonry counts them, Split 0). */
-const CARD_MINIMUM_WIDTH = (640 - GAP) / 2;
+/** A column's narrowest width: two columns once the page is 640 points wide inside (the masonry counts them, Split 0). */
+const MINIMUM_COLUMN_WIDTH = (640 - GAP) / 2;
 
 /** A card under the mouse turns a step lighter (desktop hover). */
 const hoverCard = (me: SkiaControl, on: boolean) => {
@@ -40,9 +40,9 @@ export function RootPage() {
 
         {/* samples */}
         {/* two columns on wide screens, one on phones: cards in a SkiaMasonry, each column as tall as its cards */}
-        <SkiaMasonry Split={0} Spacing={GAP} HorizontalOptions="Fill" UseCache="ImageComposite">
+        <SkiaMasonry Split={0} MinimumColumnWidth={MINIMUM_COLUMN_WIDTH} Spacing={GAP} HorizontalOptions="Fill" UseCache="ImageComposite">
           {SAMPLES.map((s, i) => (
-            <SkiaShape key={s.route} Type="Rectangle" CornerRadius={12} BackgroundColor="#2B3035" StrokeColor="#373B3E" StrokeWidth={1} HorizontalOptions="Fill" MinimumWidthRequest={CARD_MINIMUM_WIDTH} AnimationTapped="Ripple" HoverChanged={hoverCard} Tapped={(_, e) => { if ((e.Parameters.Event.Pointer?.Button ?? "Left") === "Left") void shell.GoToAsync(s.route); }}
+            <SkiaShape key={s.route} Type="Rectangle" CornerRadius={12} BackgroundColor="#2B3035" StrokeColor="#373B3E" StrokeWidth={1} HorizontalOptions="Fill" AnimationTapped="Ripple" HoverChanged={hoverCard} Tapped={(_, e) => { if ((e.Parameters.Event.Pointer?.Button ?? "Left") === "Left") void shell.GoToAsync(s.route); }}
               AccessibilityRole={Aria.RoleButton} AccessibilityLabel={s.title} AccessibilityHint={s.text}>
               <SkiaStack Spacing={6} Padding={new Thickness(24, 20, 48, 20)}>
                 <SkiaLabel Text={s.title} FontSize={22} FontFamily="FontTextBold" TextColor={Colors.White} FillGradient={{ Type: "Linear", Angle: 0, Colors: TITLE_GRADIENTS[i % TITLE_GRADIENTS.length] }} AccessibilityRole={Aria.RolePresentation} />

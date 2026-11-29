@@ -96,9 +96,10 @@ createRoot(document.getElementById("root")!).render(
 - Masonry (`<SkiaMasonry>` = `Type="Masonry"`, `Split` 2, horizontal fill): `Split` columns of equal width, every
   item goes to the bottom of the shortest column, so items of different heights leave no gaps (a `SkiaWrap` with
   `Split` makes rows, each as tall as its tallest item). `Spacing` is the gap between columns and between items; the
-  first item is top left. `Split={0}`: as many columns as fit the cells' `MinimumWidthRequest` (the widest child's,
-  or the item template's), counted again on every resize, one column when no cell sets a minimum: a card grid that
-  goes from one column on a phone to two or three on a desktop with no resize code. Children or `ItemsSource` + `ItemTemplate` (recycled cells, `LoadMore`, `ScrollToIndex`
+  first item is top left. `Split={0}` + `MinimumColumnWidth` (points): as many columns as fit the width, counted
+  again on every resize, the cells filling their column (0 = one column): a card grid that goes from one column on a
+  phone to two or three on a desktop with no resize code. Put the minimum on the masonry, never as the cells'
+  `MinimumWidthRequest`: that would force a cell wider than a one-column window. Children or `ItemsSource` + `ItemTemplate` (recycled cells, `LoadMore`, `ScrollToIndex`
   inside a vertical `SkiaScroll`). An appended page measures only the new items, an item that changes size is
   measured alone, then the items are placed again. Every item is laid out, so the first layout and an insert in the
   middle cost time in proportion to the item count. A cell that sets its size from its item marks itself for measure

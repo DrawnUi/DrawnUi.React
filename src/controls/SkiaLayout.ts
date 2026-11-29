@@ -112,6 +112,11 @@ export class SkiaLayout extends SkiaControl {
   }
   /** Column count for Column / Wrap content and a templated Grid (0 = free flow); C# Split. */
   Split = 0;
+  /**
+   * Masonry with Split 0: the narrowest a column may be (points), so the layout has as many columns as fit its width,
+   * counted again on every resize; the cells fill their column. 0 = one column (C# MinimumColumnWidth).
+   */
+  MinimumColumnWidth = 0;
   /** Split > 0: every slot keeps the same width (true) or the cell keeps its measured width (C# SplitAlign). */
   SplitAlign = true;
   /** A short last row spreads over the whole width instead of keeping empty Split slots (C# DynamicColumns). */
@@ -557,17 +562,12 @@ export class SkiaLayout extends SkiaControl {
   private get IsMasonry(): boolean { return this.Type === "Masonry"; }
 
   /**
-   * C# GetMasonryColumns: Split when set; with Split 0, as many columns as fit the width at the cells'
-   * MinimumWidthRequest (the widest one; the first item's when templated), so the count follows the window. One column
-   * when no cell asks for a minimum width.
+   * C# GetMasonryColumns: Split when set; with Split 0, as many columns as fit the width at MinimumColumnWidth, so the
+   * count follows the window. One column when MinimumColumnWidth is 0.
    */
   private GetMasonryColumns(width: number, scale: number): number {
     if (this.Split > 0) return this.Split;
-    let minimum = 0;
-    if (this.IsTemplated) {
-      const f = this.ChildrenFactory, shown = f.GetViewForIndex(0), v = shown ?? (f.Items.length ? f.GetOrCreateViewForIndex(0, true) : undefined);
-      if (v) { minimum = v.MinimumWidthRequest; if (!shown) f.ReleaseViewAt(0); }
-    } else for (const v of this.views) if (v.IsVisible && v.MinimumWidthRequest > minimum) minimum = v.MinimumWidthRequest;
+    const minimum = this.MinimumColumnWidth;
     if (minimum <= 0 || width <= 0) return 1;
     const spacing = this.Spacing * scale;
     return Math.max(1, Math.floor((width + spacing) / (minimum * scale + spacing)));
@@ -583,7 +583,8 @@ export class SkiaLayout extends SkiaControl {
   private MeasureMasonry(width: number, scale: number): { w: number; h: number } {
     const columns = this.GetMasonryColumns(width, scale);
     const spacing = Math.round(this.Spacing * scale);
-    const columnWidth = columns > 1 ? Math.round((width - (columns - 1) * this.Spacing * scale) / columns) : width;
+    // whole pixels, rounded down: rounded up, the last column ended past the layout's width
+    const columnWidth = columns > 1 ? Math.floor((width - (columns - 1) * this.Spacing * scale) / columns) : width;
     const bottoms = new Array<number>(columns).fill(0), rows = new Array<number>(columns).fill(0);
     this.wrapSlots = [];
     for (const v of this.LayoutViews()) {
