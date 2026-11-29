@@ -3,7 +3,8 @@
 // default http://localhost:5173): Alt alone puts the keyboard on the bar (File lit), then
 // 1. a press anywhere off the titles leaves the bar: File no longer lit, Right no longer goes round the titles, and the
 //    press still reaches what is under it (the dropdown button there opens its menu);
-// 2. the window losing focus leaves it too.
+// 2. the window losing focus leaves it too;
+// 3. Tab to the next control and Enter on it leave no title lit.
 import { createRequire } from "node:module";
 const { chromium, webkit } = createRequire(import.meta.url)("playwright-core");
 const base = (process.argv[2] ?? "http://localhost:5173").replace(/\/$/, "");
@@ -54,6 +55,15 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
     const lit2 = await litWithin(true);
     await page.evaluate(() => { window.dispatchEvent(new Event("blur")); });
     check(`${name}: the window losing focus leaves the bar`, lit2 && (await litWithin(false)), { litBefore: lit2 });
+    // 3. Alt alone, then Tab to the next control and Enter on it (the .NET case: a screen opened with File still lit)
+    await page.evaluate(() => window.focus()); await page.mouse.move(file.x + file.w / 2, file.y - 150); await sleep(300);
+    await altAlone();
+    const lit3 = await litWithin(true);
+    await page.keyboard.press("Tab"); await sleep(400);
+    const tabbed = await active();
+    await page.keyboard.press("Enter"); await sleep(700);
+    check(`${name}: Alt, Tab, Enter: the keyboard left the bar for the next control`, lit3 && tabbed !== "File" && tabbed !== "Edit" && tabbed !== "View" && tabbed !== "Help", { lit3, tabbed });
+    check(`${name}: ... and after Enter no title is lit`, await litWithin(false), { tabbed, menus: await page.evaluate(() => [...document.querySelectorAll("[role=menu]")].map((x) => x.getAttribute("aria-label")).join(",")) });
     check(`${name}: no page errors`, errors.length === 0, errors.join(" | "));
   } finally { await browser.close(); }
 }
