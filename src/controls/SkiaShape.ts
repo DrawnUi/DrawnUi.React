@@ -1,7 +1,7 @@
 import type { Path } from "canvaskit-wasm";
 import { type DrawingContext } from "../core/SkiaControl";
 import { Super } from "../core/Super";
-import { type BevelType, type Color, Colors, CornerRadius, SKRect, type ShapeType, SkiaBevel, type SkiaGradient, SkiaShadow, type SkiaPoint, type StrokeCap, Thickness } from "../core/Types";
+import { type BevelType, type Color, Colors, CornerRadius, SKRect, ScaledSize, type ShapeType, SkiaBevel, type SkiaGradient, SkiaShadow, type SkiaPoint, type StrokeCap, Thickness } from "../core/Types";
 import { SkiaLayout } from "./SkiaLayout";
 
 /**
@@ -86,7 +86,7 @@ export class SkiaShape extends SkiaLayout {
    */
   private StrokeAwareRect(r: SKRect, scale: number): SKRect {
     if (!this.UsesStroke()) return r;
-    const half = this.StrokePixels(scale) / 2, inset = half < 0.5 ? 1 : Math.ceil(half);
+    const inset = this.StrokeInset(scale);
     return new SKRect(Math.ceil(r.Left + inset), Math.ceil(r.Top + inset), Math.floor(r.Right - inset), Math.floor(r.Bottom - inset));
   }
 
@@ -95,6 +95,13 @@ export class SkiaShape extends SkiaLayout {
     if (!this.UsesStroke()) return r;
     const o = this.StrokeAwareRect(r, scale), k = this.StrokePixels(scale) / 3;
     return new SKRect(o.Left + k, o.Top + k, o.Right - k, o.Bottom - k);
+  }
+
+  /** Pixels the stroke takes on each side (C# GetInflationForStroke): half the stroke rounded up, at least 1; 0 without a stroke. */
+  private StrokeInset(scale: number): number {
+    if (!this.UsesStroke()) return 0;
+    const half = this.StrokePixels(scale) / 2;
+    return half < 0.5 ? 1 : Math.ceil(half);
   }
 
   private UsesStroke(): boolean { return this.StrokeWidth !== 0 && this.StrokeColor !== Colors.Transparent; }
@@ -147,12 +154,24 @@ export class SkiaShape extends SkiaLayout {
     return path;
   }
 
-  /** Children live inside the stroke (full width) + Padding. */
+  /** Children live inside the stroke (C# CalculateContentSizeForStroke: the shape inset by StrokeInset) + Padding. */
   private ChildrenRect(): SKRect {
-    const scale = this.RenderingScale;
-    const s = this.StrokePixels(scale);
+    const s = this.StrokeInset(this.RenderingScale);
     const r = this.DrawingRect;
     return new SKRect(r.Left + s, r.Top + s, r.Right - s, r.Bottom - s);
+  }
+
+  /**
+   * C# GetContentSizeForAutosizeInPixels: a shape sized by its content adds its stroke (StrokeInset on each side), so the
+   * children keep the room they measured inside the stroke; a shape given its size measures its children in that size minus
+   * the stroke.
+   */
+  protected override MeasureAbsolute(widthConstraint: number, heightConstraint: number, scale: number): ScaledSize {
+    const s = this.StrokeInset(scale);
+    if (s === 0) return super.MeasureAbsolute(widthConstraint, heightConstraint, scale);
+    const m = super.MeasureAbsolute(Math.max(0, widthConstraint - 2 * s), Math.max(0, heightConstraint - 2 * s), scale);
+    if (this.fitContentPixels) this.fitContentPixels = { Width: this.fitContentPixels.Width + 2 * s, Height: this.fitContentPixels.Height + 2 * s };
+    return ScaledSize.FromPixels(m.Pixels.Width + 2 * s, m.Pixels.Height + 2 * s, scale);
   }
 
   /** Clip for overlay effects (ripple) and children: the shape itself, inset by the stroke. */

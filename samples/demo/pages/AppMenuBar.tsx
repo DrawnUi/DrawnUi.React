@@ -68,12 +68,12 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
   const MENUS: Menu[] = [
     { Title: "File", Accelerator: "KeyF", Lines: () => [
       { Text: "Home", Run: st.route ? () => void shell.current?.PopToRootAsync() : undefined },
-      { Text: "Recent", Sub: recentLines },
+      // dimmed until a screen was opened (HelloRust 0d1b447): the arrows pass it, Right on File goes on to Help
+      { Text: "Recent", Sub: st.recent.length ? recentLines : undefined },
     ] },
     { Title: "Help", Accelerator: "KeyH", Lines: () => [{ Text: "About", Run: showAbout }] },
   ];
   function recentLines(): Line[] {
-    if (!st.recent.length) return [{ Text: "No recent screens" }];
     return st.recent.map((route) => ({ Text: titleOf(route), Run: () => openRecent(route) }));
   }
   function openRecent(route: string) {
@@ -120,8 +120,11 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
     for (const i of [...MENUS.map((_, k) => k), HAMBURGER]) {
       const node = titleNode(i);
       if (!node) continue;
-      const strong = i === open || i === st.title, hover = !strong && !st.keys && i === st.hovered;
-      node.BackgroundColor = strong ? SELECTED : hover ? HOVER : Colors.Transparent;
+      // One selection at a time (HelloRust app_menu.rs paint_title): an open menu's title hands the selected look to the line
+      // the keyboard lit inside it, and keeps the open look (the hover grey) until the selection comes back to the bar
+      const litInside = i === open && st.keys && st.lit >= 0;
+      const strong = !litInside && (i === open || i === st.title), hover = !strong && !st.keys && i === st.hovered;
+      node.BackgroundColor = strong ? SELECTED : i === open || hover ? HOVER : Colors.Transparent;
       node.AccessibilityExpanded = i === open;
       node.UpdateDraw();
     }
@@ -194,6 +197,7 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
   function light(i: number) {
     st.lit = i;
     paintLines();
+    paintBar(); // the open title gives its selected look to a keyboard-lit line, or takes it back
     const v = i >= 0 ? st.views[i] : undefined;
     if (v) canvas?.SetAccessibilityFocus(v);
   }
@@ -397,6 +401,7 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
       enterBar(); // a menu the mouse opened: the keyboard comes along
       const lit = st.lit >= 0 ? lineOf(st.lit)?.Line : undefined;
       switch (key) {
+        // Right goes into a line that leads further, else on to the next menu
         case "ArrowRight": if (lit?.Sub) pick(st.lit); else if (st.open !== HAMBURGER) openMenu(neighbour(st.open, 1), true); break;
         case "ArrowLeft": if (st.levels.length > 1) goBack(); else if (st.open !== HAMBURGER) openMenu(neighbour(st.open, -1), true); break;
         case "Enter": case "NumpadEnter": case "Space": if (st.lit >= 0) pick(st.lit); break;
@@ -428,7 +433,20 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
       paintBar();
     };
     const onChar = () => {};
-    const onMove = () => { st.mouseAt = performance.now(); };
+    // A real mouse move takes over from the keyboard, as desktop menu bars: over a title other than the open menu's it
+    // opens that one, also when the mouse was already resting on it while the keys moved on (no new hover then)
+    let lastMove: { X: number; Y: number } | undefined;
+    const onMove = (e: PointerEvent) => {
+      if (lastMove && lastMove.X === e.clientX && lastMove.Y === e.clientY) return; // no move: a menu opening under a resting mouse
+      lastMove = { X: e.clientX, Y: e.clientY };
+      st.mouseAt = performance.now();
+      if (!st.keys || st.hovered < 0 || suspended()) return;
+      const h = st.hovered;
+      if (isOpen() && st.open !== h && st.open !== HAMBURGER && h !== HAMBURGER) { st.keys = false; openMenu(h, false); return; }
+      if (!isOpen() && st.title >= 0) return; // the keyboard on the bar (Alt): a resting title keeps its look until a click
+      st.keys = false;
+      paintBar();
+    };
     // a press anywhere off the titles with the keyboard on the bar and no menu open lets the bar go; the press goes on
     const onPress = (e: PointerEvent) => {
       if (!st.onBar || isOpen() || suspended()) return;
@@ -538,6 +556,7 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
                 ref={(v: SkiaShapeCtrl | null) => { if (v) titles.current[i] = v; }}
                 HoverChanged={(_, on) => {
                   st.hovered = on ? i : st.hovered === i ? -1 : st.hovered;
+                  if (on && mouseTakesOver()) st.keys = false; // a real mouse move over a title takes the highlight from the keyboard
                   // while a menu is open, the mouse over another title opens that one
                   if (on && isOpen() && st.open !== i && st.open !== HAMBURGER && mouseTakesOver()) { st.keys = false; openMenu(i, false); }
                   paintBar();

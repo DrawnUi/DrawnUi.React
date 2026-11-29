@@ -19,7 +19,7 @@ async function open(type, width) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e).slice(0, 160)));
   await page.goto(`${base}/`); await sleep(4000);
-  const nodes = (role) => page.evaluate((role) => [...document.querySelectorAll(`[role="${role}"]`)].map((n) => { const r = n.getBoundingClientRect(); return { label: n.getAttribute("aria-label") ?? n.textContent, x: r.x + r.width / 2, y: r.y + r.height / 2, top: r.y, bottom: r.y + r.height }; }), role);
+  const nodes = (role) => page.evaluate((role) => [...document.querySelectorAll(`[role="${role}"]`)].map((n) => { const r = n.getBoundingClientRect(); return { label: n.getAttribute("aria-label") ?? n.textContent, x: r.x + r.width / 2, y: r.y + r.height / 2, top: r.y, bottom: r.y + r.height, left: r.x }; }), role);
   /** The app bar's node (its titles sit in the top 40 points) or a menu line, by label. */
   const find = async (label, role = "menuitem", bar = false) => (await nodes(role)).filter((n) => n.label === label && (!bar || n.bottom <= 40)).pop();
   const click = async (label, role = "menuitem", bar = false) => { const n = await find(label, role, bar); if (!n) throw new Error(`no ${role} ${label}`); await page.mouse.click(n.x, n.y); await sleep(800); };
@@ -28,20 +28,39 @@ async function open(type, width) {
   const hash = () => page.evaluate(() => location.hash);
   /** Polls up to 2 s: popups and the drawer animate in, the overlay follows a frame later. */
   const within = async (f) => { for (let i = 0; i < 20; i++) { if (await f()) return true; await sleep(100); } return false; };
+  /** The color at a node's left edge (inside its padding), as #RRGGBB. */
+  const colorAt = async (n) => {
+    const b64 = (await page.screenshot({ clip: { x: n.left + 3, y: n.y - 1, width: 2, height: 2 } })).toString("base64");
+    return page.evaluate(async (b64) => { const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode(); const c = document.createElement("canvas"); c.width = img.width; c.height = img.height; const g = c.getContext("2d"); g.drawImage(img, 0, 0); const d = g.getImageData(0, 0, 1, 1).data; return "#" + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase(); }, b64);
+  };
+  /** Two #RRGGBB colors within 4 per channel (edge antialiasing). */
+  const near = (a, b) => [1, 3, 5].every((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) <= 4);
   const altAlone = async () => { await page.keyboard.down("Alt"); await page.keyboard.up("Alt"); await sleep(600); };
-  return { browser, page, errors, nodes, find, click, lines, active, hash, altAlone, within };
+  return { browser, page, errors, nodes, find, click, lines, active, hash, altAlone, within, colorAt, near };
 }
 
 for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
   // ---- wide ----
   let t = await open(type, 1000);
   try {
-    const { page, click, lines, active, hash, altAlone, find, within } = t;
+    const { page, click, lines, active, hash, altAlone, find, within, colorAt, near } = t;
     check(`${name} wide: the bar shows File and Help`, !!(await find("File", "menuitem", true)) && !!(await find("Help", "menuitem", true)));
     await click("File", "menuitem", true);
     check(`${name} wide: File holds Home and Recent (no Save screenshot / Exit on the web)`, JSON.stringify(await lines()) === JSON.stringify(["Home", "Recent"]), await lines());
     await click("Recent");
     check(`${name} wide: Recent with no screen opened opens nothing`, JSON.stringify(await lines()) === JSON.stringify(["Home", "Recent"]), await lines());
+    await page.keyboard.press("Escape"); await sleep(300); await page.keyboard.press("Escape"); await sleep(300);
+    // on the catalog Home and Recent are dimmed: Alt+F, then Right goes on to Help (and Left back to File)
+    await page.mouse.move(500, 400);
+    await page.keyboard.down("Alt"); await page.keyboard.press("KeyF"); await page.keyboard.up("Alt"); await sleep(600);
+    await page.keyboard.press("ArrowRight"); await sleep(600);
+    const toHelp = (await lines()).includes("About");
+    await page.keyboard.press("ArrowLeft"); await sleep(600);
+    check(`${name} wide: catalog: Alt+F, Right opens Help, Left back to File`, toHelp && (await lines()).includes("Recent"), await lines());
+    await page.keyboard.press("Escape"); await sleep(300); await page.keyboard.press("Escape"); await sleep(300);
+    await click("Help", "menuitem", true);
+    const mouseLook = await colorAt(await find("Help", "menuitem", true));
+    check(`${name} wide: a menu the mouse opened: its title in the selected blue`, near(mouseLook, "#0D6EFD"), mouseLook);
     await page.keyboard.press("Escape"); await sleep(300); await page.keyboard.press("Escape"); await sleep(300);
     // two screens, back home in between through File › Home
     await click("Images", "button"); await sleep(600);
@@ -66,10 +85,24 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
     await page.keyboard.down("Alt"); await page.keyboard.press("KeyH"); await page.keyboard.up("Alt"); await sleep(700);
     const a2 = await active();
     check(`${name} wide: Alt+H opens Help on About`, a2.label === "About" && (await lines()).includes("About"), a2);
+    // one selection at a time: the keyboard lit About, so the open Help title shows the open (hover) grey, not the selected blue
+    await sleep(300);
+    const helpLook = await colorAt(await find("Help", "menuitem", true)), aboutLook = await colorAt(await find("About"));
+    check(`${name} wide: one selection: Help title #495057 while About is keyboard-lit #0D6EFD`, near(helpLook, "#495057") && near(aboutLook, "#0D6EFD"), { helpLook, aboutLook });
     await page.keyboard.press("Escape"); await sleep(400);
     const a3 = await active();
     check(`${name} wide: Escape closes one level, the keyboard on Help`, a3.label === "Help" && !(await lines()).includes("About"), a3);
     await page.keyboard.press("Escape"); await sleep(400);
+    // the mouse resting on File while the keys move to Help: a real mouse move on File opens File (no new hover there)
+    const fileTitle = await find("File", "menuitem", true);
+    await page.mouse.move(fileTitle.x, fileTitle.y, { steps: 3 }); await sleep(400);
+    await page.keyboard.down("Alt"); await page.keyboard.press("KeyF"); await page.keyboard.up("Alt"); await sleep(600);
+    await page.keyboard.press("ArrowRight"); await sleep(600);
+    const onHelp = (await lines()).includes("About");
+    await page.mouse.move(fileTitle.x + 2, fileTitle.y + 1, { steps: 2 }); await sleep(700);
+    check(`${name} wide: Right from File opens Help; a mouse move on File (resting there) opens File again`, onHelp && (await lines()).includes("Recent"), await lines());
+    await page.keyboard.press("Escape"); await sleep(300); await page.keyboard.press("Escape"); await sleep(300);
+    await page.mouse.move(500, 400);
     // letting go: a press off the bar, Tab, the window losing focus
     await altAlone();
     await page.mouse.click(500, 500); await sleep(400);
@@ -103,9 +136,9 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
     check(`${name} 400: one hamburger instead of the titles`, !!(await find("Menu", "menuitem", true)) && !(await find("File", "menuitem", true)));
     await click("Menu", "menuitem", true); await sleep(600);
     const all = await lines();
-    check(`${name} 400: the drawer holds every menu's lines in one list`, JSON.stringify(all) === JSON.stringify(["Home", "No recent screens", "About"]), all);
+    check(`${name} 400: the drawer holds every menu's lines in one list (Recent dimmed before any screen)`, JSON.stringify(all) === JSON.stringify(["Home", "Recent", "About"]), all);
     const headings = (await nodes("heading")).map((h) => h.label);
-    check(`${name} 400: under their names`, headings.includes("FILE") && headings.includes("HELP") && headings.includes("Recent"), headings);
+    check(`${name} 400: under their names`, headings.includes("FILE") && headings.includes("HELP"), headings);
     // full height: the drawer's panel color at the bottom left, the dimmed page at the bottom right
     const px = await page.evaluate(async (b64) => { const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode(); const c = document.createElement("canvas"); c.width = img.width; c.height = img.height; const g = c.getContext("2d"); g.drawImage(img, 0, 0); return [...g.getImageData(20, img.height - 8, 1, 1).data.slice(0, 3)]; }, (await page.screenshot()).toString("base64"));
     check(`${name} 400: the drawer runs the full window height (#262B3B at the bottom)`, Math.abs(px[0] - 0x26) < 6 && Math.abs(px[1] - 0x2b) < 6 && Math.abs(px[2] - 0x3b) < 6, px);
