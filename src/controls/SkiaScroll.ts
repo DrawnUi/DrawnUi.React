@@ -299,6 +299,24 @@ export class SkiaScroll extends SkiaControl {
   }
 
   IsUserPanning = false;
+  /** This press moved the content (set when panning starts, cleared on Down; C# _pannedThisPress). */
+  private pannedThisPress = false;
+  /** This press landed on a list still flinging: it stops it and taps nothing, as native lists (C# _stoppedFlingThisPress). */
+  private stoppedFlingThisPress = false;
+  /** The release of this press flung the list (C# WasSwiping). */
+  private flungThisPress = false;
+  /**
+   * A press this scroll panned and let go faster than this, in points per second along the scroll's direction, is a
+   * swipe and taps no child; slower, it is a tap (a press that wobbled a pixel or two). Wobbling taps let go at a few
+   * tens of points per second, short flicks at several hundred (C# TapMaxVelocity).
+   */
+  static TapMaxVelocity = 200;
+  /** The release of a press this scroll panned is faster than TapMaxVelocity: a swipe, not a tap (C# ReleaseIsSwipe). */
+  private ReleaseIsSwipe(): boolean {
+    const v = this.velocity.CalculateFinalVelocity(this.MaxVelocity), t = SkiaScroll.TapMaxVelocity;
+    return this.Orientation === "Vertical" ? Math.abs(v.Y) > t : this.Orientation === "Horizontal" ? Math.abs(v.X) > t
+      : this.Orientation === "Both" ? Math.abs(v.X) > t || Math.abs(v.Y) > t : false;
+  }
   IsUserFocused = false;
   IsScrolling = false;
   ContentSize: ScaledSize = ScaledSize.Default;
@@ -884,6 +902,9 @@ export class SkiaScroll extends SkiaControl {
       this.indexOrder = undefined; // a press drops an open ScrollToIndex
       this.hadDown = true;
       this.snapped = false;
+      this.pannedThisPress = false;
+      this.flungThisPress = false;
+      this.stoppedFlingThisPress = this.animatorFlingX.IsRunning || this.animatorFlingY.IsRunning;
       if (this.RespondsToGestures) { this.StopAnimators(); this.ResetPan(); }
       return super.ProcessGestures(args, apply) ?? consumedDefault; // children see Down (buttons press)
     }
@@ -928,6 +949,7 @@ export class SkiaScroll extends SkiaControl {
       }
       if (!this.IsUserFocused) this.ResetPan();
       this.IsUserPanning = true;
+      this.pannedThisPress = true;
       this.velocity.CaptureVelocity(this.velocityX, this.velocityY, args.ArrivedTimeNanos);
 
       const movedX = (e.Distance.Delta.X / scale) * this.ChangeDistancePanned;
@@ -976,12 +998,20 @@ export class SkiaScroll extends SkiaControl {
         if (this.Orientation !== "Vertical" && Math.abs(vx) > SkiaScroll.MinVelocity) { this.bounceX.Stop(); fling = this.StartToFlingFrom(this.animatorFlingX, this.offsetX, vx, true) || fling; }
         if (this.Orientation !== "Horizontal" && Math.abs(vy) > SkiaScroll.MinVelocity) { this.bounceY.Stop(); fling = this.StartToFlingFrom(this.animatorFlingY, this.offsetY, vy, false) || fling; }
       }
+      this.flungThisPress = fling;
       this.Repaint();
       if (!fling && wasPanning && this.CheckNeedToSnap()) this.Snap(this.AutoScrollingSpeedMs / 1000);
       return fling || wasPanning ? this : childConsumed ?? consumedDefault;
     }
 
-    if (args.Type === "Tapped" && this.IsUserPanning) return this; // a drag never ends in a tap
+    // A tap (the gesture layer sends it for a press that moved less than its tap distance) is dropped when the press was
+    // a swipe: it stopped a fling, or this scroll panned and the release flings (or flung, when Tapped arrives after Up:
+    // a host can send its own Tapped after Up for a press it saw as a micro-pan). A press that wobbled a pixel or two and
+    // was let go slowly is a tap, also when the scroll panned for it: drags still start at once (C# 98926f8a4).
+    if (args.Type === "Tapped") {
+      if (this.stoppedFlingThisPress || this.flungThisPress || (this.pannedThisPress && this.ReleaseIsSwipe())) return this;
+      if (this.IsUserPanning) this.IsUserPanning = false; // the press ends as a tap: Up neither flings nor keeps panning
+    }
     return super.ProcessGestures(args, apply) ?? consumedDefault;
   }
 
