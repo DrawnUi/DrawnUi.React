@@ -557,6 +557,23 @@ export class SkiaLayout extends SkiaControl {
   private get IsMasonry(): boolean { return this.Type === "Masonry"; }
 
   /**
+   * C# GetMasonryColumns: Split when set; with Split 0, as many columns as fit the width at the cells'
+   * MinimumWidthRequest (the widest one; the first item's when templated), so the count follows the window. One column
+   * when no cell asks for a minimum width.
+   */
+  private GetMasonryColumns(width: number, scale: number): number {
+    if (this.Split > 0) return this.Split;
+    let minimum = 0;
+    if (this.IsTemplated) {
+      const f = this.ChildrenFactory, shown = f.GetViewForIndex(0), v = shown ?? (f.Items.length ? f.GetOrCreateViewForIndex(0, true) : undefined);
+      if (v) { minimum = v.MinimumWidthRequest; if (!shown) f.ReleaseViewAt(0); }
+    } else for (const v of this.views) if (v.IsVisible && v.MinimumWidthRequest > minimum) minimum = v.MinimumWidthRequest;
+    if (minimum <= 0 || width <= 0) return 1;
+    const spacing = this.Spacing * scale;
+    return Math.max(1, Math.floor((width + spacing) / (minimum * scale + spacing)));
+  }
+
+  /**
    * C# MeasureMasonry / BuildMasonryLayout: Split columns of equal width, every item measured unbounded at the column
    * width and put at the bottom of the shortest column (the first on a tie), so items of different heights leave no
    * gaps; Spacing between columns and between items. Every item is laid out (no items window). A templated slot keeps
@@ -564,7 +581,7 @@ export class SkiaLayout extends SkiaControl {
    * one measured, and every item is placed again from the sizes known.
    */
   private MeasureMasonry(width: number, scale: number): { w: number; h: number } {
-    const columns = Math.max(1, this.Split);
+    const columns = this.GetMasonryColumns(width, scale);
     const spacing = Math.round(this.Spacing * scale);
     const columnWidth = columns > 1 ? Math.round((width - (columns - 1) * this.Spacing * scale) / columns) : width;
     const bottoms = new Array<number>(columns).fill(0), rows = new Array<number>(columns).fill(0);

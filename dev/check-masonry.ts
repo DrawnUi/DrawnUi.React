@@ -293,6 +293,31 @@ const expected = (heights: readonly number[]) => {
     }
   }
 
+  {
+    // Split 0 (C# d01f04cbd): as many columns as fit the width at the cells' MinimumWidthRequest,
+    // floor((width + spacing) / (minimum * scale + spacing)), at least 1; one column when no cell sets a minimum
+    const columnsAt = (minimum: number, W: number, scale: number) => {
+      const l = new SkiaLayout(); l.Type = "Masonry"; l.Split = 0; l.Spacing = 10; l.HorizontalOptions = "Fill";
+      for (const h of HEIGHTS) { const c = new SkiaShape(); c.HorizontalOptions = "Fill"; c.HeightRequest = h; c.MinimumWidthRequest = minimum; l.AddSubView(c); }
+      l._superview = new FakeCanvas() as unknown as Canvas;
+      l.Measure(W, 2000, scale); l.Arrange(new SKRect(0, 0, W, 2000), W, 2000, scale);
+      return new Set(l.Views.map((v) => Math.round(v.DrawingRect.Left))).size;
+    };
+    const cases: [number, number, number, number][] = [[100, 320, 1, 3], [100, 219, 1, 2], [100, 99, 1, 1], [100, 640, 2, 3], [100, 438, 2, 2], [-1, 900, 1, 1], [312, 800, 1, 2], [312, 600, 1, 1]];
+    for (const [minimum, W, scale, want] of cases) {
+      const got = columnsAt(minimum, W, scale);
+      check(`Split 0, cells MinimumWidthRequest ${minimum}, ${W} px at scale ${scale}: ${want} column(s)`, got === want, `got ${got}`);
+    }
+    // templated: the item template's MinimumWidthRequest, recomputed when the width changes
+    const t = templated(HEIGHTS, 230, 400);
+    t.masonry.Split = 0; t.masonry.Spacing = 10;
+    t.masonry.ItemTemplate = () => { const c = new HeightCell(); c.MinimumWidthRequest = 100; return c; };
+    t.masonry.ItemsSource = [...HEIGHTS];
+    t.frames(6);
+    const lefts = () => new Set(HEIGHTS.map((_, i) => Math.round(t.masonry.GetMasonryItemRect(i)?.Left ?? -1))).size;
+    check("Templated Split 0: the template's MinimumWidthRequest 100 gives 2 columns in 230 px", lefts() === 2, `got ${lefts()}`);
+  }
+
   console.log(failures ? `FAIL: ${failures} checks` : "OK: masonry");
   process.exit(failures ? 1 : 0);
 })();

@@ -256,6 +256,7 @@ const A11Y_CSS = `
 .drawnui-a11y-node::selection,.drawnui-a11y-node *::selection{background:transparent;color:transparent}
 .drawnui-a11y-node:focus{outline:none}
 .drawnui-a11y-node:focus-visible{outline:3px solid rgba(13,110,253,.85);outline-offset:1px;border-radius:3px}
+.drawnui-a11y-node:is([role=menuitem],[role=menuitemcheckbox],[role=menuitemradio]):focus-visible{outline:none}
 `;
 
 const NAVIGATION_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
