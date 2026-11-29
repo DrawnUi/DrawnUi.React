@@ -46,7 +46,7 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
   // ---- wide ----
   let t = await open(type, 1000);
   try {
-    const { page, click, lines, active, hash, altAlone, find, within, colorAt, near } = t;
+    const { page, click, lines, active, hash, altAlone, find, within, colorAt, near, nodes } = t;
     check(`${name} wide: the bar shows File and Help`, !!(await find("File", "menuitem", true)) && !!(await find("Help", "menuitem", true)));
     await click("File", "menuitem", true);
     check(`${name} wide: File holds Home and Recent (no Save screenshot / Exit on the web)`, JSON.stringify(await lines()) === JSON.stringify(["Home", "Recent"]), await lines());
@@ -73,11 +73,39 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
     await click("File", "menuitem", true);
     const heights = await page.evaluate(() => [...document.querySelectorAll("[role=menuitem]")].filter((n) => n.getBoundingClientRect().top > 40).map((n) => Math.round(n.getBoundingClientRect().height)));
     check(`${name} wide: every line of File is the same height (the "›" at the text's size)`, heights.length === 2 && heights[0] === heights[1], heights);
+    // Recent's submenu in its own popup beside it: on hover, the menu stays open
+    const rec = await find("Recent");
+    await page.mouse.move(rec.x, rec.y, { steps: 4 }); await sleep(800);
+    const menusNow = await nodes("menu"), recentMenu = menusNow.find((m) => m.label === "Recent"), fileMenu = menusNow.find((m) => m.label === "File");
+    const recent = await lines(), subLines = (await nodes("menuitem")).filter((n) => n.left > rec.left + 100);
+    const firstSub = subLines[0], recNow = await find("Recent");
+    check(`${name} wide: hover on Recent opens its submenu beside it, File stays open`, !!recentMenu && !!fileMenu && JSON.stringify(recent) === JSON.stringify(["Home", "Recent", "SVG", "Images"]), recent);
+    check(`${name} wide: ... newest first, its left edge at the menu's right edge, its first line level with Recent`,
+      !!firstSub && firstSub.label === "SVG" && Math.abs(firstSub.top - recNow.top) <= 0.5 && Math.abs(recentMenu.left - (fileMenu.left + 238)) <= 2,
+      { first: firstSub, recent: recNow, menus: menusNow.map((m) => `${m.label}@${m.left}`) });
+    // hover on another line closes it
+    const home = await find("Home");
+    await page.mouse.move(home.x, home.y, { steps: 4 }); await sleep(600);
+    check(`${name} wide: hover on Home closes the submenu`, JSON.stringify(await lines()) === JSON.stringify(["Home", "Recent"]), await lines());
+    // a click on Recent opens it with the keyboard in it; a click on its line runs it
     await click("Recent");
-    const recent = await lines();
-    check(`${name} wide: Recent lists both screens, newest first, under a back line`, JSON.stringify(recent) === JSON.stringify(["Back to File", "SVG", "Images"]), recent);
     await click("Images");
     check(`${name} wide: a Recent line opens its screen`, (await hash()) === "#/images", await hash());
+    // keyboard: Alt+F, Down to Recent, Right into the submenu (its first line lit, Recent the light look, File grey), Left / Escape back
+    await page.mouse.move(500, 400);
+    await page.keyboard.down("Alt"); await page.keyboard.press("KeyF"); await page.keyboard.up("Alt"); await sleep(600);
+    await page.keyboard.press("ArrowDown"); await sleep(300);
+    const onRecent = (await active()).label;
+    await page.keyboard.press("ArrowRight"); await sleep(700);
+    const inSub = (await active()).label;
+    const looks = { file: await colorAt(await find("File", "menuitem", true)), recent: await colorAt(await find("Recent")), sub: await colorAt(await find(inSub)) };
+    check(`${name} wide: Right goes into the submenu on its first line`, onRecent === "Recent" && inSub === "Images", { onRecent, inSub });
+    check(`${name} wide: one selection: the submenu line blue, Recent light, File grey`, near(looks.sub, "#0D6EFD") && near(looks.recent, "#343B52") && near(looks.file, "#495057"), looks);
+    await page.keyboard.press("ArrowLeft"); await sleep(500);
+    check(`${name} wide: Left closes the submenu only, the keyboard back on Recent`, (await active()).label === "Recent" && JSON.stringify(await lines()) === JSON.stringify(["Home", "Recent"]), { active: await active(), lines: await lines() });
+    await page.keyboard.press("ArrowRight"); await sleep(500); await page.keyboard.press("Escape"); await sleep(600);
+    check(`${name} wide: Escape closes the submenu only, the keyboard back on Recent`, (await active()).label === "Recent" && JSON.stringify(await lines()) === JSON.stringify(["Home", "Recent"]), { active: await active(), lines: await lines() });
+    await page.keyboard.press("Escape"); await sleep(300); await page.keyboard.press("Escape"); await sleep(300);
     // Help › About, Enter closes it
     await click("Help", "menuitem", true); await click("About");
     check(`${name} wide: About shows the dialog`, await within(async () => !!(await find("About", "dialog"))));

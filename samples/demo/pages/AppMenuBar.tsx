@@ -10,8 +10,8 @@ import { VersionsText } from "./DemoContextMenu";
 /**
  * The app's menu bar (drawnui-hello-app rule 12, as DrawnUi Hello.Shared AppMenuBar.cs), on every page above the shell:
  * File and Help as titles on a wide window, one hamburger opening a full-height drawer on a narrow one. A line that leads
- * further ("Recent ›") replaces the dropdown's lines in place, with a "‹  File" line on top to go back. Mouse, keyboard
- * (Alt alone onto the bar, Alt + a title's letter, arrows, Enter, Escape one level) and screen readers.
+ * further ("Recent ›") opens its submenu in its own popup beside it (on hover, a click or Right); the menu stays open.
+ * Mouse, keyboard (Alt alone onto the bar, Alt + a title's letter, arrows, Enter, Escape one level) and screen readers.
  */
 
 /** Below this width (points) the hamburger shows instead of the titles. */
@@ -29,7 +29,9 @@ type Line = { Text?: string; Run?: () => void; Sub?: () => Line[] };
 const enabled = (l: Line) => !!l.Run || !!l.Sub;
 type Menu = { Title: string; Accelerator: InputKey; Lines: () => Line[] };
 /** What a dropdown or the drawer shows, in order: lines (with their index among the lines), separators, headings. */
-type Row = { Kind: "line"; Line: Line; Index: number; Back?: boolean; Sub?: boolean } | { Kind: "separator" } | { Kind: "heading" | "caption"; Text: string };
+type Row = { Kind: "line"; Line: Line; Index: number; Sub?: boolean } | { Kind: "separator" } | { Kind: "heading" | "caption"; Text: string };
+/** The menu (level 0) or its submenu (level 1). */
+type Level = 0 | 1;
 
 const primary = (e: ControlTappedEventArgs) => (e.Parameters.Event.Pointer?.Button ?? "Left") === "Left";
 const titleOf = (route: string) => (route ? SAMPLES.find((s) => s.route === route)?.title : undefined);
@@ -55,12 +57,15 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
   const s = useRef({
     recent: [] as string[], route: "", narrow: false,
     open: -1,                                 // the open menu; HAMBURGER for the drawer
-    levels: [] as { Title: string; Lines: Line[] }[], rows: [] as Row[], views: [] as (SkiaShapeCtrl | undefined)[], lineCount: 0,
+    rows: [] as Row[], views: [] as (SkiaShapeCtrl | undefined)[], lineCount: 0,
+    marks: [] as (SkiaShapeCtrl | undefined)[], // per menu line that opens a submenu: a point at its top-right outer corner
+    // the submenu: its popup, the menu line it opens from, its lines, the one lit, the keyboard in it
+    sub: { open: false, popup: 0 as PopupId, owner: -1, rows: [] as Row[], views: [] as (SkiaShapeCtrl | undefined)[], count: 0, lit: -1, inside: false, closing: false },
     drawerRows: [] as Row[], drawerOpen: false,
     lit: -1, title: -1, hovered: -1,
     keys: false, onBar: false, altAlone: false, back: undefined as SkiaControl | undefined,
     keyAt: 0, mouseAt: 0, closedByKey: false, closing: false,
-    popup: 0 as PopupId, panelChanged: undefined as (() => void) | undefined, about: false,
+    popup: 0 as PopupId, about: false,
     afterRows: undefined as (() => void) | undefined, // runs once the drawer's new lines are committed (their views registered)
   });
   const st = s.current;
@@ -122,15 +127,27 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
       if (!node) continue;
       // One selection at a time (HelloRust app_menu.rs paint_title): an open menu's title hands the selected look to the line
       // the keyboard lit inside it, and keeps the open look (the hover grey) until the selection comes back to the bar
-      const litInside = i === open && st.keys && st.lit >= 0;
+      const litInside = i === open && st.keys && (st.lit >= 0 || st.sub.inside);
       const strong = !litInside && (i === open || i === st.title), hover = !strong && !st.keys && i === st.hovered;
       node.BackgroundColor = strong ? SELECTED : i === open || hover ? HOVER : Colors.Transparent;
       node.AccessibilityExpanded = i === open;
       node.UpdateDraw();
     }
   }
+  /** One selection at a time: the keyboard's place selected, the mouse's and an open submenu's line the lighter look. */
   function paintLines() {
-    st.views.forEach((v, i) => { if (!v) return; const lit = i === st.lit; v.BackgroundColor = lit && st.keys ? SELECTED : lit ? LINE_HOVER : Colors.Transparent; v.UpdateDraw(); });
+    const sub = st.sub;
+    st.views.forEach((v, i) => {
+      if (!v) return;
+      const lit = i === st.lit || (sub.open && i === sub.owner), selected = i === st.lit && st.keys && !sub.inside;
+      v.BackgroundColor = selected ? SELECTED : lit ? LINE_HOVER : Colors.Transparent; v.UpdateDraw();
+    });
+    sub.views.forEach((v, i) => {
+      if (!v) return;
+      const lit = i === sub.lit;
+      v.BackgroundColor = lit && st.keys && sub.inside ? SELECTED : lit ? LINE_HOVER : Colors.Transparent; v.UpdateDraw();
+    });
+    paintBar(); // the open title gives up the selected look while the keyboard lights a line
   }
   const keys = () => { st.keys = true; st.keyAt = performance.now(); };
   const mouseTakesOver = () => !st.keys || st.mouseAt > st.keyAt;
@@ -152,42 +169,24 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
   function openMenu(i: number, keyboard: boolean) {
     if (!canvas) return;
     closeMenu();
-    st.levels = [];
     if (i === HAMBURGER) { openDrawer(keyboard, 0); return; }
-    st.levels.push({ Title: MENUS[i].Title, Lines: MENUS[i].Lines() });
     st.open = i; st.title = -1;
-    buildLevel();
-    st.popup = OpenPopupWindow(canvas, <Panel register={(f) => { st.panelChanged = f; }} />, titleNode(i)!);
-    afterLevel(keyboard);
-    paintBar();
-  }
-  /** The rows of the deepest level: a "‹  <parent>" line first below the first level. */
-  function buildLevel() {
-    const { Lines } = st.levels[st.levels.length - 1];
-    const rows: Row[] = [];
-    let n = 0;
-    if (st.levels.length > 1) {
-      rows.push({ Kind: "line", Line: { Text: `‹  ${st.levels[st.levels.length - 2].Title}`, Run: goBack }, Index: n++, Back: true }, { Kind: "separator" });
-    }
-    for (const l of Lines) rows.push(l.Text === undefined ? { Kind: "separator" } : { Kind: "line", Line: l, Index: n++, Sub: !!l.Sub });
-    st.rows = rows; st.views = []; st.lineCount = n; st.lit = -1;
-  }
-  function afterLevel(keyboard: boolean) {
-    if (keyboard) {
-      keys();
-      let first = step(-1, "Home");
-      if (st.levels.length > 1) { const next = step(first, "ArrowDown"); if (next > 0) first = next; } // past the "‹" line
-      light(first);
-    }
+    st.rows = toRows(MENUS[i].Lines()); st.views = []; st.marks = []; st.lineCount = st.rows.filter((r) => r.Kind === "line").length; st.lit = -1;
+    st.popup = OpenPopupWindow(canvas, <Panel rows={st.rows} title={MENUS[i].Title} level={0} />, titleNode(i)!);
+    if (keyboard) { keys(); light(step(-1, "Home")); }
     paintLines();
   }
-  function showLevel(keyboard: boolean) { buildLevel(); st.panelChanged?.(); afterLevel(keyboard); }
-  const lineOf = (i: number): Row & { Kind: "line" } | undefined =>
-    (st.open === HAMBURGER ? st.drawerRows : st.rows).find((r): r is Row & { Kind: "line" } => r.Kind === "line" && r.Index === i);
-  /** The usable line a key moves to: round past either end, dimmed lines skipped. */
-  function step(from: number, key: InputKey): number {
+  const toRows = (lines: Line[]): Row[] => {
+    let n = 0;
+    return lines.map((l) => (l.Text === undefined ? { Kind: "separator" } : { Kind: "line", Line: l, Index: n++ }) as Row);
+  };
+  const findLine = (rows: Row[], i: number) => rows.find((r): r is Row & { Kind: "line" } => r.Kind === "line" && r.Index === i);
+  const lineOf = (i: number) => findLine(st.open === HAMBURGER ? st.drawerRows : st.rows, i);
+  /** The usable line a key moves to in the menu (level 0) or the submenu (1): round past either end, dimmed lines skipped. */
+  function step(from: number, key: InputKey, level: Level = 0): number {
     const usable: number[] = [];
-    for (let i = 0; i < st.lineCount; i++) if (enabled(lineOf(i)!.Line)) usable.push(i);
+    const count = level === 0 ? st.lineCount : st.sub.count;
+    for (let i = 0; i < count; i++) if (enabled((level === 0 ? lineOf(i) : findLine(st.sub.rows, i))!.Line)) usable.push(i);
     if (!usable.length) return -1;
     const at = usable.indexOf(from);
     return key === "Home" ? usable[0] : key === "End" ? usable[usable.length - 1]
@@ -197,32 +196,59 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
   function light(i: number) {
     st.lit = i;
     paintLines();
-    paintBar(); // the open title gives its selected look to a keyboard-lit line, or takes it back
     const v = i >= 0 ? st.views[i] : undefined;
     if (v) canvas?.SetAccessibilityFocus(v);
   }
-  /** A line picked by a click, Enter or a screen reader: it runs, or leads to its lines. */
-  function pick(i: number) {
-    const row = lineOf(i);
+  function lightSub(i: number) {
+    st.sub.lit = i;
+    paintLines();
+    const v = i >= 0 ? st.sub.views[i] : undefined;
+    if (v) canvas?.SetAccessibilityFocus(v);
+  }
+  /** A line picked by a click, Enter or a screen reader: it runs, or opens its submenu with the keyboard in it. */
+  function pick(level: Level, i: number) {
+    const row = level === 0 ? lineOf(i) : findLine(st.sub.rows, i);
     if (!row) return;
     const line = row.Line;
-    if (line.Sub) {
-      const sub = line.Sub();
-      if (!sub.some(enabled)) return; // a submenu with nothing to pick (Recent before any screen was opened) does not open
-      st.levels.push({ Title: line.Text!, Lines: sub });
-      showLevel(st.keys);
-      return;
-    }
+    if (level === 0 && line.Sub && st.open !== HAMBURGER) { openSub(i, true); return; }
     if (!line.Run) return;
     leaveBar();
     line.Run();
   }
-  function goBack() {
-    if (st.levels.length < 2) return;
-    st.levels.pop();
-    showLevel(st.keys);
+  /** Opens the submenu of menu line `owner` beside it; `keyboard`: the keyboard goes into it, on its first line. */
+  function openSub(owner: number, keyboard: boolean) {
+    const sub = st.sub;
+    if (sub.open && sub.owner === owner) { if (keyboard) enterSub(); return; }
+    closeSub();
+    const lines = lineOf(owner)?.Line.Sub?.();
+    const mark = st.marks[owner];
+    // a submenu with nothing to pick (Recent before any screen was opened) opens nothing
+    if (!lines || !lines.some(enabled) || !mark || !canvas) return;
+    sub.rows = toRows(lines); sub.views = []; sub.count = sub.rows.filter((r) => r.Kind === "line").length;
+    sub.owner = owner; sub.lit = -1; sub.inside = false; sub.open = true;
+    st.views[owner]!.AccessibilityExpanded = true;
+    // a popup window of its own: below the point at the line's top-right corner, so beside the line, its first line level
+    sub.popup = OpenPopupWindow(canvas, <Panel rows={sub.rows} title={lineOf(owner)!.Line.Text!} level={1} />, mark);
+    if (keyboard) enterSub();
+    paintLines();
+  }
+  /** The keyboard goes into the open submenu, on its first line. */
+  function enterSub() {
+    st.sub.inside = true;
+    keys();
+    lightSub(step(-1, "Home", 1));
+  }
+  /** Closes the submenu (the menu stays). */
+  function closeSub() {
+    const sub = st.sub, was = sub.open;
+    sub.open = false; // first: a submenu closed here is no submenu closed from outside
+    const owner = st.views[sub.owner];
+    if (owner) owner.AccessibilityExpanded = false;
+    sub.owner = -1; sub.lit = -1; sub.inside = false; sub.rows = []; sub.views = []; sub.count = 0;
+    if (was) { sub.closing = true; try { canvas?.ClosePopupWindow(sub.popup); } finally { sub.closing = false; } }
   }
   function closeMenu() {
+    closeSub();
     const open = st.open;
     st.open = -1; st.lit = -1; // first: a menu closed here is no menu closed from outside
     if (open === HAMBURGER) closeDrawer();
@@ -231,18 +257,20 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
   }
   /** A popup the canvas closed: Escape one level (the canvas takes it first), or from outside (a click elsewhere). */
   function onPopupClosed(id: PopupId) {
-    if (id !== st.popup || st.open < 0 || st.open === HAMBURGER || st.closing) return;
-    const open = st.open;
-    st.open = -1; st.lit = -1;
-    if (KeyboardManager.IsDispatchingKeyDown && st.levels.length > 1) {
-      st.levels.pop();
-      const lines = st.levels;
-      st.closedByKey = true;
-      openMenu(open, true);
-      // openMenu rebuilt the first level: walk back down to where Escape left us
-      if (lines.length > 1) { st.levels = lines; showLevel(true); }
+    const sub = st.sub;
+    if (sub.open && id === sub.popup) {
+      if (sub.closing) return;
+      // the submenu alone closed (Escape, a click on its menu): the menu stays, the keyboard back on its line
+      const owner = sub.owner;
+      sub.open = false;
+      closeSub();
+      if (KeyboardManager.IsDispatchingKeyDown) { st.closedByKey = true; keys(); light(owner); } else paintLines();
       return;
     }
+    if (id !== st.popup || st.open < 0 || st.open === HAMBURGER || st.closing) return;
+    const open = st.open;
+    closeSub();
+    st.open = -1; st.lit = -1;
     if (KeyboardManager.IsDispatchingKeyDown) {
       st.title = open; st.closedByKey = true;
       const t = titleNode(open);
@@ -399,14 +427,23 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
       if (!NAV.includes(key) || e.ctrlKey || e.metaKey) return;
       e.preventDefault();
       enterBar(); // a menu the mouse opened: the keyboard comes along
+      // in the submenu: its lines; Left back to its line in the menu (Escape: the canvas closed it, onPopupClosed)
+      if (st.sub.inside && st.sub.open) {
+        switch (key) {
+          case "ArrowLeft": { const owner = st.sub.owner; closeSub(); keys(); light(owner); break; }
+          case "Enter": case "NumpadEnter": case "Space": if (st.sub.lit >= 0) pick(1, st.sub.lit); break;
+          case "ArrowRight": case "Escape": break;
+          default: keys(); lightSub(step(st.sub.lit, key, 1));
+        }
+        return;
+      }
       const lit = st.lit >= 0 ? lineOf(st.lit)?.Line : undefined;
       switch (key) {
-        // Right goes into a line that leads further, else on to the next menu
-        case "ArrowRight": if (lit?.Sub) pick(st.lit); else if (st.open !== HAMBURGER) openMenu(neighbour(st.open, 1), true); break;
-        case "ArrowLeft": if (st.levels.length > 1) goBack(); else if (st.open !== HAMBURGER) openMenu(neighbour(st.open, -1), true); break;
-        case "Enter": case "NumpadEnter": case "Space": if (st.lit >= 0) pick(st.lit); break;
+        // Right goes into a line that leads further (its submenu beside it), else on to the next menu
+        case "ArrowRight": if (lit?.Sub && st.open !== HAMBURGER) openSub(st.lit, true); else if (st.open !== HAMBURGER) openMenu(neighbour(st.open, 1), true); break;
+        case "ArrowLeft": if (st.open !== HAMBURGER) openMenu(neighbour(st.open, -1), true); break;
+        case "Enter": case "NumpadEnter": case "Space": if (st.lit >= 0) pick(0, st.lit); break;
         case "Escape": {
-          if (st.levels.length > 1) { goBack(); break; }
           const open = st.open;
           closeMenu(); // one level: the keyboard stays on the title (the hamburger for the drawer)
           st.title = open;
@@ -415,7 +452,7 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
           paintBar();
           break;
         }
-        default: keys(); light(step(st.lit, key));
+        default: closeSub(); keys(); light(step(st.lit, key)); // a submenu the mouse opened closes: the keys move in its menu
       }
     };
     /** Alt let go with nothing pressed with it: the keyboard goes onto the bar, or, when it is there, back where it was. */
@@ -502,43 +539,56 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
   // the drawer's lines were committed: their views are registered, the keyboard can light one
   useEffect(() => { const f = st.afterRows; st.afterRows = undefined; f?.(); });
 
-  /** One line of a dropdown or the drawer. */
-  function LineView({ row }: { row: Row & { Kind: "line" } }) {
-    const on = enabled(row.Line);
+  /** One line of a dropdown (level 0), its submenu (1) or the drawer. */
+  function LineView({ row, level }: { row: Row & { Kind: "line" }; level: Level }) {
+    const on = enabled(row.Line), i = row.Index;
+    const opens = level === 0 && !!row.Line.Sub && st.open !== HAMBURGER;
     return (
       <SkiaShape HorizontalOptions="Fill" Padding={LINE_PADDING} Margin={row.Sub && st.open === HAMBURGER ? SUB_MARGIN : undefined}
-        AccessibilityRole={Aria.RoleMenuItem} AccessibilityLabel={row.Back ? `Back to ${st.levels[st.levels.length - 2]?.Title}` : row.Line.Text}
-        AccessibilityCanInteract={on} AccessibilityExpanded={row.Line.Sub ? false : undefined}
-        ref={(v: SkiaShapeCtrl | null) => { if (v) st.views[row.Index] = v; }}
+        AccessibilityRole={Aria.RoleMenuItem} AccessibilityLabel={row.Line.Text}
+        AccessibilityCanInteract={on} AccessibilityExpanded={opens ? false : undefined}
+        ref={(v: SkiaShapeCtrl | null) => { if (v) (level === 0 ? st.views : st.sub.views)[i] = v; }}
         HoverChanged={(_, over) => {
-          if (!over) { if (!st.keys && st.lit === row.Index) { st.lit = -1; paintLines(); } return; } // a line the keyboard lit stays
+          if (!over) {
+            // the mouse left the line it lit: no line is lit (a line the keyboard lit, an open submenu's line stay)
+            if (st.keys) return;
+            if (level === 0 && st.lit === i && st.sub.owner !== i) st.lit = -1;
+            else if (level === 1 && st.sub.lit === i) st.sub.lit = -1;
+            paintLines();
+            return;
+          }
           if (!mouseTakesOver() || !on) return; // a menu opening under a resting mouse leaves the keyboard's line lit
           st.keys = false;
-          light(row.Index);
+          if (level === 1) { st.sub.inside = true; st.sub.lit = i; paintLines(); return; }
+          // the mouse on a line that opens a submenu opens it, on another line the one open closes
+          st.sub.inside = false;
+          light(i);
+          if (opens) openSub(i, false); else closeSub();
         }}
-        Tapped={(_, e) => { if (primary(e)) pick(row.Index); }}>
+        Tapped={(_, e) => { if (primary(e)) pick(level, i); }}>
         <SkiaLabel Text={row.Line.Text} FontSize={14} TextColor={on ? Colors.White : MUTED} VerticalOptions="Center" AccessibilityRole={Aria.RolePresentation} />
-        <SkiaLabel Text={row.Line.Sub ? "›" : ""} FontSize={14} TextColor={MUTED} HorizontalOptions="End" VerticalOptions="Center" AccessibilityRole={Aria.RolePresentation} />
+        <SkiaLabel Text={opens ? "›" : ""} FontSize={14} TextColor={MUTED} HorizontalOptions="End" VerticalOptions="Center" AccessibilityRole={Aria.RolePresentation} />
+        {/* a point at the line's top-right outer corner (past its 12 pt padding, up its 7 pt padding, the panel's 4 pt and 1 px stroke, and
+            the point itself): the submenu opens below it, beside the line, its first line level with this one */}
+        {opens && <SkiaShape WidthRequest={1} HeightRequest={1} BackgroundColor={Colors.Transparent} HorizontalOptions="End" VerticalOptions="Start"
+          TranslationX={12} TranslationY={-13} AccessibilityRole={Aria.RolePresentation} ref={(v: SkiaShapeCtrl | null) => { if (v) st.marks[i] = v; }} />}
       </SkiaShape>
     );
   }
-  function Rows({ rows }: { rows: Row[] }) {
-    return rows.map((r, k) => r.Kind === "line" ? <LineView key={k} row={r} />
+  function Rows({ rows, level = 0 }: { rows: Row[]; level?: Level }) {
+    return rows.map((r, k) => r.Kind === "line" ? <LineView key={k} row={r} level={level} />
       : r.Kind === "separator" ? <SkiaShape key={k} HeightRequest={1} HorizontalOptions="Fill" BackgroundColor={EDGE} Margin={SEPARATOR_MARGIN} AccessibilityRole={Aria.RoleSeparator} />
       : r.Kind === "heading" ? <SkiaLabel key={k} Text={r.Text} FontSize={12} FontFamily="FontTextBold" TextColor={ACCENT} Margin={HEADING_MARGIN} AccessibilityRole={Aria.RoleHeading} />
       : <SkiaLabel key={k} Text={r.Text} FontSize={13} TextColor={MUTED} Margin={CAPTION_MARGIN} AccessibilityRole={Aria.RoleHeading} />);
   }
-  /** A dropdown: its own React root (a popup window), re-rendered when it walks into a level. */
-  function Panel({ register }: { register: (changed: () => void) => void }) {
-    const [, tick] = useReducer((n: number) => n + 1, 0);
-    register(tick);
-    const level = st.levels[st.levels.length - 1];
+  /** A menu's or a submenu's panel: its own React root (a popup window). */
+  function Panel({ rows, title, level }: { rows: Row[]; title: string; level: Level }) {
     return (
       <SkiaShape BackgroundColor={PANEL} StrokeColor={EDGE} StrokeWidth={1} WidthRequest={240} Padding={PANEL_PADDING} Shadows={SHADOWS}>
         {/* as tall as its lines, never taller than the window under the bar: it scrolls then */}
         <SkiaScroll Orientation="Vertical" HorizontalOptions="Fill" MaximumHeightRequest={Math.max(120, (canvas?.Element.clientHeight ?? 660) - 60)}>
-          <SkiaStack Spacing={0} HorizontalOptions="Fill" AccessibilityRole={Aria.RoleMenu} AccessibilityLabel={level?.Title} KeyboardWrap>
-            <Rows rows={st.rows} />
+          <SkiaStack Spacing={0} HorizontalOptions="Fill" AccessibilityRole={Aria.RoleMenu} AccessibilityLabel={title} KeyboardWrap>
+            <Rows rows={rows} level={level} />
           </SkiaStack>
         </SkiaScroll>
       </SkiaShape>
