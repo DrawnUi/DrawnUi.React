@@ -134,6 +134,7 @@
     "browser:wheel-glide": "node dev/check-wheel-glide.mjs",
     "browser:scrollbar-thumb": "node dev/check-scrollbar-thumb.mjs",
     "browser:menu-focus": "node dev/check-menu-focus.mjs",
+    "browser:menubar-leave": "node dev/check-menubar-leave.mjs",
     "check:release-velocity": "node dev/check.mjs dev/check-release-velocity.ts",
     "check:quiet-animations": "node dev/check.mjs dev/check-quiet-animations.ts",
     "check:skew-sign": "node dev/check.mjs dev/check-skew-sign.ts",

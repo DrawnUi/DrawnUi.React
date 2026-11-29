@@ -304,11 +304,31 @@ export function MenusPage() {
     };
     const onChar = () => {};
     const onMove = () => { bar.current.mouseAt = performance.now(); };
+    // As native menu bars (DrawnUi.Net f60a820ae): with the keyboard on the bar and no menu open, a press anywhere off the
+    // titles lets the bar go, and the press still goes on to what is under it (the keyboard is not given back over it);
+    // the window losing focus lets the bar go too. A press on a title is the title's own (it opens its menu).
+    const onPress = (e: PointerEvent) => {
+      const b = bar.current, canvas = canvasOf();
+      if (!b.active || barOpen() || !canvas) return;
+      const r = canvas.Element.getBoundingClientRect(), scale = canvas.RenderingScale;
+      const x = (e.clientX - r.left) * scale, y = (e.clientY - r.top) * scale;
+      const onTitle = tops.current.some((t) => { const p = t.GetAccessibilityPixelRect(); return x >= p.Left && x <= p.Right && y >= p.Top && y <= p.Bottom; });
+      if (onTitle) return;
+      const focused = canvas.AccessibilityManager.FocusedNode;
+      b.active = false; b.title = -1; b.back = undefined;
+      paintBar();
+      if (focused && tops.current.includes(focused as SkiaShapeCtrl)) canvas.KeyboardFocusNode = undefined;
+    };
+    const onBlur = () => { const b = bar.current; if (b.active && !barOpen()) leaveBar(); };
     KeyboardManager.Subscribe(onKey, onChar, onUp);
     window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerdown", onPress, true);
+    window.addEventListener("blur", onBlur);
     return () => {
       KeyboardManager.Unsubscribe(onKey, onChar, onUp);
       window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerdown", onPress, true);
+      window.removeEventListener("blur", onBlur);
       const b = bar.current;
       b.canvas?.PopupWindowClosed.delete(onClosed);
       b.canvas?.ClosePopupWindows();
