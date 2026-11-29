@@ -67,7 +67,10 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
     await click("File", "menuitem", true); await click("Home");
     check(`${name} wide: File › Home goes back to the catalog`, (await hash()) === "" || (await hash()) === "#/" || (await hash()) === "#", await hash());
     await click("SVG", "button"); await sleep(600);
-    await click("File", "menuitem", true); await click("Recent");
+    await click("File", "menuitem", true);
+    const heights = await page.evaluate(() => [...document.querySelectorAll("[role=menuitem]")].filter((n) => n.getBoundingClientRect().top > 40).map((n) => Math.round(n.getBoundingClientRect().height)));
+    check(`${name} wide: every line of File is the same height (the "›" at the text's size)`, heights.length === 2 && heights[0] === heights[1], heights);
+    await click("Recent");
     const recent = await lines();
     check(`${name} wide: Recent lists both screens, newest first, under a back line`, JSON.stringify(recent) === JSON.stringify(["Back to File", "SVG", "Images"]), recent);
     await click("Images");

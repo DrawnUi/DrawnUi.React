@@ -49,6 +49,11 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.1.1
+
+- **Bordered shapes:** a shape with a stroke that sizes to its content keeps the content's full size inside the stroke, as
+  in DrawnUI for .NET.
+
 ## What's new in 1.1.0
 
 - **Masonry columns follow window width:** with `Split = 0` and a `MinimumColumnWidth`, a `SkiaMasonry` fits as many

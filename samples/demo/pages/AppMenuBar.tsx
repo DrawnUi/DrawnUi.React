@@ -518,7 +518,7 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
         }}
         Tapped={(_, e) => { if (primary(e)) pick(row.Index); }}>
         <SkiaLabel Text={row.Line.Text} FontSize={14} TextColor={on ? Colors.White : MUTED} VerticalOptions="Center" AccessibilityRole={Aria.RolePresentation} />
-        <SkiaLabel Text={row.Line.Sub ? "›" : ""} FontSize={16} TextColor={MUTED} HorizontalOptions="End" VerticalOptions="Center" AccessibilityRole={Aria.RolePresentation} />
+        <SkiaLabel Text={row.Line.Sub ? "›" : ""} FontSize={14} TextColor={MUTED} HorizontalOptions="End" VerticalOptions="Center" AccessibilityRole={Aria.RolePresentation} />
       </SkiaShape>
     );
   }
