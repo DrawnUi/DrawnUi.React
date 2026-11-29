@@ -309,6 +309,18 @@ const expected = (heights: readonly number[]) => {
       const got = columnsAt(minimum, W, scale);
       check(`Split 0, MinimumColumnWidth ${minimum}, ${W} px at scale ${scale}: ${want} column(s), every cell inside the width`, got.columns === want && got.inside, JSON.stringify(got));
     }
+    // an unbounded width (a pass before the window has a size, inside a horizontal scroll): one column, no throw (C# d6ee2d925)
+    {
+      let got = "";
+      try {
+        const l = new SkiaLayout(); l.Type = "Masonry"; l.Split = 0; l.Spacing = 10; l.MinimumColumnWidth = 100;
+        for (const h of HEIGHTS) { const c = new SkiaShape(); c.WidthRequest = 50; c.HeightRequest = h; l.AddSubView(c); }
+        l._superview = new FakeCanvas() as unknown as Canvas;
+        l.Measure(Infinity, Infinity, 1);
+        got = `ok ${l.MeasuredSize.Pixels.Width}x${l.MeasuredSize.Pixels.Height}`;
+      } catch (e) { got = String(e); }
+      check("Split 0 + MinimumColumnWidth measured with an unbounded width: one column as wide as its cells, no throw", got === "ok 50x410", got); // 6 cells 50 wide: 360 + 5 spacings
+    }
     // templated: recomputed when the width changes
     const t = templated(HEIGHTS, 230, 400);
     t.masonry.Split = 0; t.masonry.Spacing = 10; t.masonry.MinimumColumnWidth = 100;

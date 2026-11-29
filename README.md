@@ -49,6 +49,11 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.1.2
+
+- **Masonry in any width:** a `SkiaMasonry` with `Split = 0` measured before its window has a size, or inside a
+  horizontal scroll, lays out one column as wide as its items.
+
 ## What's new in 1.1.1
 
 - **Bordered shapes:** a shape with a stroke that sizes to its content keeps the content's full size inside the stroke, as

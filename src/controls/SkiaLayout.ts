@@ -568,7 +568,7 @@ export class SkiaLayout extends SkiaControl {
   private GetMasonryColumns(width: number, scale: number): number {
     if (this.Split > 0) return this.Split;
     const minimum = this.MinimumColumnWidth;
-    if (minimum <= 0 || width <= 0) return 1;
+    if (minimum <= 0 || !(width > 0) || !isFinite(width)) return 1; // an unbounded width (no size yet, a horizontal scroll): one column
     const spacing = this.Spacing * scale;
     return Math.max(1, Math.floor((width + spacing) / (minimum * scale + spacing)));
   }
@@ -583,8 +583,13 @@ export class SkiaLayout extends SkiaControl {
   private MeasureMasonry(width: number, scale: number): { w: number; h: number } {
     const columns = this.GetMasonryColumns(width, scale);
     const spacing = Math.round(this.Spacing * scale);
-    // whole pixels, rounded down: rounded up, the last column ended past the layout's width
-    const columnWidth = columns > 1 ? Math.floor((width - (columns - 1) * this.Spacing * scale) / columns) : width;
+    // whole pixels, rounded down: rounded up, the last column ended past the layout's width. An unbounded width (no size
+    // yet, a horizontal scroll) gives no column width: the columns are as wide as the widest item measured unbounded.
+    let columnWidth: number;
+    if (!isFinite(width)) {
+      columnWidth = 0;
+      for (const v of this.LayoutViews()) if (v.IsVisible) columnWidth = Math.max(columnWidth, v.Measure(Infinity, Infinity, scale).Pixels.Width);
+    } else columnWidth = columns > 1 ? Math.floor((width - (columns - 1) * this.Spacing * scale) / columns) : width;
     const bottoms = new Array<number>(columns).fill(0), rows = new Array<number>(columns).fill(0);
     this.wrapSlots = [];
     for (const v of this.LayoutViews()) {

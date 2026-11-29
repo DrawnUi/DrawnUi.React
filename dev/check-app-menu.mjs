@@ -18,7 +18,10 @@ async function open(type, width) {
   const page = await (await browser.newContext({ viewport: { width, height: 760 } })).newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e).slice(0, 160)));
-  await page.goto(`${base}/`); await sleep(4000);
+  await page.goto(`${base}/`);
+  // ready: the menu bar and the catalog in the overlay (a live site loads slower than the dev server), up to 30 s
+  for (let i = 0; i < 300; i++) { if (await page.evaluate(() => document.querySelectorAll("[role]").length > 6)) break; await sleep(100); }
+  await sleep(1000);
   const nodes = (role) => page.evaluate((role) => [...document.querySelectorAll(`[role="${role}"]`)].map((n) => { const r = n.getBoundingClientRect(); return { label: n.getAttribute("aria-label") ?? n.textContent, x: r.x + r.width / 2, y: r.y + r.height / 2, top: r.y, bottom: r.y + r.height, left: r.x }; }), role);
   /** The app bar's node (its titles sit in the top 40 points) or a menu line, by label. */
   const find = async (label, role = "menuitem", bar = false) => (await nodes(role)).filter((n) => n.label === label && (!bar || n.bottom <= 40)).pop();
