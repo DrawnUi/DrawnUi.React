@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import type { SkiaControl, SkiaShape as SkiaShapeCtrl } from "drawnui-react/core";
 import { PUBLISH } from "../publish";
 import { SAMPLES } from "./catalog";
@@ -7,7 +6,7 @@ import { Aria, Colors, SkiaLabel, SkiaMasonry, SkiaScroll, SkiaShape, SkiaStack,
 
 /** Root menu styled after drawnui.net: dark body, logo + bold title, sample cards below. */
 const SUBTITLE_MARGIN = new Thickness(0, -12, 0, 0); // hoisted: a new Thickness per render would remeasure
-const MAX_WIDTH = 820, PAGE_PADDING = 24, GAP = 16;
+const GAP = 16;
 // title gradients cycle through the drawnui.net accents
 const TITLE_GRADIENTS: [string, string][] = [["#6EA8FE", "#0D6EFD"], ["#D63384", "#FD7E14"], ["#20C997", "#0DCAF0"], ["#FFC107", "#FD7E14"], ["#A98EFF", "#6610F2"], ["#0DCAF0", "#6EA8FE"]];
 
@@ -18,13 +17,8 @@ function OpenRepository(): void {
   window.open("https://github.com/DrawnUi/DrawnUi.React", "_blank", "noopener,noreferrer");
 }
 
-/** Masonry columns: two when the page is wide enough (inner width >= 640 points), one otherwise; follows resizes. */
-function useColumns(): number {
-  const compute = () => (Math.min(MAX_WIDTH, window.innerWidth) - PAGE_PADDING * 2 >= 640 ? 2 : 1);
-  const [columns, setColumns] = useState(compute);
-  useEffect(() => { const onResize = () => setColumns(compute()); window.addEventListener("resize", onResize); return () => window.removeEventListener("resize", onResize); }, []);
-  return columns;
-}
+/** A card's narrowest width: two columns once the page is 640 points wide inside (the masonry counts them, Split 0). */
+const CARD_MINIMUM_WIDTH = (640 - GAP) / 2;
 
 /** A card under the mouse turns a step lighter (desktop hover). */
 const hoverCard = (me: SkiaControl, on: boolean) => {
@@ -36,7 +30,6 @@ const hoverCard = (me: SkiaControl, on: boolean) => {
 
 export function RootPage() {
   const shell = useShell();
-  const columns = useColumns();
   return (
     <SkiaScroll HorizontalOptions="Fill" VerticalOptions="Fill" Orientation="Vertical">
 
@@ -47,9 +40,9 @@ export function RootPage() {
 
         {/* samples */}
         {/* two columns on wide screens, one on phones: cards in a SkiaMasonry, each column as tall as its cards */}
-        <SkiaMasonry Split={columns} Spacing={GAP} HorizontalOptions="Fill" UseCache="ImageComposite">
+        <SkiaMasonry Split={0} Spacing={GAP} HorizontalOptions="Fill" UseCache="ImageComposite">
           {SAMPLES.map((s, i) => (
-            <SkiaShape key={s.route} Type="Rectangle" CornerRadius={12} BackgroundColor="#2B3035" StrokeColor="#373B3E" StrokeWidth={1} HorizontalOptions="Fill" AnimationTapped="Ripple" HoverChanged={hoverCard} Tapped={(_, e) => { if ((e.Parameters.Event.Pointer?.Button ?? "Left") === "Left") void shell.GoToAsync(s.route); }}
+            <SkiaShape key={s.route} Type="Rectangle" CornerRadius={12} BackgroundColor="#2B3035" StrokeColor="#373B3E" StrokeWidth={1} HorizontalOptions="Fill" MinimumWidthRequest={CARD_MINIMUM_WIDTH} AnimationTapped="Ripple" HoverChanged={hoverCard} Tapped={(_, e) => { if ((e.Parameters.Event.Pointer?.Button ?? "Left") === "Left") void shell.GoToAsync(s.route); }}
               AccessibilityRole={Aria.RoleButton} AccessibilityLabel={s.title} AccessibilityHint={s.text}>
               <SkiaStack Spacing={6} Padding={new Thickness(24, 20, 48, 20)}>
                 <SkiaLabel Text={s.title} FontSize={22} FontFamily="FontTextBold" TextColor={Colors.White} FillGradient={{ Type: "Linear", Angle: 0, Colors: TITLE_GRADIENTS[i % TITLE_GRADIENTS.length] }} AccessibilityRole={Aria.RolePresentation} />

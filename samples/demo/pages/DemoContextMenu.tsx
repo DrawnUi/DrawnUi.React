@@ -19,12 +19,15 @@ export function handleContextMenu(e: ContextMenuEventArgs): boolean {
 
 const CANVASKIT = (pkg.dependencies["canvaskit-wasm"] ?? "").replace(/^[\^~]/, "");
 
+/** The library and CanvasKit versions: the version toast's text, also the About dialog's. */
+export const VersionsText = () => `drawnui-react ${pkg.version} · CanvasKit ${CANVASKIT}`;
+
 /** Mount once inside SkiaShell (it needs the shell for the toast); renders nothing itself. */
 export function DemoContextMenu() {
   const shell = useShell();
   useEffect(() => {
     current = () => {
-      shell.ShowToast(`drawnui-react ${pkg.version} · CanvasKit ${CANVASKIT}`, 3000);
+      shell.ShowToast(VersionsText(), 3000);
       return true;
     };
     return () => { current = null; };

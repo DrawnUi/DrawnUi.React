@@ -20,7 +20,8 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
     page.on("pageerror", (e) => errors.push(String(e).slice(0, 160)));
     await page.goto(`${base}/?r=menus#/menus`); await sleep(4000);
     const box = (label, role) => page.evaluate(([label, role]) => {
-      const n = [...document.querySelectorAll(`[role="${role}"]`)].find((x) => x.getAttribute("aria-label") === label);
+      // the page's own bar: the app menu bar above the shell has a File too (its titles sit in the top 40 points)
+      const n = [...document.querySelectorAll(`[role="${role}"]`)].find((x) => x.getAttribute("aria-label") === label && x.getBoundingClientRect().top > 40);
       if (!n) return null; const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height };
     }, [label, role]);
     const active = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);

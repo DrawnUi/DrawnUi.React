@@ -1,10 +1,11 @@
-import { type ReactElement, StrictMode, useState } from "react";
+import { type ReactElement, StrictMode, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Canvas, SkiaLabelFps, SkiaLayer, SkiaShell, Super } from "drawnui-react";
+import { Canvas, type ShellNavigation, SkiaLabelFps, SkiaLayer, SkiaShell, Super } from "drawnui-react";
 import { type Canvas as CanvasView, SkiaImageManager, Thickness, TooltipStyle } from "drawnui-react/core";
 import { CanvasViewContext } from "./pages/canvasView";
 import { RootPage } from "./pages/RootPage";
 import { MenusPage } from "./pages/MenusPage";
+import { AppMenuBar, AppMenuEvents } from "./pages/AppMenuBar";
 import { DemoContextMenu, handleContextMenu } from "./pages/DemoContextMenu";
 import { SAMPLES } from "./pages/catalog";
 import { ImagesPage } from "./pages/ImagesPage";
@@ -87,17 +88,23 @@ const ROUTES = Object.fromEntries(Object.entries({
 } satisfies Record<string, () => ReactElement>).map(([route, content]) => [route, page(content)]));
 const TITLES = Object.fromEntries(SAMPLES.map((s) => [s.route, s.title]));
 const FPS_MARGIN = new Thickness(0, 0, 4, 24);
+/** The app menu bar's height: the shell starts under it (hello-app rule 12). */
+const UNDER_MENU = new Thickness(0, 40, 0, 0);
 
 function App() {
   const [view, setView] = useState<CanvasView | null>(null);
+  const shell = useRef<ShellNavigation>(null);
   return (
     <Canvas ref={setView} BackgroundColor="#212529" RenderingMode="Accelerated" Gestures="Enabled" style={{ height: "100%" }} ContextMenu={(_, e) => handleContextMenu(e)}>
       <CanvasViewContext.Provider value={view}>
         <SkiaLayer VerticalOptions="Fill">
-          <SkiaShell Routes={ROUTES} Titles={TITLES}>
-            <RootPage />
-            <DemoContextMenu />
-          </SkiaShell>
+          <SkiaLayer VerticalOptions="Fill" Margin={UNDER_MENU}>
+            <SkiaShell ref={shell} Routes={ROUTES} Titles={TITLES} RouteChanged={(r) => AppMenuEvents.RouteChanged(r)} Navigated={() => AppMenuEvents.Navigated()}>
+              <RootPage />
+              <DemoContextMenu />
+            </SkiaShell>
+          </SkiaLayer>
+          <AppMenuBar shell={shell} canvas={view} />
           {/* dev server only, like the .NET samples' #if DEBUG SkiaLabelFps */}
           {import.meta.env.DEV && <SkiaLabelFps Margin={FPS_MARGIN} VerticalOptions="End" HorizontalOptions="End" Rotation={-45} BackgroundColor="#8B0000" TextColor="#FFFFFF" ZIndex={110} />}
         </SkiaLayer>
