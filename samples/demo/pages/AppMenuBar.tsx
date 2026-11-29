@@ -403,8 +403,7 @@ export function AppMenuBar({ shell, canvas }: { shell: RefObject<ShellNavigation
         case "Escape": {
           if (st.levels.length > 1) { goBack(); break; }
           const open = st.open;
-          closeMenu();
-          if (open === HAMBURGER) { leaveBar(); break; }
+          closeMenu(); // one level: the keyboard stays on the title (the hamburger for the drawer)
           st.title = open;
           const t = titleNode(open);
           if (t) canvas.SetAccessibilityFocus(t);

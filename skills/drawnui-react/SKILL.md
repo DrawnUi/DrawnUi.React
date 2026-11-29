@@ -96,7 +96,9 @@ createRoot(document.getElementById("root")!).render(
 - Masonry (`<SkiaMasonry>` = `Type="Masonry"`, `Split` 2, horizontal fill): `Split` columns of equal width, every
   item goes to the bottom of the shortest column, so items of different heights leave no gaps (a `SkiaWrap` with
   `Split` makes rows, each as tall as its tallest item). `Spacing` is the gap between columns and between items; the
-  first item is top left. Children or `ItemsSource` + `ItemTemplate` (recycled cells, `LoadMore`, `ScrollToIndex`
+  first item is top left. `Split={0}`: as many columns as fit the cells' `MinimumWidthRequest` (the widest child's,
+  or the item template's), counted again on every resize, one column when no cell sets a minimum: a card grid that
+  goes from one column on a phone to two or three on a desktop with no resize code. Children or `ItemsSource` + `ItemTemplate` (recycled cells, `LoadMore`, `ScrollToIndex`
   inside a vertical `SkiaScroll`). An appended page measures only the new items, an item that changes size is
   measured alone, then the items are placed again. Every item is laid out, so the first layout and an insert in the
   middle cost time in proportion to the item count. A cell that sets its size from its item marks itself for measure
@@ -127,7 +129,8 @@ createRoot(document.getElementById("root")!).render(
 - `SkiaShell` (JSX `<SkiaShell>` from `drawnui-react`; the same shell as a control, `new SkiaShell()` with controls as pages, from `drawnui-react/core`): `Routes` (page factories receive the navigation arguments), `GoToAsync("detail?id=7")`
   or `GoToAsync("detail", true, { id: 7 })`, `useShell()` inside pages (`GoBackAsync`, `OpenPopupAsync`,
   `PushModalAsync`, `ShowToast`, tabs), `Navigating` (set `e.Cancel`) / `Navigated` / `RouteChanged`, browser
-  history + deep links (`UseBrowserHistory`), safe-area `Insets`.
+  history + deep links (`UseBrowserHistory`), safe-area `Insets`. `RouteChanged` fires once when the shell starts (a deep link's
+  page): a component that mounts later and needs the route reads `useShell().Route` or keeps the last value it got.
 - Colors are DrawnUi strings everywhere: `#RGB`, `#ARGB`, `#RRGGBB`, `#AARRGGBB` (alpha FIRST, as in MAUI / C#), or
   `rgb()` / `rgba()`. When app code paints with CanvasKit directly (an offscreen `Surface`, a `Paint`), convert with
   `Super.ParseColor(color)`; never call `CK.parseColorString` (CSS order, reads `#22FFFFFF` as opaque cyan) or build
@@ -138,6 +141,15 @@ createRoot(document.getElementById("root")!).render(
   CK.FilterMode.Linear, CK.MipmapMode.Linear, paint)`; keep cubic (`1/3, 1/3` = Mitchell) for enlarging. On an
   image decoded or drawn on the CPU, `MipmapMode.Linear` also makes the mipmaps itself (a 512 px pattern of 2 px lines
   shrunk to 64 px keeps every line, in Node and in WebGL); `MipmapMode.None` and cubic lose such lines.
+- Heavy offscreen rendering (thumbnails, icon sets, exports): a Web Worker with its own CanvasKit
+  (`CanvasKitInit({ locateFile: () => wasmUrl })`, same `canvaskit-wasm/bin/full` files as the engine, so the browser
+  cache serves them) on its own GPU: `ck.MakeWebGLContext(ck.GetWebGLContext(new OffscreenCanvas(1, 1)))`, then
+  `ck.MakeRenderTarget(context, w, h)` per image, `readPixels` to send the result back. Measured (CanvasKit 0.42,
+  Chrome): 20-40x the CPU raster speed, 9x with readback and transfer for 94 thumbnails; against an 8x supersampled
+  reference the GPU is as close or closer than the CPU at every size, much closer for blurred shadows. Keep the CPU
+  path (`ck.MakeSurface`) as the fallback: no WebGL in workers, a `webglcontextlost` on the OffscreenCanvas, or an
+  error, then redo the job on the CPU. The page's thread stays free (blocked 14-40 ms at most). Set `worker: { format:
+  "es" }` in vite.config.
 - An app icon or any PNG that must have no alpha channel: copy the pixels into `CK.MakeImage` with
   `alphaType: CK.AlphaType.Opaque` and encode that; the PNG comes out RGB (color type 2).
 - Images (`SkiaImageManager`, as DrawnUi.Net): every control on the same source shares one decoded image

@@ -121,6 +121,7 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
     check(`${name} 400: ... with the screen opened under Recent`, (await lines()).includes("Images"), await lines());
     await page.keyboard.press("Escape");
     check(`${name} 400: Escape closes the drawer`, await within(async () => !(await lines()).includes("Home")), await lines());
+    check(`${name} 400: ... one level: the keyboard stays on the hamburger`, (await active()).label === "Menu", await active());
     check(`${name} 400: no page errors`, t.errors.length === 0, t.errors.join(" | "));
   } finally { await t.browser.close(); }
 }

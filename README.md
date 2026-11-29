@@ -49,6 +49,12 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.1.0
+
+- **Masonry columns follow window width:** with `Split = 0`, a `SkiaMasonry` fits as many columns as its cells'
+  `MinimumWidthRequest` allows and counts them again on every resize; without a minimum width it keeps one column.
+- **Menus:** menu lines mark keyboard position with their highlight alone, no focus outline around them.
+
 ## What's new in 1.0.4
 
 - **Mouse wheel:** a notch glides its 150 points and the page comes to rest right after the wheel stops, as in DrawnUI for
