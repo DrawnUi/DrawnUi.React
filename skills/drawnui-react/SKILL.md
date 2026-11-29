@@ -115,6 +115,9 @@ createRoot(document.getElementById("root")!).render(
   carries the whole hidden time as its delta. Reference: the demo's `#/pong` page (`samples/demo/pages/pong`).
 - A `SkiaScroll` sizes to its content on a side without a request that is not `Fill`, up to the space it is given
   (as DrawnUI for .NET and Rust): give a page or list scroll `HorizontalOptions="Fill" VerticalOptions="Fill"`.
+- Taps on rows of a `SkiaScroll` work as phone lists: a swipe (a release faster than `SkiaScroll.TapMaxVelocity`, 200 pt/s,
+  or one that flings) taps no row; a press on a list still flinging stops it and taps nothing; a press that moved a
+  pixel or two and was let go slowly is a tap on its row (drags still start at once).
 - `SkiaScroll` extras are JSX children with a `Tag`: `Tag="Header"`, `"Footer"`, `"RefreshIndicator"`,
   `"ScrollBar"`, `"ScrollBarHorizontal"`; everything else is the single `Content`. Header modes: in the flow,
   `HeaderSticky`, `HeaderBehind` + `HeaderParallaxRatio`; `ScrollBarsVisibility`, or `<SkiaScrollBar Tag="ScrollBar" IsDraggable />`
