@@ -28,6 +28,14 @@ export type SystemTheme = "Light" | "Dark";
 export class Canvas {
   /** Points a pointer may travel between Down and Up and still count as a tap (AppoMobi TouchEffect default). */
   static TappedCancelMoveThresholdPoints = 16;
+  /**
+   * How far a single pointer goes from the press, in points, before its first drag (Panning) is sent; under it a click
+   * or a tap stays one. The rule and value of AppoMobi gestures on Android (TouchEffect.FirstPanThreshold) and of the
+   * DrawnUi.Net desktop heads (Canvas.FirstPanThresholdPoints, 5).
+   */
+  static FirstPanThresholdPoints = 5;
+  /** Pointers whose first drag was sent (FirstPanThresholdPoints passed). */
+  private readonly dragStarted = new Set<number>();
   /** Alias of TouchEffect.LongPressTimeMsDefault: how long a press is held still to be a LongPressing. */
   static get LongPressTimeMs(): number { return TouchEffect.LongPressTimeMsDefault; }
   static set LongPressTimeMs(ms: number) { TouchEffect.LongPressTimeMsDefault = ms; }
@@ -1159,7 +1167,7 @@ export class Canvas {
     this.claimedTouches.clear();
     for (const id of [...this.longPressTimers.keys()]) this.DisarmLongPress(id);
     this.longPressed.clear();
-    this.activeTouchIds.clear(); this.pointerDownArgs.clear(); this.previousTouchArgs.clear(); this.fingers.Reset();
+    this.activeTouchIds.clear(); this.pointerDownArgs.clear(); this.previousTouchArgs.clear(); this.dragStarted.clear(); this.fingers.Reset();
   }
 
   /** Port of DrawnUi.Blazor Canvas.OnTouchAction: per-pointer state machine producing Down / Panning / Tapped / Up. */
@@ -1178,6 +1186,7 @@ export class Canvas {
         this.multiTouch = true;
       }
       this.activeTouchIds.add(id);
+      this.dragStarted.delete(id);
       args.NumberOfTouches = this.activeTouchIds.size;
       args.StartingLocation = args.Location;
       args.IsInContact = true;
@@ -1205,6 +1214,20 @@ export class Canvas {
       if (this.activeTouchIds.size > 1) args.Manipulation = this.fingers.AddMovement(id, args.Location); // nothing for one finger
       const threshold = Canvas.TappedCancelMoveThresholdPoints * Math.max(0.1, this.RenderingScale);
       if (Math.abs(args.Distance.Total.X) >= threshold || Math.abs(args.Distance.Total.Y) >= threshold) this.DisarmLongPress(id);
+      if (this.activeTouchIds.size === 1) {
+        // the drag filters of AppoMobi gestures on Android (DrawnUi.Net fe2ef0545 on the desktop heads): micro moves (under a
+        // pixel, or with almost no speed) are no drag, and the first drag waits until the pointer went FirstPanThresholdPoints
+        // from the press, so a click or a tap whose pointer moves a pixel or two stays one. Nothing is lost: the move is not
+        // remembered as sent, so the next drag carries the whole move since the last one sent.
+        const density = Math.max(0.1, this.RenderingScale);
+        if ((Math.abs(args.Distance.Delta.X) < 1 && Math.abs(args.Distance.Delta.Y) < 1)
+          || (Math.abs(args.Distance.Velocity.X / density) < 1 && Math.abs(args.Distance.Velocity.Y / density) < 1)) return;
+        if (!this.dragStarted.has(id)) {
+          const start = Canvas.FirstPanThresholdPoints * density;
+          if (Math.abs(args.Distance.Total.X) < start && Math.abs(args.Distance.Total.Y) < start) return;
+          this.dragStarted.add(id);
+        }
+      }
       if (args.Distance.Delta.X !== 0 || args.Distance.Delta.Y !== 0) this.OnGestureEvent(args, "Panning");
       this.previousTouchArgs.set(id, args);
       return;
@@ -1222,6 +1245,7 @@ export class Canvas {
       this.previousTouchArgs.delete(id);
       this.pointerDownArgs.delete(id);
       this.activeTouchIds.delete(id);
+      this.dragStarted.delete(id);
       if (this.activeTouchIds.size === 0) this.fingers.Reset(); else this.fingers.Lifted(id);
     }
   }

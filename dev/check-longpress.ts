@@ -13,7 +13,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const canvas = Object.create(Canvas.prototype) as Canvas & Record<string, unknown>;
   Object.assign(canvas, {
     gestures: "Lock", RenderingScale: 1, activeTouchIds: new Set(), pointerDownArgs: new Map(), previousTouchArgs: new Map(),
-    pendingGestures: [], claimedTouches: new Set(), longPressTimers: new Map(), longPressed: new Set(), fingers: new MultitouchTracker(), multiTouch: false, Update: () => {},
+    pendingGestures: [], claimedTouches: new Set(), longPressTimers: new Map(), longPressed: new Set(), fingers: new MultitouchTracker(), dragStarted: new Set(), multiTouch: false, Update: () => {},
   });
   const pending = () => canvas.pendingGestures as SkiaGesturesParameters[];
   const send = (type: TouchActionEventArgs["Type"], x: number, y: number) => {
@@ -44,7 +44,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   send("Pressed", 50, 50); await sleep(50); send("Released", 50, 50); await sleep(250);
   check("a quick press is a tap, no long press later", types() === "Down,Tapped,Up");
 
-  send("Pressed", 50, 50); send("Moved", 90, 50); await sleep(300); send("Released", 90, 50);
+  send("Pressed", 50, 50); await sleep(16); send("Moved", 90, 50); await sleep(300); send("Released", 90, 50); // a move a frame later, as a hand
   check("moved past the threshold: no LongPressing", types() === "Down,Panning,Up");
 
   console.log(failures ? `FAIL: ${failures} checks` : "OK: long press");

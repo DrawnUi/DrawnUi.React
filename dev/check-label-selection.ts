@@ -65,7 +65,9 @@ const element = {
     type, pointerId, pointerType: device, clientX: x, clientY: y, offsetX: x, offsetY: y, button: type === "pointermove" ? -1 : button, buttons: down ? (button === 2 ? 2 : 1) : 0, isTrusted: true,
   });
   const press = (x: number, y: number) => { down = true; ptr("pointerdown", x, y); frame(); };
-  const move = (x: number, y: number) => { ptr("pointermove", x, y); frame(); };
+  // a move a frame after the last event, as a hand: moves microseconds apart have no speed, and the canvas sends no drag for those
+  const wait = (ms: number) => { const end = performance.now() + ms; while (performance.now() < end); };
+  const move = (x: number, y: number) => { wait(16); ptr("pointermove", x, y); frame(); };
   const release = (x: number, y: number) => { down = false; ptr("pointerup", x, y); frame(); pointerId++; };
   const drag = (x1: number, y1: number, x2: number, y2: number) => { press(x1, y1); move((x1 + x2) / 2, (y1 + y2) / 2); move(x2, y2); release(x2, y2); };
   const tap = (x: number, y: number) => { press(x, y); release(x, y); };

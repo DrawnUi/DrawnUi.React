@@ -36,7 +36,7 @@ function robot(root: SkiaControl) {
   const c = Object.create(Canvas.prototype) as Record<string, unknown>;
   Object.assign(c, {
     gestures: "Lock", gestureOwner: null, content: root, activeTouchIds: new Set(), pointerDownArgs: new Map(), previousTouchArgs: new Map(),
-    pendingGestures: [], claimedTouches: new Set(), longPressTimers: new Map(), longPressed: new Set(), fingers: new MultitouchTracker(), multiTouch: false, Update() {},
+    pendingGestures: [], claimedTouches: new Set(), longPressTimers: new Map(), longPressed: new Set(), fingers: new MultitouchTracker(), dragStarted: new Set(), multiTouch: false, Update() {},
   });
   const canvas = c as unknown as Canvas & { ProcessPendingGestures(): void };
   let t = 1000;

@@ -20,7 +20,7 @@ const near = (a: number | undefined, b: number, eps = 0.01) => a !== undefined &
     Object.assign(c, {
       gestures: "Lock", gestureOwner: null, activeTouchIds: new Set(), pointerDownArgs: new Map(), previousTouchArgs: new Map(),
       pendingGestures: [], claimedTouches: new Set(), longPressTimers: new Map(), longPressed: new Set(), Update() {},
-      fingers: new MultitouchTracker(), multiTouch: false, RenderingScale: 1,
+      fingers: new MultitouchTracker(), dragStarted: new Set(), multiTouch: false, RenderingScale: 1,
     });
     const cv = c as unknown as Canvas;
     let ms = 1000;

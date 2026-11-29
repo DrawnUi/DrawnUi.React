@@ -2,8 +2,8 @@
 // a running dev server (`node dev/check-swipe-tap.mjs [base url]`, default http://localhost:5173), on
 // dev/fixtures/SwipeTapFixture.tsx, with the mouse and with touch (pointer events of type touch):
 // a flick (short or long) taps no row and flings the list; a press on the flinging list stops it and taps no row; the
-// next press taps its row; a plain press taps its row, and so does a press that wobbled a few points and was let go
-// slowly (under SkiaScroll.TapMaxVelocity). The Node twin (`npm run check:swipe-tap`) sends Tapped before and
+// next press taps its row; a plain press taps its row, and so does a click whose pointer moved 1-3 points (no drag
+// under Canvas.FirstPanThresholdPoints); a 30 point drag scrolls. The Node twin (`npm run check:swipe-tap`) sends Tapped before and
 // after Up through the canvas pipeline.
 import { createRequire } from "node:module";
 const { chromium, webkit } = createRequire(import.meta.url)("playwright-core");
@@ -38,14 +38,20 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
 
       await press(200, 130); await sleep(500);
       check(`${name} ${input}: a plain press taps its row`, JSON.stringify((await state()).taps) === "[2]", await state());
-      // a press that wobbles 3 points over 300 ms and is let go slowly: a tap, no fling
-      await reset();
-      await ptr("pointerdown", 200, 330);
-      for (const y of [329, 328, 327]) { await sleep(100); await ptr("pointermove", 200, y); }
-      await sleep(100); await ptr("pointerup", 200, 327); await sleep(500);
-      const w = await state();
-      check(`${name} ${input}: a press that wobbled 3 points and was let go slowly taps its row, no fling`, w.taps.length === 1 && !w.scrolling, w);
-      await page.evaluate(() => window.__st.Scroll.ScrollTo(0, 0, 0, false)); await sleep(300);
+      // a click whose pointer moves 1 / 2 / 3 points, one point a frame (C# DesktopClickMoveTests): no drag, a tap; 30 scrolls
+      for (const dy of [1, 2, 3, 30]) {
+        await reset();
+        await ptr("pointerdown", 100, 150);
+        const steps = Math.max(1, dy);
+        for (let i = 1; i <= steps; i++) { await sleep(16); await ptr("pointermove", 100, 150 - (dy * i) / steps); }
+        await sleep(30); await ptr("pointerup", 100, 150 - dy); await sleep(600);
+        const c = await state();
+        const tap = dy < 5;
+        check(`${name} ${input}: a click whose pointer moved ${dy} points ${tap ? "taps its row" : "scrolls, no tap"}`,
+          tap ? JSON.stringify(c.taps) === "[2]" && c.offset === 0 : c.taps.length === 0 && c.offset < -20, c);
+        await page.evaluate(() => window.__st.Scroll.ScrollTo(0, 0, 0, false)); await sleep(300);
+      }
+
       for (const [label, y0, y1, steps] of [["a long flick", 500, 200, 8], ["a short flick", 400, 370, 3]]) {
         await reset();
         await drag(y0, y1, steps); await sleep(60);

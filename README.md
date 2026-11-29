@@ -54,8 +54,9 @@ DrawnUI is MIT licensed in every language and on every platform: desktop, mobile
 - **Masonry columns follow window width:** with `Split = 0` and a `MinimumColumnWidth`, a `SkiaMasonry` fits as many
   columns as the width allows and counts them again on every resize, its cells filling their column.
 - **Menus:** menu lines mark keyboard position with their highlight alone, no focus outline around them.
-- **Lists answer like phone lists:** a swipe never taps the row under it, a press on a list that is still moving stops
-  it without tapping, and a click that moves a pixel or two still taps its row.
+- **Lists answer like phone lists:** a swipe never taps the row under it, and a press on a list that is still flinging
+  no longer taps the row under it.
+- **Clicks stay clicks:** a click or tap whose pointer moves a pixel or two is no drag, so it still taps its row.
 
 ## What's new in 1.0.4
 

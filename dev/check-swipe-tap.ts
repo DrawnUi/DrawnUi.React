@@ -2,8 +2,8 @@
 // Node (`npm run check:swipe-tap`) through the engine Canvas touch state machine (Pressed / Moved / Released):
 // 1. a press during which the scroll panned taps NO row, whatever order Tapped and Up arrive in (a host can send its own
 //    Tapped after Up for a press it saw as a micro-pan), and the list still flings;
-// 2. a press without a pan taps its row, and so does a press that wobbled a pixel or two and was let go slowly
-//    (released under SkiaScroll.TapMaxVelocity, C# DesktopTapWobbleTests): it neither flings nor keeps panning;
+// 2. a press without a pan taps its row; a click whose pointer moved a pixel or two is no drag (the canvas input layer
+//    sends no Panning under Canvas.FirstPanThresholdPoints, C# fe2ef0545), so it taps its row; a 30 point drag scrolls;
 // 3. a press on a list still flinging stops the fling and taps no row, as Android and iOS lists; the next press taps.
 import {
   Super, SKRect, SKPoint, Canvas, SkiaAccessibilityManager, HoverManager, SkiaShape, SkiaStack, SkiaScroll, SkiaGesturesParameters,
@@ -54,7 +54,7 @@ class FakeCanvas {
     const c = Object.create(Canvas.prototype) as Record<string, unknown>;
     Object.assign(c, {
       gestures: "Lock", gestureOwner: null, content: scroll, activeTouchIds: new Set(), pointerDownArgs: new Map(), previousTouchArgs: new Map(),
-      pendingGestures: [], claimedTouches: new Set(), longPressTimers: new Map(), longPressed: new Set(), fingers: new MultitouchTracker(), multiTouch: false, Update() {},
+      pendingGestures: [], claimedTouches: new Set(), longPressTimers: new Map(), longPressed: new Set(), fingers: new MultitouchTracker(), dragStarted: new Set(), multiTouch: false, RenderingScale: 1, Update() {},
     });
     const canvas = c as unknown as Canvas & { ProcessPendingGestures(): void; ProcessGestures(r: SkiaControl, p: SkiaGesturesParameters): SkiaControl | null };
     const send = (type: TouchActionType, x: number, y: number) => {
@@ -75,18 +75,17 @@ class FakeCanvas {
       send("Released", 200, 300);
       if (tap === "after") tapEvent(200, 300);
     };
-    /** A press that wobbles 3 points over 300 ms and is let go slowly (a mouse click with a slight move). */
-    const wobble = (tap: "after" | "before") => {
-      send("Pressed", 200, 300);
-      for (const y of [299, 298, 297]) { ms += 84; send("Moved", 200, y); }
-      ms += 84;
-      if (tap === "before") tapEvent(200, 297);
-      send("Released", 200, 297);
-      if (tap === "after") tapEvent(200, 297);
+    /** A click whose pointer moves dy points up, one point per frame, then is let go (C# DesktopClickMoveTests). */
+    const clickMove = (dy: number) => {
+      send("Pressed", 100, 150);
+      const steps = Math.max(1, dy);
+      for (let i = 1; i <= steps; i++) send("Moved", 100, 150 - (dy * i) / steps);
+      send("Released", 100, 150 - dy);
+      for (let i = 0; i < 20; i++) frame();
     };
-    const press = (x: number, y: number) => { send("Pressed", x, y); send("Released", x, y); tapEvent(x, y); frame(); };
+    const press = (x: number, y: number) => { send("Pressed", x, y); send("Released", x, y); frame(); }; // the canvas sends its own Tapped
     const flinging = () => scroll.IsScrolling;
-    return { scroll, taps, frame, flick, wobble, press, flinging, panned: () => scroll.ViewportOffsetY };
+    return { scroll, taps, frame, flick, clickMove, press, flinging };
   };
 
   for (const order of ["after", "before"] as const) {
@@ -96,13 +95,13 @@ class FakeCanvas {
     for (let i = 0; i < 3; i++) s.frame();
     check(`a pan, then Tapped ${order} Up: no row tapped, the list flings`, s.taps.length === 0 && flung, `taps ${JSON.stringify(s.taps)}, flinging ${flung}, offset ${s.scroll.ViewportOffsetY.toFixed(0)}`);
   }
-  for (const order of ["after", "before"] as const) {
+  for (const dy of [1, 2, 3, 30]) {
     const s = scene();
-    s.wobble(order);
-    const flung = s.flinging();
-    for (let i = 0; i < 4; i++) s.frame();
-    check(`a press that wobbled 3 points and was let go slowly, Tapped ${order} Up: taps its row, no fling`, JSON.stringify(s.taps) === "[5]" && !flung && !s.flinging(),
-      `taps ${JSON.stringify(s.taps)}, flinging ${flung}, offset ${s.panned().toFixed(1)}`);
+    s.clickMove(dy);
+    const tap = dy < 5;
+    check(`a click whose pointer moved ${dy} points ${tap ? "taps its row (no drag under Canvas.FirstPanThresholdPoints)" : "scrolls, no tap"}`,
+      tap ? JSON.stringify(s.taps) === "[2]" && s.scroll.ViewportOffsetY === 0 : s.taps.length === 0 && s.scroll.ViewportOffsetY < -20,
+      `taps ${JSON.stringify(s.taps)}, offset ${s.scroll.ViewportOffsetY.toFixed(1)}`);
   }
   {
     const s = scene();

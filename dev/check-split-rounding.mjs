@@ -24,11 +24,15 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       const rects = await page.evaluate(() => [...document.querySelectorAll("[aria-label]")]
         .filter((n) => /^(Column|Wrap) \d$/.test(n.getAttribute("aria-label")))
         .map((n) => { const r = n.getBoundingClientRect(); return { label: n.getAttribute("aria-label"), left: r.left, right: r.right }; }));
+      // the layout's width is the canvas surface: its pixels over the device scale (WebKit sizes a 1001 pt canvas at 1.75 to
+      // 1752 px, 1001.14 pt), so the bound is that, never less than the CSS width
+      const surface = await page.evaluate((w) => { const c = [...document.querySelectorAll("canvas")].find((x) => Math.abs(x.getBoundingClientRect().width - w) < 1); return c ? c.width / devicePixelRatio : 0; }, width);
+      const bound = Math.max(width, surface);
       for (const kind of ["Column", "Wrap"]) {
         const mine = rects.filter((r) => r.label.startsWith(kind));
         const right = Math.max(...mine.map((r) => r.right)), left = Math.min(...mine.map((r) => r.left));
         check(`${name} dpr ${dpr}: ${kind} Split ${split}, ${width} px, spacing ${spacing}: every cell inside the width`,
-          mine.length === 7 && left >= -0.01 && right <= width + 0.01 && width - right < split, { cells: mine.length, left, right });
+          mine.length === 7 && left >= -0.01 && right <= bound + 0.01 && bound - right < split, { cells: mine.length, left, right, surface });
       }
       check(`${name} dpr ${dpr} ${width} px: no page errors`, errors.length === 0, errors.join(" | "));
       await page.close();
