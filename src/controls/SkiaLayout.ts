@@ -149,6 +149,18 @@ export class SkiaLayout extends SkiaControl {
   private mvSum = 0;
   private mvCount = 0;
   private mvIdle = 0;
+  private mvIdleIsTimer = false; // mvIdle is a setTimeout id (waiting for the list to rest), not an idle callback
+  /** When the visible part of the list last moved, and where it was (pixels into the list). */
+  private mvMovedAt = 0;
+  private mvLastTop = Number.NaN;
+  /** A row a scroll waits for (ScrollToIndex): measured ahead to it without waiting for the list to rest. */
+  private mvWanted = -1;
+  /**
+   * MeasureVisible measures the rows past the screen ahead only once the list rested this long (ms); while it moves, only
+   * the rows coming on screen are measured (on demand, in the frame that shows them). Single-thread hosts, where measuring
+   * ahead competes with the frames of a scroll (drawnui-cross "MeasureVisible measuring ahead").
+   */
+  static MeasureAheadRestMs = 300;
   /** Index of the last item measured by the background pass (DrawnUi LastMeasuredIndex); -1 = none. */
   get LastMeasuredIndex(): number { return this.mvMeasured - 1; }
 
@@ -694,7 +706,8 @@ export class SkiaLayout extends SkiaControl {
   }
 
   private MvReset(count: number): void {
-    if (this.mvIdle) { (window.cancelIdleCallback ?? clearTimeout)(this.mvIdle); this.mvIdle = 0; }
+    this.MvCancelBackground();
+    this.mvWanted = -1;
     this.mvHeights = new Float64Array(count);
     this.mvPrefix = new Float64Array(count + 1);
     this.mvMeasured = 0; this.mvSum = 0; this.mvCount = 0;
@@ -732,12 +745,30 @@ export class SkiaLayout extends SkiaControl {
     }
   }
 
-  /** Background measurement in idle time (DrawnUi StartBackgroundMeasurement): time-sliced, then the estimate is refreshed once. */
+  private MvCancelBackground(): void {
+    if (!this.mvIdle) return;
+    if (this.mvIdleIsTimer || !window.cancelIdleCallback) clearTimeout(this.mvIdle); else window.cancelIdleCallback(this.mvIdle);
+    this.mvIdle = 0;
+  }
+
+  /**
+   * Background measurement in idle time (DrawnUi StartBackgroundMeasurement): time-sliced, then the estimate is refreshed
+   * once. Only while the list rests (MeasureAheadRestMs since it last moved): during a scroll the idle slices, and their
+   * forced timeout, took frames from the scroll.
+   */
   private MvScheduleBackground(): void {
     if (this.mvIdle || this.mvMeasured >= this.mvHeights.length || !this.Superview) return;
+    const wanted = this.mvMeasured <= this.mvWanted;
+    const wait = wanted ? 0 : SkiaLayout.MeasureAheadRestMs - (performance.now() - this.mvMovedAt);
+    if (wait > 0) {
+      this.mvIdleIsTimer = true;
+      this.mvIdle = setTimeout(() => { this.mvIdle = 0; this.MvScheduleBackground(); }, wait + 1) as unknown as number;
+      return;
+    }
     const run = (deadline?: IdleDeadline) => {
       this.mvIdle = 0;
       if (this.MeasureItemsStrategy !== "MeasureVisible" || !this.IsTemplated || !this.Superview) return;
+      if (this.mvMeasured > this.mvWanted && performance.now() - this.mvMovedAt < SkiaLayout.MeasureAheadRestMs) { this.MvScheduleBackground(); return; } // moved meanwhile
       const scale = this.RenderingScale, gap = this.Spacing * scale, w = this.measuredWidthPx;
       const before = this.MvContentHeight(gap);
       const started = performance.now();
@@ -751,6 +782,7 @@ export class SkiaLayout extends SkiaControl {
       if (Math.abs(this.MvContentHeight(gap) - before) > 0.5) this.InvalidateMeasure(); // parents (the scroll) pick up the new extent
       if (this.mvMeasured < this.mvHeights.length) this.MvScheduleBackground();
     };
+    this.mvIdleIsTimer = !window.requestIdleCallback;
     this.mvIdle = window.requestIdleCallback ? window.requestIdleCallback(run, { timeout: 200 }) : window.setTimeout(() => run(), 16);
   }
 
@@ -767,7 +799,12 @@ export class SkiaLayout extends SkiaControl {
    * The item's offset and height are real, not estimated (C# LastMeasuredIndexLocal >= index): MeasureVisible knows
    * them once the measured prefix passed the item; the other strategies always do.
    */
-  IsItemMeasured(index: number): boolean { return !this.IsTemplatedList || this.MeasureItemsStrategy !== "MeasureVisible" || index < this.mvMeasured; }
+  IsItemMeasured(index: number): boolean {
+    if (!this.IsTemplatedList || this.MeasureItemsStrategy !== "MeasureVisible" || index < this.mvMeasured) return true;
+    // a scroll waits for this row (ScrollToIndex): measuring ahead goes on to it also while the list moves
+    if (index > this.mvWanted) { this.mvWanted = index; if (this.mvIdleIsTimer) this.MvCancelBackground(); this.MvScheduleBackground(); }
+    return false;
+  }
 
   /** Pixel offset of item index from the top of the layout content (inside padding). */
   GetItemOffsetPixels(index: number): number {
@@ -958,6 +995,8 @@ export class SkiaLayout extends SkiaControl {
     const n = this.mvHeights.length;
     const scale = this.RenderingScale, gap = this.Spacing * scale;
     const top0 = this.DrawingRect.Top + this.Padding.Top * scale;
+    // the visible part moved (a scroll): measuring ahead waits until the list rests
+    if (visTop - top0 !== this.mvLastTop) { this.mvLastTop = visTop - top0; this.mvMovedAt = performance.now(); }
     let first = -1, last = -1;
     if (n > 0 && visBottom > visTop) {
       const rel = visTop - top0;

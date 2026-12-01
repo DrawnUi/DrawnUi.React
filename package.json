@@ -141,6 +141,7 @@
     "browser:app-menu": "node dev/check-app-menu.mjs",
     "browser:split-rounding": "node dev/check-split-rounding.mjs",
     "browser:swipe-tap": "node dev/check-swipe-tap.mjs",
+    "browser:measure-ahead": "node dev/check-measure-ahead.mjs",
     "check:release-velocity": "node dev/check.mjs dev/check-release-velocity.ts",
     "check:quiet-animations": "node dev/check.mjs dev/check-quiet-animations.ts",
     "check:skew-sign": "node dev/check.mjs dev/check-skew-sign.ts",
