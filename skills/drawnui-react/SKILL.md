@@ -222,6 +222,10 @@ createRoot(document.getElementById("root")!).render(
   saturation kept, as in DrawnUI for .NET); below 1 darkens it by multiplying red, green and blue (0.7 = 70 %).
 - A label's `FillGradient` colors its text (each line, or the whole block with `GradientByLines={false}`); on a label
   with a `BackgroundColor` it fills that background instead and the text keeps `TextColor`.
+- Scroll from code frame by frame (an auto-scroll, a ticker, your own animation) with `scroll.ScrollBy(dx, dy)`: it moves
+  the content by that many points from where it is, kept inside the content (positive = toward the end), and calls made
+  frame after frame count as scrolling (`IsScrolling`, hover waits) until a frame passes without one. Setting
+  `ViewportOffsetY` yourself moves it too but leaves the scroll at rest.
 - `SkiaScroll.ScrollToIndex(index, animate, "Start" | "Center" | "End")` keeps aiming until the row's place is
   measured (a `MeasureVisible` list estimates rows it has not measured yet), so it lands on the row; a press, the
   wheel or another scroll cancels it, and `LoadMoreCommand` waits until it lands. It reaches any item of a templated
