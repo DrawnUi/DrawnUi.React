@@ -99,6 +99,7 @@
     "check:split-rounding": "node dev/check.mjs dev/check-split-rounding.ts",
     "check:swipe-tap": "node dev/check.mjs dev/check-swipe-tap.ts",
     "check:shape-stroke": "node dev/check.mjs dev/check-shape-stroke.ts",
+    "check:shape-shadow": "node dev/check.mjs dev/check-shape-shadow.ts",
     "check:popups-tooltips": "node dev/check.mjs dev/check-popups-tooltips.ts",
     "check:carousel-loop": "node dev/check.mjs dev/check-carousel-loop.ts",
     "check:release": "node dev/check.mjs dev/check-release.tsx",

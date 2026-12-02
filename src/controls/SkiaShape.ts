@@ -57,11 +57,16 @@ export class SkiaShape extends SkiaLayout {
     return new Thickness(l, t, r, b);
   }
 
+  /** C# GetShadowColor: the shadow's Color, with its Opacity as alpha when Color is opaque. */
+  static ShadowColor(shadow: SkiaShadow): Float32Array {
+    const c = Super.ParseColor(shadow.Color);
+    return c[3] >= 0.999 ? Super.CK.Color4f(c[0], c[1], c[2], shadow.Opacity) : c;
+  }
+
   /** C# CreateShadow: DropShadow (shape + shadow) or DropShadowOnly; a fully opaque Color takes the shadow's Opacity. */
   static ShadowFilter(shadow: SkiaShadow, scale: number) {
     const CK = Super.CK;
-    const c = Super.ParseColor(shadow.Color);
-    const color = c[3] >= 0.999 ? CK.Color4f(c[0], c[1], c[2], shadow.Opacity) : c;
+    const color = SkiaShape.ShadowColor(shadow);
     const make = shadow.ShadowOnly ? CK.ImageFilter.MakeDropShadowOnly : CK.ImageFilter.MakeDropShadow;
     return make(shadow.X * scale, shadow.Y * scale, shadow.Blur * scale, shadow.Blur * scale, color, null);
   }
@@ -71,6 +76,24 @@ export class SkiaShape extends SkiaLayout {
     this.Type = "Rectangle";
     this.UseCache = "Operations";
   }
+
+  /** The blur of a solid fill's shadow, one per sigma in use (C# GetShadowMask); undefined for no blur. */
+  private shadowMasks = new Map<number, import("canvaskit-wasm").MaskFilter>();
+  private ShadowMask(sigma: number): import("canvaskit-wasm").MaskFilter | undefined {
+    if (sigma <= 0) return undefined;
+    let mask = this.shadowMasks.get(sigma);
+    if (!mask) {
+      if (this.shadowMasks.size >= 8) this.DisposeShadowMasks(); // sizes or shadows changed: drop the old ones
+      mask = Super.CK.MaskFilter.MakeBlur(Super.CK.BlurStyle.Normal, sigma, true);
+      this.shadowMasks.set(sigma, mask);
+    }
+    return mask;
+  }
+  private DisposeShadowMasks(): void {
+    for (const m of this.shadowMasks.values()) m.delete();
+    this.shadowMasks.clear();
+  }
+  protected override OnDisposing(): void { this.DisposeShadowMasks(); super.OnDisposing(); }
 
   // ---- geometry ----
 
@@ -208,18 +231,36 @@ export class SkiaShape extends SkiaLayout {
     const outline = this.StrokeAwareRect(ctx.Destination, ctx.Scale);
     const reduce = this.UsesStroke() && this.StrokeWidth > 1 ? Math.min((outline.Width - rect.Width) / 2, (outline.Height - rect.Height) / 2) : 0;
     const path = this.CreateShapePath(rect, ctx.Scale, reduce);
-    // C# PaintWithShadowsInternal: the fill is drawn once per shadow with a drop-shadow filter; a hollow shape
-    // (ClipBackgroundColor) clips its own outline away so only the shadow outside remains
+    // C# PaintWithShadowsInternal: the fill is drawn once per shadow with its shadow under it; a hollow shape
+    // (ClipBackgroundColor) clips its own outline away so only the shadow outside remains. A solid fill takes a blurred
+    // copy of its shape (a mask filter, Skia's fast path for rects and rounded rects); a drop-shadow image filter gives
+    // the same pixels but blurs a whole layer the size of the shape. Gradient and blend-mode fills keep the image filter:
+    // their shadow follows the fill's alpha (C# 5eb55954e).
+    const solid = !(this.FillGradient && this.FillGradientPaintsBackground()) && this.FillBlendMode === "SrcOver";
     for (const shadow of this.shadows) {
       const paint = this.CreateBackgroundPaint(rect);
       if (this.ClipBackgroundColor) paint.setColor(Super.ParseColor(this.StrokeColor === Colors.Transparent ? Colors.Black : this.StrokeColor));
-      const filter = SkiaShape.ShadowFilter(shadow, ctx.Scale);
-      paint.setImageFilter(filter);
       const saved = canvas.save();
       if (this.ClipBackgroundColor) canvas.clipPath(path, CK.ClipOp.Difference, true);
-      canvas.drawPath(path, paint);
+      if (solid) {
+        const fill = paint.getColor(), c = SkiaShape.ShadowColor(shadow);
+        const shadowPaint = paint.copy();
+        shadowPaint.setColor(CK.Color4f(c[0], c[1], c[2], c[3] * fill[3]));
+        const mask = this.ShadowMask(shadow.Blur * ctx.Scale);
+        if (mask) shadowPaint.setMaskFilter(mask);
+        const at = canvas.save();
+        canvas.translate(shadow.X * ctx.Scale, shadow.Y * ctx.Scale);
+        canvas.drawPath(path, shadowPaint);
+        canvas.restoreToCount(at);
+        shadowPaint.delete();
+        if (!shadow.ShadowOnly) canvas.drawPath(path, paint);
+      } else {
+        const filter = SkiaShape.ShadowFilter(shadow, ctx.Scale);
+        paint.setImageFilter(filter);
+        canvas.drawPath(path, paint);
+        filter.delete();
+      }
       canvas.restoreToCount(saved);
-      filter.delete();
       paint.delete();
     }
     if (!this.ClipBackgroundColor && (this.shadows.length === 0 || this.shadows.some((s) => s.ShadowOnly))) {
