@@ -601,6 +601,11 @@ export class SkiaScroll extends SkiaControl {
   }
 
   protected override Paint(ctx: DrawingContext): void {
+    // ScrollBy calls frame after frame scroll too; a draw without a call ends it (one more frame to come back to rest in)
+    if (this.scrollByFrames > 0 && --this.scrollByFrames === 0) {
+      this.IsScrolling = this.animatorFlingX.IsRunning || this.animatorFlingY.IsRunning || this.bounceX.IsRunning || this.bounceY.IsRunning;
+      this.Repaint();
+    } else if (this.scrollByFrames > 0) this.Repaint();
     this.Superview?.Hover?.RegisterMover(this);
     this.PursueIndexOrder();
     const c = this.content;
@@ -691,6 +696,24 @@ export class SkiaScroll extends SkiaControl {
     if (!animator.SelfFinished) return;
     if (horizontal) this.ViewportOffsetX = target; else this.ViewportOffsetY = target;
   }
+
+  /**
+   * Moves the content by `dx`, `dy` points from where it is, at once, kept inside the content (C# ScrollBy). Positive
+   * values move toward the end (down, right), as a finger dragging up or left. Calls made frame after frame (an
+   * auto-scroll, a ticker, an animator of the app) count as scrolling, as a fling does: IsScrolling stays true until a
+   * frame passes without a call. Ignored while the scroll is locked (refreshing).
+   */
+  ScrollBy(dx: number, dy: number): void {
+    if (this.scrollLocked) return;
+    const c = this.ClampOffset(this.offsetX - dx, this.offsetY - dy, this.ContentOffsetBounds, true);
+    this.ViewportOffsetX = c.X;
+    this.ViewportOffsetY = c.Y;
+    this.scrollByFrames = 2; // this frame and one more: a call per frame keeps it scrolling
+    this.IsScrolling = true;
+    this.Repaint();
+  }
+  /** Draws left that count as scrolling after the last ScrollBy. */
+  private scrollByFrames = 0;
 
   ScrollTo(x: number, y: number, maxSpeedSecs: number, clamp = true): void {
     if (!this.pursuing) this.indexOrder = undefined; // another scroll drops an open ScrollToIndex
