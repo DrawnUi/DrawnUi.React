@@ -100,6 +100,8 @@ export class SkiaImage extends SkiaControl {
 
   private source = "";
   private loadGeneration = 0;
+  /** Cancels the load of the source shown before: a recycled cell's old picture leaves the queue or stops downloading. */
+  private loadCancel?: AbortController;
 
   /** URL of the image; setting it starts loading, the control redraws when the image arrives. */
   get Source(): string { return this.source; }
@@ -107,10 +109,12 @@ export class SkiaImage extends SkiaControl {
     if (this.source === value) return;
     this.source = value;
     const generation = ++this.loadGeneration;
+    this.loadCancel?.abort(); this.loadCancel = undefined;
     this.Show(undefined);
     if (!value) { this.IsLoading = false; this.Update(); return; }
     this.IsLoading = true;
-    SkiaImageManager.Instance.LoadImageManagedAsync(value, undefined, this.LoadPriority).then((image) => {
+    const cancel = this.loadCancel = new AbortController();
+    SkiaImageManager.Instance.LoadImageManagedAsync(value, cancel.signal, this.LoadPriority).then((image) => {
       if (generation !== this.loadGeneration || this.IsDisposed) {
         // a load nobody shows: a copy of its own goes at once, a shared image stays in the cache
         SkiaImageManager.Instance.Hold(image); SkiaImageManager.Instance.Free(image);
@@ -121,6 +125,9 @@ export class SkiaImage extends SkiaControl {
       this.Show(image);
       this.Update();
       this.Success?.(this, value);
+    }, (e) => {
+      if (cancel.signal.aborted) return; // this control let the load go (another source, disposed)
+      if (generation === this.loadGeneration && !this.IsDisposed) { this.IsLoading = false; this.Error?.(this, e instanceof Error ? e : new Error(String(e))); }
     });
   }
 
@@ -254,6 +261,7 @@ export class SkiaImage extends SkiaControl {
   protected override OnDisposing(): void {
     this.tileShader?.delete(); this.tileShader = undefined; this.tileShaderKey = undefined;
     this.loadGeneration++;
+    this.loadCancel?.abort(); this.loadCancel = undefined;
     this.Show(undefined);
     super.OnDisposing();
   }

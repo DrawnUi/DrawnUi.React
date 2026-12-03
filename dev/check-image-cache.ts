@@ -31,6 +31,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const BYTES = 64 * 64 * 4;
 
   const requests: string[] = [];
+  const aborts: string[] = []; // fetches whose signal aborted while they ran
   let failNext = 0;
   (globalThis as { fetch: unknown }).fetch = async (url: string, init?: { signal?: AbortSignal }) => {
     requests.push(String(url));
@@ -38,7 +39,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
       // a load that takes 150 ms and stops when its signal aborts
       await new Promise<void>((done, fail) => {
         const t = setTimeout(done, 150);
-        init?.signal?.addEventListener("abort", () => { clearTimeout(t); fail(new DOMException("aborted", "AbortError")); });
+        init?.signal?.addEventListener("abort", () => { aborts.push(String(url)); clearTimeout(t); fail(new DOMException("aborted", "AbortError")); });
       });
     }
     if (failNext > 0) { failNext--; return new Response(null, { status: 503 }); }
@@ -205,6 +206,49 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     await Promise.all(busy2);
     check("no CanReload for cancels", reload === 0, `${reload}`);
     M.CanReload = undefined;
+  }
+
+  // 7. a load nobody waits for any more is dropped (C# SkiaImage.CancelLoading, DrawnUi.Rust): queued, it leaves the queue;
+  // running, its fetch is aborted and its slot goes to the next one at once; a load still wanted by others, or a preload, goes on
+  reset();
+  {
+    const outcome = (p: Promise<unknown>) => p.then((v) => (v === undefined ? "nothing" : "image"), (e) => (e as Error).name === "AbortError" ? "AbortError" : `error ${e}`);
+    aborts.length = 0;
+    const cs = Array.from({ length: 7 }, () => new AbortController());
+    const loads = cs.map((c, i) => outcome(M.LoadImageManagedAsync(`photos/slow-r${i}.png`, c.signal)));
+    await sleep(20);
+    const before = { running: M.RunningCount, queued: M.QueuedCount, fetched5: fetched("slow-r5") };
+    cs[0].abort(); // running
+    await sleep(5);
+    check("7 loads: 5 run, 2 wait; one running is cancelled: its fetch is aborted and the next one starts at once",
+      before.running === 5 && before.queued === 2 && before.fetched5 === 0 && aborts.some((a) => a.includes("slow-r0")) && fetched("slow-r5") === 1 && M.RunningCount === 5 && M.QueuedCount === 1,
+      JSON.stringify({ before, aborts, fetched5: fetched("slow-r5"), running: M.RunningCount, queued: M.QueuedCount }));
+    cs[6].abort(); // queued
+    await sleep(5);
+    check("... one waiting is cancelled: it leaves the queue, never fetched", M.QueuedCount === 0 && fetched("slow-r6") === 0, JSON.stringify({ queued: M.QueuedCount, fetched6: fetched("slow-r6") }));
+    const results = await Promise.all(loads);
+    check("... the cancelled ones reject with an AbortError, the others load", results[0] === "AbortError" && results[6] === "AbortError" && results.slice(1, 6).every((r) => r === "image"), results.join(","));
+    // one fetch for two requesters: one cancels, the fetch goes on for the other
+    aborts.length = 0;
+    const a = new AbortController(), b = new AbortController();
+    const pa = outcome(M.LoadImageManagedAsync("photos/slow-shared.png", a.signal)), pb = outcome(M.LoadImageManagedAsync("photos/slow-shared.png", b.signal));
+    await sleep(20); a.abort();
+    check("one fetch for two requesters: one cancels, the other still gets the image, the fetch is not aborted", (await pa) === "AbortError" && (await pb) === "image" && aborts.length === 0 && fetched("slow-shared") === 1, JSON.stringify({ aborts }));
+    // a preload is never dropped
+    const c = new AbortController();
+    const pre = M.PreloadImage("photos/slow-pre.png");
+    const pc = outcome(M.LoadImageManagedAsync("photos/slow-pre.png", c.signal));
+    await sleep(20); c.abort(); await pre;
+    check("a preload of the same source keeps the fetch going: it lands in the cache", (await pc) === "AbortError" && aborts.length === 0 && !!M.GetFromCache("photos/slow-pre.png"));
+    // a recycled SkiaImage given another source drops its old load
+    const img = new SkiaImage();
+    img.Source = "photos/slow-old.png"; await sleep(20);
+    img.Source = "photos/slow-new.png"; await sleep(5);
+    check("a SkiaImage given another source aborts its old load", aborts.some((x) => x.includes("slow-old")), JSON.stringify(aborts));
+    await sleep(200);
+    check("... and shows the new one", !!img.LoadedSource);
+    img.Source = "photos/slow-gone.png"; await sleep(20); img.Dispose(); await sleep(5);
+    check("a disposed SkiaImage aborts its load", aborts.some((x) => x.includes("slow-gone")), JSON.stringify(aborts));
   }
 
   console.log(failures ? `FAIL: ${failures} checks` : "OK: the image cache behaves as DrawnUi.Net's");

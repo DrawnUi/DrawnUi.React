@@ -4,7 +4,16 @@ import { Super } from "./Super";
 /** C# LoadPriority: order of the managed load queue. */
 export type LoadPriority = "Low" | "Normal" | "High";
 
-interface QueueItem { key: string; source: string; priority: LoadPriority; signal?: AbortSignal; resolve: (i: Image | undefined) => void }
+/**
+ * One fetch and everyone waiting for it. `holders` counts the requesters still waiting; when the last one with a signal
+ * cancels (and none without a signal is left: a preload, a control that cannot cancel) the job is dropped: out of the
+ * queue, or its fetch aborted and its slot given to the next one at once (C# SkiaImage.CancelLoading, DrawnUi.Rust).
+ */
+interface Job {
+  key: string; source: string; priority: LoadPriority; cache: boolean;
+  holders: number; state: "queued" | "running" | "done" | "dropped";
+  controller: AbortController; promise: Promise<Image | undefined>; resolve: (i: Image | undefined) => void;
+}
 
 const PRIORITY_RANK: Record<LoadPriority, number> = { High: 0, Normal: 1, Low: 2 };
 
@@ -66,9 +75,9 @@ export class SkiaImageManager {
   private readonly cache = new Map<string, Entry>();
   /** Every image the manager made and still tracks: cached ones and the copies it handed out. */
   private readonly owned = new Map<Image, Entry>();
-  private readonly inflight = new Map<string, Promise<Image | undefined>>();
-  private readonly queue: QueueItem[] = [];
-  private readonly waiting = new Map<string, QueueItem[]>();
+  /** The cached loads queued or running, by key: one fetch serves every requester of a source. */
+  private readonly jobs = new Map<string, Job>();
+  private readonly queue: Job[] = [];
   private readonly registered = new Map<string, string>();
   private running = 0;
   private used = 0;
@@ -290,16 +299,40 @@ export class SkiaImageManager {
     if (!source) return undefined;
     while (this.locked) await SkiaImageManager.WithCancel(this.unlocked, signal);
     const key = SkiaImageManager.Key(source);
-    if (!SkiaImageManager.UseCache) return this.Enqueue(key, source, priority, signal, false);
+    if (!SkiaImageManager.UseCache) return signal?.aborted ? undefined : this.Wait(this.Enqueue(key, source, priority, false), signal, false);
     const cached = this.GetFromCacheInternal(key);
     if (cached) return this.HandOut(cached, key);
-    let task = this.inflight.get(key);
-    if (!task) {
-      task = this.Enqueue(key, source, priority, signal, true);
-      this.inflight.set(key, task);
-      void task.finally(() => this.inflight.delete(key));
-    }
-    return this.HandOut(await SkiaImageManager.WithCancel(task, signal), key);
+    if (signal?.aborted) return SkiaImageManager.WithCancel(Promise.resolve(undefined), signal);
+    const job = this.jobs.get(key) ?? this.Enqueue(key, source, priority, true);
+    return this.HandOut(await this.Wait(job, signal, true), key);
+  }
+
+  /**
+   * A requester waits for a job. Its signal aborting lets the job go (dropped when no requester is left) and settles its
+   * own wait: rejects with the abort for a cached load (C# OperationCanceledException), resolves to nothing without cache.
+   */
+  private Wait(job: Job, signal: AbortSignal | undefined, rejectOnAbort: boolean): Promise<Image | undefined> {
+    job.holders++;
+    if (!signal) return job.promise; // never lets go: a preload, a control that cannot cancel
+    return new Promise<Image | undefined>((resolve, reject) => {
+      const abort = () => {
+        this.Release(job);
+        if (rejectOnAbort) reject(signal.reason ?? new DOMException("image load cancelled", "AbortError")); else resolve(undefined);
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      job.promise.then((v) => { signal.removeEventListener("abort", abort); resolve(v); }, (e) => { signal.removeEventListener("abort", abort); reject(e); });
+    });
+  }
+
+  /** A requester let go: the last one drops the job, out of the queue or with its fetch aborted and its slot freed. */
+  private Release(job: Job): void {
+    if (--job.holders > 0 || (job.state !== "queued" && job.state !== "running")) return;
+    if (job.state === "queued") { const at = this.queue.indexOf(job); if (at >= 0) this.queue.splice(at, 1); }
+    else { job.controller.abort(); this.running--; }
+    job.state = "dropped";
+    if (this.jobs.get(job.key) === job) this.jobs.delete(job.key);
+    job.resolve(undefined);
+    this.Pump();
   }
 
   /** C# Task.WaitAsync(token): rejects with the abort when the signal aborts; the load itself goes on for the others. */
@@ -314,18 +347,17 @@ export class SkiaImageManager {
     });
   }
 
-  private Enqueue(key: string, source: string, priority: LoadPriority, signal: AbortSignal | undefined, cache: boolean): Promise<Image | undefined> {
-    return new Promise<Image | undefined>((resolve) => {
-      const item: QueueItem = { key, source, priority, signal, resolve: cache ? (image) => resolve(image && this.Cached(key, image)) : resolve };
-      const same = cache ? this.waiting.get(key) : undefined;
-      if (same) { same.push(item); return; } // already queued: one fetch serves every requester
-      if (cache) this.waiting.set(key, [item]);
-      const rank = PRIORITY_RANK[priority];
-      let at = this.queue.length;
-      while (at > 0 && PRIORITY_RANK[this.queue[at - 1].priority] > rank) at--;
-      this.queue.splice(at, 0, item);
-      this.Pump();
-    });
+  private Enqueue(key: string, source: string, priority: LoadPriority, cache: boolean): Job {
+    let resolve!: (i: Image | undefined) => void;
+    const promise = new Promise<Image | undefined>((r) => { resolve = r; });
+    const job: Job = { key, source, priority, cache, holders: 0, state: "queued", controller: new AbortController(), promise, resolve };
+    if (cache) this.jobs.set(key, job);
+    const rank = PRIORITY_RANK[priority];
+    let at = this.queue.length;
+    while (at > 0 && PRIORITY_RANK[this.queue[at - 1].priority] > rank) at--;
+    this.queue.splice(at, 0, job);
+    queueMicrotask(() => this.Pump()); // after the requester joined (holders counted)
+    return job;
   }
 
   /** A fresh image goes into the cache; the cached one (an equal source loaded meanwhile) wins. */
@@ -338,16 +370,18 @@ export class SkiaImageManager {
 
   private Pump(): void {
     while (this.running < SkiaImageManager.MaxParallelLoads && this.queue.length > 0) {
-      const item = this.queue.shift()!;
-      const requesters = this.waiting.get(item.key) ?? [item];
-      if (this.waiting.get(item.key)?.includes(item)) this.waiting.delete(item.key);
-      if (item.signal?.aborted) { for (const r of requesters) r.resolve(undefined); continue; }
+      const job = this.queue.shift()!;
+      job.state = "running";
       this.running++;
-      void this.Fetch(item.source, item.signal).then(({ Image: image }) => {
-        if (image) this.Track(image, item.key);
-        // the first requester caches it; the others get what is cached
-        for (const r of requesters) r.resolve(image);
-      }).finally(() => { this.running--; this.Pump(); });
+      void this.Fetch(job.source, job.controller.signal).then(({ Image: image }) => {
+        if (job.state === "dropped") { image?.delete(); return; } // nobody waits for it: its slot is already free
+        job.state = "done";
+        this.running--;
+        if (this.jobs.get(job.key) === job) this.jobs.delete(job.key);
+        if (image) this.Track(image, job.key);
+        job.resolve(image && job.cache ? this.Cached(job.key, image) : image);
+        this.Pump();
+      });
     }
   }
 
@@ -365,11 +399,10 @@ export class SkiaImageManager {
 
   /** Drops everything still waiting in the queue (C# CancelAll): those loads resolve to nothing; loads in flight finish. */
   CancelAll(): void {
-    const items = this.queue.splice(0);
-    for (const item of items) {
-      const requesters = this.waiting.get(item.key) ?? [item];
-      this.waiting.delete(item.key);
-      for (const r of requesters) r.resolve(undefined);
+    for (const job of this.queue.splice(0)) {
+      job.state = "dropped";
+      if (this.jobs.get(job.key) === job) this.jobs.delete(job.key);
+      job.resolve(undefined);
     }
   }
 }
