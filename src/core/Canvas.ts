@@ -530,13 +530,26 @@ export class Canvas {
 
   private wakeTimer = 0;
   private wakeAtNanos = Infinity;
-  /** One timer for the earliest sleeping animator: the frame loop wakes then, no frames run in between. */
+  /**
+   * One timer for the earliest sleeping animator: the frame loop wakes then, no frames run in between. In a tab that
+   * cannot show frames (hidden: no requestAnimationFrame) the timer steps the animators that are due at their time, with
+   * no layout or paint, and is set again for the next one; the frame it leaves asked for draws once the tab shows
+   * (drawnui-cross 9f, DrawnUi.Rust 635f362).
+   */
   private WakeAt(nanos: number, nowNanos: number): void {
     if (!isFinite(nanos)) return;
     if (this.wakeTimer && this.wakeAtNanos <= nanos) return;
     if (this.wakeTimer) clearTimeout(this.wakeTimer);
     this.wakeAtNanos = nanos;
-    this.wakeTimer = window.setTimeout(() => { this.wakeTimer = 0; this.wakeAtNanos = Infinity; this.Update(); }, Math.max(0, (nanos - nowNanos) / 1_000_000));
+    this.wakeTimer = window.setTimeout(() => {
+      this.wakeTimer = 0; this.wakeAtNanos = Infinity;
+      if (typeof document !== "undefined" && document.hidden && !this.disposed) {
+        const now = Math.round(performance.now() * 1_000_000);
+        this.FrameTimeNanos = now;
+        this.ExecuteAnimators(now); // sets the timer again for the next sleeper
+      }
+      this.Update();
+    }, Math.max(0, (nanos - nowNanos) / 1_000_000));
   }
 
   /** Frames drawn so far (SkiaBackdrop uses it to refresh once after a cached record). */
