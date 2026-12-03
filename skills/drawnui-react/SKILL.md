@@ -222,6 +222,9 @@ createRoot(document.getElementById("root")!).render(
   saturation kept, as in DrawnUI for .NET); below 1 darkens it by multiplying red, green and blue (0.7 = 70 %).
 - A label's `FillGradient` colors its text (each line, or the whole block with `GradientByLines={false}`); on a label
   with a `BackgroundColor` it fills that background instead and the text keeps `TextColor`.
+- Pictures in fast lists: while a `SkiaScroll` flings, or the wheel spins, faster than `VelocityImageLoaderLock`
+  (2500 points per second, 0 = off) no new picture load starts, and a recycled cell given another picture cancels its old
+  load, so the pictures where the list stops load first. `SkiaImageManager.IsLoadingLocked` stays the app's own switch.
 - Scroll from code frame by frame (an auto-scroll, a ticker, your own animation) with `scroll.ScrollBy(dx, dy)`: it moves
   the content by that many points from where it is, kept inside the content (positive = toward the end), and calls made
   frame after frame count as scrolling (`IsScrolling`, hover waits) until a frame passes without one. Setting

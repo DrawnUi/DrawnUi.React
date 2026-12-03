@@ -49,6 +49,14 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.3.0
+
+- **Pictures load where you stop:** while a list flings or the wheel spins fast, new picture loads wait
+  (`SkiaScroll.VelocityImageLoaderLock`, 2500 points per second by default), and a cell that moves on to another picture
+  stops loading its old one, so the pictures where you stop come first.
+- **Background tabs:** animations that wait between frames (GIF, Lottie) keep their timing while the tab is hidden,
+  without drawing.
+
 ## What's new in 1.2.0
 
 - **Scroll from code:** `ScrollBy(dx, dy)` moves a scroll by a step from where it is, kept inside its content; calls made
