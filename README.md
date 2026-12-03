@@ -49,6 +49,15 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.2.0
+
+- **Scroll from code:** `ScrollBy(dx, dy)` moves a scroll by a step from where it is, kept inside its content; calls made
+  frame after frame count as scrolling.
+- **Faster shadows:** shapes with a solid fill draw their shadows much faster with the same look, so lists of cards with
+  shadows scroll smoothly on phones.
+- **Smoother long lists:** a list with rows of different heights (`MeasureVisible`) measures the rows past the screen once
+  it rests, so scrolling stays smooth on slower phones.
+
 ## What's new in 1.1.2
 
 - **Masonry in any width:** a `SkiaMasonry` with `Split = 0` measured before its window has a size, or inside a

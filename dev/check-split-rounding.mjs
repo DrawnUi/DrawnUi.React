@@ -27,7 +27,7 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       // the layout's width is the canvas surface: its pixels over the device scale (WebKit sizes a 1001 pt canvas at 1.75 to
       // 1752 px, 1001.14 pt), so the bound is that, never less than the CSS width
       const surface = await page.evaluate((w) => { const c = [...document.querySelectorAll("canvas")].find((x) => Math.abs(x.getBoundingClientRect().width - w) < 1); return c ? c.width / devicePixelRatio : 0; }, width);
-      const bound = Math.max(width, surface);
+      const bound = Math.max(width, surface, Math.ceil(width * dpr) / dpr); // the surface's whole pixels, whenever it is read
       for (const kind of ["Column", "Wrap"]) {
         const mine = rects.filter((r) => r.label.startsWith(kind));
         const right = Math.max(...mine.map((r) => r.right)), left = Math.min(...mine.map((r) => r.left));
