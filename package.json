@@ -101,6 +101,7 @@
     "check:shape-stroke": "node dev/check.mjs dev/check-shape-stroke.ts",
     "check:shape-shadow": "node dev/check.mjs dev/check-shape-shadow.ts",
     "check:scroll-by": "node dev/check.mjs dev/check-scroll-by.ts",
+    "check:image-fling-lock": "node dev/check.mjs dev/check-image-fling-lock.ts",
     "check:popups-tooltips": "node dev/check.mjs dev/check-popups-tooltips.ts",
     "check:carousel-loop": "node dev/check.mjs dev/check-carousel-loop.ts",
     "check:release": "node dev/check.mjs dev/check-release.tsx",

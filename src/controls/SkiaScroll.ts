@@ -9,6 +9,7 @@ import {
   type DecelerationTimingParameters, RubberBandUtils, ScrollFlingAnimator, Spring, SpringWithVelocityAnimator, VelocityAccumulator,
 } from "../core/ScrollAnimators";
 import { Easing } from "../core/Easing";
+import { SkiaImageManager } from "../core/SkiaImageManager";
 
 /** DrawnUi ScaledPoint: same point in points and pixels. */
 export interface ScaledPoint { Units: SKPoint; Pixels: SKPoint }
@@ -347,6 +348,8 @@ export class SkiaScroll extends SkiaControl {
 
   protected override OnDisposing(): void {
     this.animatorFlingX.Stop(); this.animatorFlingY.Stop(); this.bounceX.Stop(); this.bounceY.Stop();
+    clearTimeout(this.wheelHoldTimer);
+    if (this.holdingImages) { this.holdingImages = false; SkiaImageManager.Instance.ReleaseLoading(this); } // a scroll that goes holds nothing
   }
   protected override DisposeChildren(): void {
     this.content?.Dispose(); this.content = undefined;
@@ -368,16 +371,54 @@ export class SkiaScroll extends SkiaControl {
   private flingEdgeX: number | null = null;
   private flingEdgeY: number | null = null;
 
+  /**
+   * C# VelocityImageLoaderLock: while a fling, or the wheel / a touchpad, moves the content faster than this (points per
+   * second) no new picture load starts (the cells flying by start no downloads); when it slows below, stops or this scroll
+   * goes, the pictures shown then load. A finger drag never holds them. 0 = off.
+   */
+  VelocityImageLoaderLock = 2500;
+  /** The fling animators run a fling from a release (not a ScrollTo or a wheel glide). */
+  private flinging = false;
+  /** Until when the wheel moved fast (ms, performance.now), and when it last moved. */
+  private wheelFastUntil = 0;
+  private wheelLastAt = 0;
+  private wheelHoldTimer = 0;
+  private holdingImages = false;
+  /** Holds or lets go of new picture loads from how fast the content moves now. */
+  private UpdateImageHold(): void {
+    const limit = this.VelocityImageLoaderLock;
+    const fast = limit > 0 && !this.IsDisposed && (
+      (this.flinging && ((this.animatorFlingX.IsRunning && Math.abs(this.animatorFlingX.CurrentVelocity) > limit) || (this.animatorFlingY.IsRunning && Math.abs(this.animatorFlingY.CurrentVelocity) > limit)))
+      || performance.now() < this.wheelFastUntil);
+    if (fast === this.holdingImages) return;
+    this.holdingImages = fast;
+    if (fast) SkiaImageManager.Instance.HoldLoading(this); else SkiaImageManager.Instance.ReleaseLoading(this);
+  }
+  /** A wheel move of `distance` points (clamped to the content): its speed, from the move before when it came within 250 ms. */
+  private NoteWheelMove(distance: number): void {
+    const now = performance.now(), since = now - this.wheelLastAt;
+    this.wheelLastAt = now;
+    if (since > SkiaScroll.WheelSpeedWindowMs || since <= 0 || this.VelocityImageLoaderLock <= 0) return; // one move alone gives no speed
+    if (Math.abs(distance) / (since / 1000) <= this.VelocityImageLoaderLock) return;
+    this.wheelFastUntil = now + SkiaScroll.WheelSpeedWindowMs; // the next move may still come
+    this.UpdateImageHold();
+    clearTimeout(this.wheelHoldTimer);
+    this.wheelHoldTimer = setTimeout(() => this.UpdateImageHold(), SkiaScroll.WheelSpeedWindowMs + 1) as unknown as number;
+  }
+  /** How long a wheel move counts toward the next one's speed, and holds pictures after the last fast one (ms). */
+  static WheelSpeedWindowMs = 250;
+
   constructor() {
     super();
-    this.animatorFlingX.OnUpdated = (v) => { this.ViewportOffsetX = this.ClampOffset(v, 0, this.ContentOffsetBounds).X; };
-    this.animatorFlingY.OnUpdated = (v) => { this.ViewportOffsetY = this.ClampOffset(0, v, this.ContentOffsetBounds).Y; };
+    this.animatorFlingX.OnUpdated = (v) => { this.ViewportOffsetX = this.ClampOffset(v, 0, this.ContentOffsetBounds).X; this.UpdateImageHold(); };
+    this.animatorFlingY.OnUpdated = (v) => { this.ViewportOffsetY = this.ClampOffset(0, v, this.ContentOffsetBounds).Y; this.UpdateImageHold(); };
     this.bounceX.OnUpdated = (v) => { this.ViewportOffsetX = v; };
     this.bounceY.OnUpdated = (v) => { this.ViewportOffsetY = v; };
     for (const a of [this.animatorFlingX, this.animatorFlingY, this.bounceX, this.bounceY]) {
       a.OnStart = () => { this.IsScrolling = true; };
       a.OnStop = () => {
         this.IsScrolling = this.animatorFlingX.IsRunning || this.animatorFlingY.IsRunning || this.bounceX.IsRunning || this.bounceY.IsRunning;
+        this.UpdateImageHold();
         if (!this.IsScrolling) { this.Repaint(); queueMicrotask(() => { if (this.CheckNeedToSnap()) this.Snap(this.AutoScrollingSpeedMs / 1000); }); }
       };
     }
@@ -718,6 +759,7 @@ export class SkiaScroll extends SkiaControl {
   ScrollTo(x: number, y: number, maxSpeedSecs: number, clamp = true): void {
     if (!this.pursuing) this.indexOrder = undefined; // another scroll drops an open ScrollToIndex
     this.StopAnimators(); // also forgets any pending edge bounce: a programmatic scroll never bounces
+    this.flinging = false; this.UpdateImageHold();
     let tx = x, ty = y;
     if (clamp) { const c = this.ClampOffset(x, y, this.ContentOffsetBounds, true); tx = c.X; ty = c.Y; }
     const rate = 1 - this.DecelerationRatio;
@@ -1029,6 +1071,7 @@ export class SkiaScroll extends SkiaControl {
 
   /** DrawnUi StartToFlingFrom + PrepareToFlingAfterInitialized: cut the curve so it stops exactly at the edge. */
   private StartToFlingFrom(animator: ScrollFlingAnimator, from: number, velocity: number, horizontal: boolean): boolean {
+    this.flinging = true;
     animator.InitializeWithVelocity(from, velocity, 1 - this.DecelerationRatio);
     const p = animator.Parameters as DecelerationTimingParameters;
     const b = this.ContentOffsetBounds;
@@ -1080,6 +1123,7 @@ export class SkiaScroll extends SkiaControl {
   private WheelStepTo(x: number, y: number, horizontal: boolean): void {
     if (!this.pursuing) this.indexOrder = undefined;
     this.StopAnimators();
+    this.flinging = false;
     const c = this.ClampOffset(x, y, this.ContentOffsetBounds, true);
     const from = horizontal ? this.offsetX : this.offsetY, to = horizontal ? c.X : c.Y;
     this.scrollToTargetX = horizontal && to !== from ? to : null;
@@ -1108,6 +1152,7 @@ export class SkiaScroll extends SkiaControl {
     if ((step < 0 && base <= min) || (step > 0 && base >= max)) return false; // at the edge: let an outer scroll take it
     let x = this.offsetX, y = this.offsetY;
     if (horizontal) x = base + step; else y = base + step;
+    this.NoteWheelMove(Math.min(max, Math.max(min, base + step)) - base); // its speed holds the pictures when fast
     // a notch glides over AutoScrollingSpeedMs; smaller events (a touchpad, a free-spinning or high-resolution wheel) come
     // as a stream and move the content at once, as the browser scrolls a page: easing each one over 600 ms kept the
     // content behind the fingers, a visible delay before it started to move

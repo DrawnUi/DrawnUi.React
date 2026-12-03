@@ -86,6 +86,17 @@ export class SkiaImageManager {
   private unlocked: Promise<void> = Promise.resolve();
   private unlock?: () => void;
 
+  /**
+   * Scrolls moving too fast to look at their pictures (SkiaScroll.VelocityImageLoaderLock): while any holds, no new load
+   * starts (queued ones wait, running ones go on); the last one letting go starts the queue again. Apart from the app's
+   * own IsLoadingLocked, which a scroll never lifts.
+   */
+  private readonly holds = new Set<object>();
+  HoldLoading(holder: object): void { this.holds.add(holder); }
+  ReleaseLoading(holder: object): void { if (this.holds.delete(holder) && this.holds.size === 0) this.Pump(); }
+  /** A fast scroll holds new loads now. */
+  get IsLoadingHeld(): boolean { return this.holds.size > 0; }
+
   /** Queue diagnostics. */
   get QueuedCount(): number { return this.queue.length; }
   get RunningCount(): number { return this.running; }
@@ -369,7 +380,7 @@ export class SkiaImageManager {
   }
 
   private Pump(): void {
-    while (this.running < SkiaImageManager.MaxParallelLoads && this.queue.length > 0) {
+    while (this.holds.size === 0 && this.running < SkiaImageManager.MaxParallelLoads && this.queue.length > 0) {
       const job = this.queue.shift()!;
       job.state = "running";
       this.running++;
