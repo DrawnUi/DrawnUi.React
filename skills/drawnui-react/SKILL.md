@@ -113,6 +113,11 @@ createRoot(document.getElementById("root")!).render(
   (it waits for attach), override `GameLoop(deltaSeconds)` and `OnKeyDown` / `OnKeyUp` (DOM `event.code` names), move
   cached sprites with `Left` / `Top`. Pause on `document.hidden` and `Resume()` on return, else the first frame back
   carries the whole hidden time as its delta. Reference: the demo's `#/pong` page (`samples/demo/pages/pong`).
+  A game that must go on in a hidden tab sets `AllowInBackground = "Loop"`: `GameLoop` keeps being called on a timer of its
+  own, with the real time since the previous call as its delta, and nothing is drawn; shown again, one frame draws the
+  state it reached. The browser decides how often a hidden page's timer runs: measured in Chrome, 60 calls a second
+  while the page plays sound, once a second for a silent page, once a minute after a minute hidden. Write the game step
+  for any delta (move by speed x delta, split a long delta into steps).
 - A `SkiaScroll` sizes to its content on a side without a request that is not `Fill`, up to the space it is given
   (as DrawnUI for .NET and Rust): give a page or list scroll `HorizontalOptions="Fill" VerticalOptions="Fill"`.
 - Taps on rows of a `SkiaScroll` work as phone lists: a press the scroll panned taps no row, and a press on a list still

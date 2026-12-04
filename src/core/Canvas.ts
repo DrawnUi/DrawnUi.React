@@ -509,8 +509,11 @@ export class Canvas {
     console.error("DrawnUi: an animator's callback threw; the other animators and the frame go on", e);
   }
 
-  /** Ticks every registered animator once; returns how many ran. */
-  protected ExecuteAnimators(frameTimeNanos: number): number {
+  /**
+   * Ticks every registered animator once; returns how many ran. `sleepersOnly`: only the animators that slept until now
+   * (a hidden tab: an animator that wants every frame waits for the frames to come back).
+   */
+  protected ExecuteAnimators(frameTimeNanos: number, sleepersOnly = false): number {
     let executed = 0, wake = Infinity;
     for (const a of [...this.AnimatingControls.values()]) {
       if (!a.Parent) { this.AnimatingControls.delete(a.Uid); continue; }
@@ -519,6 +522,7 @@ export class Canvas {
       if (a.PausedWhileHidden) { a.PausedWhileHidden = false; a.Resume(); }
       if (a.IsPaused) continue; // a paused animator neither ticks nor keeps frames coming (C# DrawnView)
       if (a.SleepUntilNanos > frameTimeNanos) { wake = Math.min(wake, a.SleepUntilNanos); continue; } // nothing changes yet
+      if (sleepersOnly && a.SleepUntilNanos === 0) continue;
       // one animator whose callback throws must not stop the others or the frame (DrawnUi.Net catches the pass, Super.Log)
       try { a.TickFrame(frameTimeNanos); } catch (e) { Canvas.ReportAnimatorError(a, e); }
       executed++;
@@ -546,7 +550,7 @@ export class Canvas {
       if (typeof document !== "undefined" && document.hidden && !this.disposed) {
         const now = Math.round(performance.now() * 1_000_000);
         this.FrameTimeNanos = now;
-        this.ExecuteAnimators(now); // sets the timer again for the next sleeper
+        this.ExecuteAnimators(now, true); // sets the timer again for the next sleeper
       }
       this.Update();
     }, Math.max(0, (nanos - nowNanos) / 1_000_000));

@@ -3,6 +3,9 @@ import { type InputKey, KeyboardManager } from "../core/KeyboardManager";
 import { SkiaLayout } from "./SkiaLayout";
 import { CanvasLeaveWatchers } from "../core/SkiaControl";
 
+/** What a game loop does while its tab or window is hidden. */
+export type GameBackgroundMode = "None" | "Loop";
+
 /**
  * Mirrors DrawnUi.Gaming DrawnGame (SharedGame/DrawnGame.cs + Game.Input.cs): a layout that runs a game loop.
  * `StartLoop()` / `StopLoop()`, override `GameLoop(deltaSeconds)` for the game and `OnKeyDown` / `OnKeyUp` for keys
@@ -14,6 +17,19 @@ export class DrawnGame extends SkiaLayout {
   private appLoop?: ActionOnTickAnimator;
   protected LastFrameTimeNanos = 0;
   private isPaused = false;
+
+  /**
+   * While the tab or window is hidden: "None" (default), the game stops with the page's frames and goes on when it shows;
+   * "Loop", GameLoop keeps being called on a timer of its own at its usual rate, its delta the real time between calls,
+   * with no layout and no drawing (the rest of the page sleeps); shown again, one frame draws the state it reached and the
+   * frames go on. Browsers slow timers in hidden tabs, so the calls there come as often as the browser allows.
+   */
+  AllowInBackground: GameBackgroundMode = "None";
+  /** Milliseconds between background calls of GameLoop in "Loop" mode (60 a second). */
+  static BackgroundIntervalMs = 1000 / 60;
+  private backgroundTimer = 0;
+  private readonly onVisibility = () => this.FollowVisibility();
+  private visibilityOn = false;
 
   private readonly onKeyDown = (key: InputKey) => this.OnKeyDown(key);
   private readonly onKeyChar = () => {};
@@ -34,9 +50,43 @@ export class DrawnGame extends SkiaLayout {
     if (!this.keysOn && this.Superview) this.ListenToKeys(true);
   }
 
-  override OnLeftCanvas(): void { this.ListenToKeys(false); }
+  override OnLeftCanvas(): void { this.ListenToKeys(false); this.ListenToVisibility(false); }
+
+  private ListenToVisibility(on: boolean): void {
+    if (on === this.visibilityOn || typeof document === "undefined") return;
+    this.visibilityOn = on;
+    if (on) document.addEventListener("visibilitychange", this.onVisibility); else document.removeEventListener("visibilitychange", this.onVisibility);
+    if (!on) this.StopBackground();
+  }
+
+  /** "Loop": hidden, GameLoop runs on its own timer; shown, the timer stops and a frame draws what it reached. */
+  private FollowVisibility(): void {
+    const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+    if (hidden && this.AllowInBackground === "Loop" && this.appLoop?.IsRunning && !this.IsDisposed) {
+      if (this.backgroundTimer) return;
+      // each call is set for its due time (the one before + the interval), not a fixed delay: a coarse timer (WebKit on
+      // Windows rounds 16.7 ms up to ~31) then comes early as often as late and the rate stays 60 a second
+      let due = performance.now() + DrawnGame.BackgroundIntervalMs;
+      const tick = () => {
+        this.backgroundTimer = 0;
+        if (document.visibilityState !== "hidden" || !this.appLoop?.IsRunning || this.IsDisposed) return;
+        const now = performance.now();
+        if (!this.appLoop.IsPaused) this.GameTick(Math.round(now * 1_000_000));
+        due = Math.max(due + DrawnGame.BackgroundIntervalMs, now); // a throttled timer does not catch up with a burst
+        this.backgroundTimer = setTimeout(tick, Math.max(0, due - performance.now())) as unknown as number;
+      };
+      this.backgroundTimer = setTimeout(tick, DrawnGame.BackgroundIntervalMs) as unknown as number;
+    } else {
+      const was = !!this.backgroundTimer;
+      this.StopBackground();
+      if (was && !hidden) this.Superview?.Update(); // one frame with the state it reached, then the frames go on
+    }
+  }
+
+  private StopBackground(): void { if (this.backgroundTimer) { clearTimeout(this.backgroundTimer); this.backgroundTimer = 0; } }
 
   protected override OnDisposing(): void {
+    this.ListenToVisibility(false);
     this.ListenToKeys(false);
     this.appLoop?.Dispose();
     this.appLoop = undefined;
@@ -50,13 +100,15 @@ export class DrawnGame extends SkiaLayout {
   GameLoop(_deltaSeconds: number): void {}
 
   /** Stops the game loop. */
-  StopLoop(): void { this.appLoop?.Stop(); }
+  StopLoop(): void { this.appLoop?.Stop(); this.StopBackground(); }
 
   /** Starts the game loop. */
   StartLoop(delayMs = 0): void {
     this.appLoop ??= new ActionOnTickAnimator(this, (t) => this.GameTick(t));
     this.LastFrameTimeNanos = 0; // the first frame of a (re)started loop has no previous one: its delta is 0
     this.appLoop.Start(delayMs);
+    this.ListenToVisibility(true);
+    this.FollowVisibility(); // started in a hidden tab
   }
 
   /**

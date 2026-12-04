@@ -138,6 +138,7 @@
     "check:tiles-thin-lines": "node dev/check.mjs dev/check-tiles-thin-lines.ts",
     "browser:tiles-thin-lines": "node dev/check-tiles-thin-lines.mjs",
     "browser:fps-label": "node dev/check-fps-label.mjs",
+    "browser:game-background": "node dev/check-game-background.mjs",
     "browser:wheel-glide": "node dev/check-wheel-glide.mjs",
     "browser:scrollbar-thumb": "node dev/check-scrollbar-thumb.mjs",
     "browser:menu-focus": "node dev/check-menu-focus.mjs",
