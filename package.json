@@ -1,7 +1,7 @@
 {
   "name": "drawnui-react",
   "version": "1.3.0",
-  "description": "DrawnUi for React: the DrawnUi (.NET) drawn-UI engine in TypeScript on CanvasKit (Skia WASM). Same controls, same PascalCase API as DrawnUi.Net.",
+  "description": "Canvas UI for React: Skia-drawn controls on CanvasKit with layouts, lists, gestures, animations and shaders, composed in JSX.",
   "license": "MIT",
   "author": "Nick Kovalsky (AppoMobi)",
   "homepage": "https://helloreact.drawnui.net",
@@ -20,7 +20,11 @@
     "canvas",
     "ui",
     "drawn-ui",
-    "react-reconciler"
+    "react-reconciler",
+    "react-canvas",
+    "canvas-ui",
+    "webgl",
+    "gui"
   ],
   "type": "module",
   "main": "./dist/react/index.js",
