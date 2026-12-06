@@ -477,5 +477,9 @@ renders through the canvas's WebGL 2 context.
 - On-screen FPS: `<SkiaLabelFps />` (C# SkiaLabelFps) as a sibling on top of your content, e.g. `{import.meta.env.DEV && <SkiaLabelFps VerticalOptions="End" HorizontalOptions="End" />}` inside a `<SkiaLayer>`. It shows the frames the canvas draws (measured over 0.5 s, 0 on a still screen) and asks for no frames itself; `ForceRefresh={true}` keeps the canvas drawing every frame, so it reads the rate the canvas reaches.
 - The accessibility overlay is the easiest automation hook: every accessible control is a DOM node with
   `role` / `aria-label` positioned over its drawn rect (labels expose their text). Drive UI tests through it.
+- Sharp screenshots in headless Playwright: launch Chromium with `--force-device-scale-factor=2` (plus
+  `--window-size=W,H`) and create the context with `viewport: null`. The canvas then draws at 2x. A context's
+  `deviceScaleFactor` emulation keeps the canvas at 1x: it sizes from `devicePixelContentBox`, which the emulation
+  leaves unscaled.
 - Nothing repaints while idle: an animation or a scroll must request frames (`Repaint()`, animators). If something
   moves in the overlay but not on screen, a cached parent was not staled (`RepaintComposition`).
