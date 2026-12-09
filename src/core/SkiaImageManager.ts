@@ -314,7 +314,9 @@ export class SkiaImageManager {
     const cached = this.GetFromCacheInternal(key);
     if (cached) return this.HandOut(cached, key);
     if (signal?.aborted) return SkiaImageManager.WithCancel(Promise.resolve(undefined), signal);
-    const job = this.jobs.get(key) ?? this.Enqueue(key, source, priority, true);
+    const shared = this.jobs.get(key);
+    if (shared) this.Raise(shared, priority);
+    const job = shared ?? this.Enqueue(key, source, priority, true);
     return this.HandOut(await this.Wait(job, signal, true), key);
   }
 
@@ -363,12 +365,31 @@ export class SkiaImageManager {
     const promise = new Promise<Image | undefined>((r) => { resolve = r; });
     const job: Job = { key, source, priority, cache, holders: 0, state: "queued", controller: new AbortController(), promise, resolve };
     if (cache) this.jobs.set(key, job);
-    const rank = PRIORITY_RANK[priority];
+    this.Place(job);
+    queueMicrotask(() => this.Pump()); // after the requester joined (holders counted)
+    return job;
+  }
+
+  /** Into the queue behind every job of its priority or higher. */
+  private Place(job: Job): void {
+    const rank = PRIORITY_RANK[job.priority];
     let at = this.queue.length;
     while (at > 0 && PRIORITY_RANK[this.queue[at - 1].priority] > rank) at--;
     this.queue.splice(at, 0, job);
-    queueMicrotask(() => this.Pump()); // after the requester joined (holders counted)
-    return job;
+  }
+
+  /**
+   * A request joining a shared load with a higher priority raises it (DrawnUi.Net SharedImageLoads): still waiting, it
+   * moves behind the waiters of its new priority. A running load is never stopped for it.
+   */
+  private Raise(job: Job, priority: LoadPriority): void {
+    if (PRIORITY_RANK[priority] >= PRIORITY_RANK[job.priority]) return;
+    job.priority = priority;
+    if (job.state !== "queued") return;
+    const at = this.queue.indexOf(job);
+    if (at < 0) return;
+    this.queue.splice(at, 1);
+    this.Place(job);
   }
 
   /** A fresh image goes into the cache; the cached one (an equal source loaded meanwhile) wins. */

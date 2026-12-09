@@ -251,6 +251,33 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     check("a disposed SkiaImage aborts its load", aborts.some((x) => x.includes("slow-gone")), JSON.stringify(aborts));
   }
 
+  // 8. a request joining a waiting load with a higher priority raises it (DrawnUi.Net f58514818): more slow Low preloads
+  // than slots, then a Normal request for the LAST one: it takes the next free slot, ahead of the earlier preloads
+  reset();
+  {
+    const n = SkiaImageManager.MaxParallelLoads + 4;
+    const pre = Array.from({ length: n }, (_, i) => M.PreloadImage(`photos/slow-p${i}.png`, "Low"));
+    await sleep(20);
+    const before = { running: M.RunningCount, queued: M.QueuedCount };
+    const visible = M.LoadImageManagedAsync(`photos/slow-p${n - 1}.png`, undefined, "Normal");
+    await sleep(160); // the first fetches end (150 ms): the next slot goes to the visible picture
+    const order = requests.filter((r) => r.includes("slow-p")).map((r) => Number(/slow-p(\d+)/.exec(r)![1]));
+    check("a Normal request for a waiting Low preload raises it: it gets the next free slot, before the earlier preloads",
+      before.running === SkiaImageManager.MaxParallelLoads && before.queued === 4 && order[SkiaImageManager.MaxParallelLoads] === n - 1,
+      JSON.stringify({ before, order }));
+    check("... and it loads", !!(await visible));
+    await Promise.all(pre);
+    check("... every preload still loads, each fetched once", Array.from({ length: n }, (_, i) => fetched(`slow-p${i}.png`)).every((c) => c === 1));
+    // a running load keeps its slot and its peers: nothing is stopped for a higher request
+    aborts.length = 0;
+    const busy = Array.from({ length: SkiaImageManager.MaxParallelLoads }, (_, i) => M.PreloadImage(`photos/slow-q${i}.png`, "Low"));
+    await sleep(20);
+    const join = M.LoadImageManagedAsync("photos/slow-q0.png", undefined, "High");
+    await sleep(5);
+    check("a High request joining a running Low load stops nothing", aborts.length === 0 && M.RunningCount === SkiaImageManager.MaxParallelLoads && fetched("slow-q0") === 1);
+    await join; await Promise.all(busy);
+  }
+
   console.log(failures ? `FAIL: ${failures} checks` : "OK: the image cache behaves as DrawnUi.Net's");
   process.exit(failures ? 1 : 0);
 })();
