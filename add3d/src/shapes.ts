@@ -169,52 +169,84 @@ export class Mesh3D {
     return mesh;
   }
 
-  // ponytail: contours are filled as solids, holes (an O, a ring) are not cut; draw a ring with Torus or Lathe until a
-  // shape needs a hole.
   /**
-   * A 2D path pushed into depth (a star, a heart, a check mark, a logo, a digit), `depth` thick, facing the viewer,
-   * centered on the path's bounds; path units, y down as in Skia. Each closed contour is its own solid. An image lies on
-   * the front over the path's bounds (mirrored on the back) and runs once around the walls.
+   * A 2D path pushed into depth (a star, a heart, a check mark, a logo, a digit, text), `depth` thick, facing the viewer,
+   * centered on the path's bounds; path units, y down as in Skia. The path's fill type decides what is solid, as Skia
+   * fills it (nonzero or even-odd): a contour around a hole (the inside of an O, a D, a ring) cuts it through the front and
+   * the back and gives it its own inner walls. An image lies on the front over the path's bounds (mirrored on the back)
+   * and runs once around each contour's walls.
    */
   static Extrude(path: Path, depth: number): Mesh3D {
     const b = path.getBounds();
     const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, sizeX = Math.max(b[2] - b[0], 1e-6), sizeY = Math.max(b[3] - b[1], 1e-6);
+    const fill = (path.getFillType() as { value: number }).value;
+    const evenOdd = fill === 1 || fill === 3; // EvenOdd, InverseEvenOdd
+    const all = Contours(path).map((raw) => raw.map((q): V2 => [q[0] - cx, cy - q[1]])).filter((c) => c.length >= 3 && Math.abs(SignedArea(c)) > 1e-9);
+    // Which side of each contour is filled: the winding of the others at its first point, plus its own turn just inside
+    // it. Solid inside only = an outline, outside only = a hole's edge; the same on both sides = no edge at all.
+    const filled = (w: number) => evenOdd ? w % 2 !== 0 : w !== 0;
+    const outlines: V2[][] = [], holes: V2[][] = [];
+    all.forEach((c, i) => {
+      let around = 0;
+      all.forEach((o, j) => { if (j !== i) around += Winding(c[0], o); });
+      const turn = SignedArea(c) > 0 ? 1 : -1;
+      const inside = filled(around + turn), outside = filled(around);
+      // a copy: the other contours' winding is read from the originals
+      if (inside && !outside) outlines.push(SignedArea(c) < 0 ? [...c].reverse() : [...c]); // counter-clockwise
+      else if (!inside && outside) holes.push(SignedArea(c) > 0 ? [...c].reverse() : [...c]); // clockwise: walls face into the hole
+    });
+    // each hole belongs to the smallest outline around it
+    const owned: number[][] = outlines.map(() => []);
+    holes.forEach((hole, h) => {
+      let owner = -1;
+      outlines.forEach((o, k) => { if (Winding(hole[0], o) !== 0 && (owner < 0 || SignedArea(o) < SignedArea(outlines[owner]))) owner = k; });
+      if (owner >= 0) owned[owner].push(h);
+    });
     const mesh = new Mesh3D();
-    for (const raw of Contours(path)) {
-      const contour: V2[] = raw.map((p) => [p[0] - cx, cy - p[1]]);
-      if (SignedArea(contour) < 0) contour.reverse();
-      const n = contour.length;
-      if (n < 3) continue;
-      // the outline follows the 2D shape: at each corner, between its two edges' normals
-      const edgeNormal = (i: number): V2 => { const a = contour[i], c = contour[(i + 1) % n]; return norm2([c[1] - a[1], -(c[0] - a[0])]); };
-      const corner: Vec3[] = contour.map((_, i) => { const p = edgeNormal((i + n - 1) % n), q = edgeNormal(i), v = norm2([p[0] + q[0], p[1] + q[1]]); return [v[0], v[1], 0]; });
-      const front = depth / 2, back = -depth / 2;
-      const triangles = EarClip(contour);
+    const front = depth / 2, back = -depth / 2;
+    // the outline follows the 2D shape: at each corner, between its two edges' normals
+    const corners = (c: readonly V2[]): Vec3[] => {
+      const n = c.length;
+      const edgeNormal = (i: number): V2 => { const a = c[i], d = c[(i + 1) % n]; return norm2([d[1] - a[1], -(d[0] - a[0])]); };
+      return c.map((_, i) => { const p = edgeNormal((i + n - 1) % n), q = edgeNormal(i), v = norm2([p[0] + q[0], p[1] + q[1]]); return [v[0], v[1], 0]; });
+    };
+    outlines.forEach((outline, o) => {
+      const rings = [outline, ...owned[o].map((h) => holes[h])];
+      const points = rings.flat();
+      const order = Bridged(rings);
+      const triangles = EarClip(order.map((k) => points[k]));
+      const outlineOf = rings.flatMap((r) => corners(r));
       for (const [z, normal, flip] of [[front, [0, 0, 1], false], [back, [0, 0, -1], true]] as [number, Vec3, boolean][]) {
         const at = mesh.Positions.length / 3;
-        for (let i = 0; i < n; i++) {
-          mesh.Positions.push(contour[i][0], contour[i][1], z);
+        points.forEach((q, k) => {
+          mesh.Positions.push(q[0], q[1], z);
           mesh.Normals.push(...normal);
-          mesh.Outline.push(...corner[i]);
-          mesh.Uvs.push(contour[i][0] / sizeX + 0.5, 0.5 - contour[i][1] / sizeY);
+          mesh.Outline.push(...outlineOf[k]);
+          mesh.Uvs.push(q[0] / sizeX + 0.5, 0.5 - q[1] / sizeY);
+        });
+        for (const [ta, tb, tc] of triangles) {
+          const a = order[ta], bb = order[tb], c = order[tc];
+          mesh.Indices.push(at + a, at + (flip ? c : bb), at + (flip ? bb : c));
         }
-        for (const [a, bb, c] of triangles) mesh.Indices.push(at + a, at + (flip ? c : bb), at + (flip ? bb : c));
       }
-      let perimeter = 0;
-      for (let i = 0; i < n; i++) perimeter += Math.hypot(contour[(i + 1) % n][0] - contour[i][0], contour[(i + 1) % n][1] - contour[i][1]);
-      perimeter = Math.max(perimeter, 1e-6);
-      let along = 0;
-      for (let i = 0; i < n; i++) {
-        const a = contour[i], c = contour[(i + 1) % n];
-        const ex = c[0] - a[0], ey = c[1] - a[1], el = Math.hypot(ex, ey);
-        if (el * el < 1e-12) continue;
-        const u0 = along / perimeter, u1 = (along + el) / perimeter;
-        along += el;
-        mesh.Quad([a[0], a[1], back], [c[0], c[1], back], [c[0], c[1], front], [a[0], a[1], front], [ey / el, -ex / el, 0], [[u0, 1], [u1, 1], [u1, 0], [u0, 0]]);
-        const ca = corner[i], cb = corner[(i + 1) % n];
-        mesh.Outline.push(...ca, ...cb, ...cb, ...ca);
+      for (const ring of rings) {
+        const n = ring.length, corner = corners(ring);
+        let perimeter = 0;
+        for (let i = 0; i < n; i++) perimeter += Math.hypot(ring[(i + 1) % n][0] - ring[i][0], ring[(i + 1) % n][1] - ring[i][1]);
+        perimeter = Math.max(perimeter, 1e-6);
+        let along = 0;
+        for (let i = 0; i < n; i++) {
+          const a = ring[i], c = ring[(i + 1) % n];
+          const ex = c[0] - a[0], ey = c[1] - a[1], el = Math.hypot(ex, ey);
+          if (el * el < 1e-12) continue;
+          const u0 = along / perimeter, u1 = (along + el) / perimeter;
+          along += el;
+          mesh.Quad([a[0], a[1], back], [c[0], c[1], back], [c[0], c[1], front], [a[0], a[1], front], [ey / el, -ex / el, 0], [[u0, 1], [u1, 1], [u1, 0], [u0, 0]]);
+          const ca = corner[i], cb = corner[(i + 1) % n];
+          mesh.Outline.push(...ca, ...cb, ...cb, ...ca);
+        }
       }
-    }
+    });
     return mesh;
   }
 
@@ -223,6 +255,58 @@ export class Mesh3D {
 }
 
 function norm2(v: V2): V2 { const l = Math.hypot(v[0], v[1]); return l > 0 && Number.isFinite(l) ? [v[0] / l, v[1] / l] : [0, 0]; }
+
+/** How many times `polygon` turns around `p` (counter-clockwise positive); 0 = outside. */
+function Winding(p: V2, polygon: readonly V2[]): number {
+  let w = 0;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+    const side = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    if (a[1] <= p[1]) { if (b[1] > p[1] && side > 0) w++; }
+    else if (b[1] <= p[1] && side < 0) w--;
+  }
+  return w;
+}
+
+/**
+ * One polygon walking `rings` (an outline, counter-clockwise, then its holes, clockwise) as indices into their points laid
+ * end to end: each hole joined to the outline by a slit from its rightmost point to the nearest point it sees, walked there
+ * and back, so ear clipping fills around it.
+ */
+function Bridged(rings: readonly (readonly V2[])[]): number[] {
+  const starts = [0];
+  for (const r of rings) starts.push(starts[starts.length - 1] + r.length);
+  const point = (k: number): V2 => { let r = 0; while (starts[r + 1] <= k) r++; return rings[r][k - starts[r]]; };
+  const order = rings[0].map((_, i) => i);
+  // holes from the right: a later hole's slit never crosses an earlier one's walk
+  const maxX = (r: readonly V2[]) => Math.max(...r.map((q) => q[0]));
+  const holes = rings.map((_, i) => i).slice(1).sort((a, b) => maxX(rings[b]) - maxX(rings[a]));
+  const d2 = (a: V2, b: V2) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
+  const crosses = (p: V2, q: V2, a: V2, b: V2) => {
+    if ([a, b].some((e) => d2(e, p) < 1e-12 || d2(e, q) < 1e-12)) return false;
+    return Cross(p, q, a) * Cross(p, q, b) < 0 && Cross(a, b, p) * Cross(a, b, q) < 0;
+  };
+  holes.forEach((h, done) => {
+    const hole = rings[h];
+    let m = 0;
+    for (let i = 1; i < hole.length; i++) if (hole[i][0] > hole[m][0]) m = i;
+    const from = hole[m];
+    const walls = (ring: readonly V2[], to: V2) => ring.every((_, i) => !crosses(from, to, ring[i], ring[(i + 1) % ring.length]));
+    const edgesClear = (to: V2) => order.every((_, i) => !crosses(from, to, point(order[i]), point(order[(i + 1) % order.length])))
+      && holes.slice(done).every((o) => walls(rings[o], to));
+    const midInside = (to: V2) => {
+      const mid: V2 = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+      return Winding(mid, rings[0]) !== 0 && rings.slice(1).every((r) => Winding(mid, r) === 0);
+    };
+    const candidates = order.map((_, i) => i).sort((a, b) => d2(point(order[a]), from) - d2(point(order[b]), from));
+    // ponytail: no point seen (a degenerate path): the nearest one, which may leave a sliver
+    const at = candidates.find((i) => { const to = point(order[i]); return edgesClear(to) && midInside(to); }) ?? candidates[0];
+    const walk: number[] = [];
+    for (let i = 0; i <= hole.length; i++) walk.push(starts[h] + (m + i) % hole.length);
+    order.splice(at + 1, 0, ...walk, order[at]);
+  });
+  return order;
+}
 
 /** The path's contours as polygons: lines as they are, curves in short straight steps. */
 function Contours(path: Path): V2[][] {
@@ -265,27 +349,37 @@ const Cross = (o: V2, a: V2, b: V2): number => (a[0] - o[0]) * (b[1] - o[1]) - (
 
 /** Triangles of a simple counter-clockwise polygon, by clipping ears. */
 function EarClip(polygon: readonly V2[]): [number, number, number][] {
-  // strictly inside: a point on an edge (two points of the outline in a line) does not block an ear
-  const inside = (p: V2, a: V2, b: V2, c: V2) => Cross(a, b, p) > 1e-9 && Cross(b, c, p) > 1e-9 && Cross(c, a, p) > 1e-9;
+  const same = (a: V2, b: V2) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 < 1e-12;
+  // inside, or on the cut c to a (cutting there would pinch the outline): blocks an ear. A point on the outline's own
+  // edges a b, b c does not, nor one on top of a corner (a hole's slit).
+  const inside = (p: V2, a: V2, b: V2, c: V2) => !same(p, a) && !same(p, b) && !same(p, c) && Cross(a, b, p) > 1e-9 && Cross(b, c, p) > 1e-9 && Cross(c, a, p) >= -1e-9;
   const left = polygon.map((_, i) => i);
   const result: [number, number, number][] = [];
   let guard = 0;
   while (left.length > 3 && guard < polygon.length * polygon.length) {
     guard++;
     const n = left.length;
+    const at = (i: number): [number, number, number] => [left[(i + n - 1) % n], left[i], left[(i + 1) % n]];
+    // a point on top of its neighbour or on the straight line through both encloses nothing and is never an ear: it
+    // leaves without a triangle
+    let flat = -1;
+    for (let i = 0; i < n && flat < 0; i++) {
+      const [ia, ib, ic] = at(i), a = polygon[ia], b = polygon[ib], c = polygon[ic];
+      if (Math.abs(Cross(a, b, c)) <= 1e-9 && (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) >= 0) flat = i;
+    }
+    if (flat >= 0) { left.splice(flat, 1); continue; }
     let ear = -1;
     for (let i = 0; i < n && ear < 0; i++) {
-      const ia = left[(i + n - 1) % n], ib = left[i], ic = left[(i + 1) % n];
-      const a = polygon[ia], b = polygon[ib], c = polygon[ic];
+      const [ia, ib, ic] = at(i), a = polygon[ia], b = polygon[ib], c = polygon[ic];
       if (Cross(a, b, c) <= 1e-9) continue;
-      if (!left.some((j) => j !== ia && j !== ib && j !== ic && inside(polygon[j], a, b, c))) ear = i;
+      if (left.every((j) => j === ia || j === ib || j === ic || !inside(polygon[j], a, b, c))) ear = i;
     }
     // none found (a pinched outline): the most convex corner goes anyway, so no hole is left
     if (ear < 0) {
       let best = -Infinity;
-      for (let i = 0; i < n; i++) { const c = Cross(polygon[left[(i + n - 1) % n]], polygon[left[i]], polygon[left[(i + 1) % n]]); if (c >= best) { best = c; ear = i; } }
+      for (let i = 0; i < n; i++) { const [ia, ib, ic] = at(i), c = Cross(polygon[ia], polygon[ib], polygon[ic]); if (c > best) { best = c; ear = i; } }
     }
-    result.push([left[(ear + n - 1) % n], left[ear], left[(ear + 1) % n]]);
+    result.push(at(ear));
     left.splice(ear, 1);
   }
   if (left.length === 3) result.push([left[0], left[1], left[2]]);
