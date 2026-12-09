@@ -180,6 +180,8 @@
     "check:add3d-extrude": "node dev/check.mjs dev/check-add3d-extrude.ts",
     "check:bucketed-cache": "node dev/check.mjs dev/check-bucketed-cache.ts",
     "check:shell-hover": "node dev/check.mjs dev/check-shell-hover.ts",
+    "check:shell-custom-bars": "node dev/check.mjs dev/check-shell-custom-bars.ts",
+    "check:shell-custom-bars-jsx": "node dev/check.mjs dev/check-shell-custom-bars-jsx.tsx",
     "check:label-selection": "node dev/check.mjs dev/check-label-selection.ts",
     "check:frame-errors": "node dev/check.mjs dev/check-frame-errors.ts",
     "browser:editor-keyboard": "node dev/check-editor-keyboard.mjs",

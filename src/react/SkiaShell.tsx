@@ -2,11 +2,11 @@ import { createContext, forwardRef, useContext, useImperativeHandle, useLayoutEf
 import type { Thickness } from "../core/Types";
 import type { SkiaControl } from "../core/SkiaControl";
 import type { SkiaLayout } from "../controls/SkiaLayout";
-import { SkiaShell as SkiaShellControl, SplitRoute, type ModalOptions, type PopupOptions, type ShellArguments, type ShellContent, type ShellContentHost, type ShellRouteFactory, type ShellTab, type SkiaShellNavigatedArgs, type SkiaShellNavigatingArgs } from "../controls/SkiaShell";
+import { SkiaShell as SkiaShellControl, SplitRoute, type ModalOptions, type PopupOptions, type ShellArguments, type ShellContent, type ShellContentHost, type ShellNavBarInfo, type ShellRouteFactory, type ShellTab, type ShellTabBarInfo, type SkiaShellNavigatedArgs, type SkiaShellNavigatingArgs } from "../controls/SkiaShell";
 import { Registry, createDrawnPortal, type DrawnContainer } from "./reconciler";
 
 // the shell itself lives in the engine ("drawnui-react/core" SkiaShell); these are its types and helpers
-export { BuildRoute, ShellDefaults, SplitRoute, type ModalOptions, type NavigationSource, type PopupOptions, type ShellArguments, type ShellTab, type SkiaShellNavigatedArgs, type SkiaShellNavigatingArgs } from "../controls/SkiaShell";
+export { BuildRoute, ShellDefaults, SplitRoute, type ModalOptions, type NavigationSource, type PopupOptions, type ShellArguments, type ShellNavBarInfo, type ShellTab, type ShellTabBarInfo, type SkiaShellNavigatedArgs, type SkiaShellNavigatingArgs } from "../controls/SkiaShell";
 
 /** Route name -> page factory receiving the navigation arguments. Pages are plain JSX, rendered inside the shell when navigated to. */
 export type ShellRoutes = Record<string, (args: ShellArguments) => ReactNode>;
@@ -82,6 +82,16 @@ export interface SkiaShellProps {
   RouteChanged?: (route: string) => void;
   /** Safe-area insets (points) reserved above the nav bar and below the tab bar; default Super.Insets (C# Super.Insets). */
   Insets?: Thickness;
+  /** Shows a nav bar on pushed pages (default true). False: no bar, the page's content starts at the top. */
+  ShowNavBar?: boolean;
+  /** The app's own nav bar for each pushed page, in place of the built-in one, NavBarHeight tall at the top; it calls GoBackAsync / PopToRootAsync (useShell). */
+  NavBarTemplate?: (info: ShellNavBarInfo) => ReactNode;
+  /** Shows a tab bar when Tabs are set (default true). False: no bar and no inset below the content. */
+  ShowTabBar?: boolean;
+  /** The app's own tab bar in place of the built-in one, TabBarHeight tall at the bottom; it calls SelectTabAsync (useShell). Re-rendered with the current SelectedTab. */
+  TabBarTemplate?: (info: ShellTabBarInfo) => ReactNode;
+  /** The selected tab changed: the new index (C# TabSelected). */
+  TabSelected?: (index: number) => void;
 }
 
 /** Ties a `<SkiaShell>` element to its engine shell: re-renders on navigation, hands over the tab roots. */
@@ -187,7 +197,7 @@ const ShellHostTag = "SkiaShellHost" as unknown as FC<Record<string, unknown>>;
  * C# GoBack (popup, then modal, then page). Navigation via ref or useShell().
  */
 export const SkiaShell = forwardRef<ShellNavigation, SkiaShellProps>(function SkiaShell(
-  { Routes, children, NavBarHeight = 56, NavBarColor = "#212529", Titles, PagesAnimationSpeed = 200, PageBackgroundColor = "#212529", Tabs, TabBarHeight = 56, TabBarColor = "#212529", UseBrowserHistory = true, AnimateTabs = false, TabsAnimationSpeed = 150, Navigating, Navigated, RouteChanged, Insets }, ref,
+  { Routes, children, NavBarHeight = 56, NavBarColor = "#212529", Titles, PagesAnimationSpeed = 200, PageBackgroundColor = "#212529", Tabs, TabBarHeight = 56, TabBarColor = "#212529", UseBrowserHistory = true, AnimateTabs = false, TabsAnimationSpeed = 150, Navigating, Navigated, RouteChanged, Insets, ShowNavBar = true, NavBarTemplate, ShowTabBar = true, TabBarTemplate, TabSelected }, ref,
 ) {
   const hasTabs = !!Tabs && Tabs.length > 0;
   const [, rerender] = useReducer((x: number) => x + 1, 0);
@@ -211,6 +221,11 @@ export const SkiaShell = forwardRef<ShellNavigation, SkiaShellProps>(function Sk
   if (hasTabs) bridge.tabHosts.forEach((h, i) => { const { name, args } = SplitRoute(Tabs![i]?.route ?? ""); h.render = () => RenderRoute(name, args); });
 
   const host = (content: ReactNode) => new PortalHost(() => content, bridge);
+  // app-built bars: a portal each, rendering the latest template
+  const navTemplate = useRef(NavBarTemplate), tabTemplate = useRef(TabBarTemplate);
+  navTemplate.current = NavBarTemplate; tabTemplate.current = TabBarTemplate;
+  const engineNavBar = useMemo(() => (NavBarTemplate ? (info: ShellNavBarInfo) => new PortalHost(() => navTemplate.current?.(info) ?? null, bridge) : undefined), [!!NavBarTemplate, bridge]); // eslint-disable-line react-hooks/exhaustive-deps
+  const engineTabBar = useMemo(() => (TabBarTemplate ? (info: ShellTabBarInfo) => new PortalHost(() => tabTemplate.current?.({ ...info, SelectedTab: bridge.core?.SelectedTab ?? info.SelectedTab }) ?? null, bridge) : undefined), [!!TabBarTemplate, bridge]); // eslint-disable-line react-hooks/exhaustive-deps
   const core = () => {
     if (!bridge.core) throw new Error("DrawnUi: SkiaShell is not mounted yet");
     return bridge.core;
@@ -249,7 +264,8 @@ export const SkiaShell = forwardRef<ShellNavigation, SkiaShellProps>(function Sk
       <ShellHostTag Bridge={bridge} VerticalOptions="Fill" Routes={engineRoutes} Titles={Titles} NavBarHeight={NavBarHeight} NavBarColor={NavBarColor}
         PagesAnimationSpeed={PagesAnimationSpeed} PageBackgroundColor={PageBackgroundColor} TabBarHeight={TabBarHeight} TabBarColor={TabBarColor}
         UseBrowserHistory={UseBrowserHistory} AnimateTabs={AnimateTabs} TabsAnimationSpeed={TabsAnimationSpeed} Navigating={Navigating} Navigated={Navigated}
-        RouteChanged={RouteChanged} Insets={Insets} Tabs={Tabs} RootContent={rootHost}>
+        RouteChanged={RouteChanged} Insets={Insets} ShowNavBar={ShowNavBar} NavBarTemplate={engineNavBar} ShowTabBar={ShowTabBar} TabBarTemplate={engineTabBar}
+        TabSelected={TabSelected} Tabs={Tabs} RootContent={rootHost}>
         {hasTabs ? bridge.tabHosts.map(portal) : portal(rootHost)}
         {[...bridge.attached].map(portal)}
       </ShellHostTag>

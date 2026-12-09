@@ -59,6 +59,19 @@ export interface ModalOptions {
 
 /** A shell tab: its root route and the label shown in the tab bar. */
 export interface ShellTab { route: string; title: string }
+/** What an app-built nav bar shows for a pushed page (SkiaShell.NavBarTemplate, C# ShellNavBarInfo). */
+export interface ShellNavBarInfo {
+  /** The page's route name. */
+  Route: string;
+  /** Its title from Titles, else the route name. */
+  Title: string;
+  /** There is a page or root to go back to. */
+  CanGoBack: boolean;
+  /** The only page pushed on its stack: Back and Home lead to the same root. */
+  IsRoot: boolean;
+}
+/** What an app-built tab bar shows (SkiaShell.TabBarTemplate, C# ShellTabBarInfo). */
+export interface ShellTabBarInfo { Tabs: readonly ShellTab[]; SelectedTab: number }
 
 /** C# SkiaShell static defaults (mutable). */
 export const ShellDefaults = {
@@ -116,8 +129,12 @@ interface PageEntry {
   Memory?: ShellArguments;
   Host: SkiaLayer;
   Body: SkiaLayer;
-  Bar: SkiaLayer;
-  Title: SkiaLabel;
+  /** No bar with ShowNavBar false. */
+  Bar?: SkiaLayer;
+  /** The built-in bar's title (none with an app-built bar). */
+  Title?: SkiaLabel;
+  /** What NavBarTemplate built. */
+  BarContent?: ShellContent;
   Content?: ShellContent;
 }
 
@@ -196,6 +213,30 @@ export class SkiaShell extends SkiaLayer {
   /** The current route changed (C# RouteChanged). */
   RouteChanged?: (route: string) => void;
 
+  /**
+   * Shows a nav bar on pushed pages (default). False: no bar, the page's content starts at the top and the page draws
+   * its own header, calling GoBackAsync / PopToRootAsync. Applies to pages pushed after it is set.
+   */
+  ShowNavBar = true;
+  /**
+   * The app's own nav bar, built for each pushed page in place of the built-in one (undefined = built-in). It is placed
+   * at the top, NavBarHeight tall (plus the top inset); its buttons call GoBackAsync / PopToRootAsync.
+   */
+  NavBarTemplate?: (info: ShellNavBarInfo) => ShellContent | undefined;
+  /**
+   * Shows a tab bar when Tabs are set (default). False: no bar and no inset below the content; the app switches tabs
+   * with SelectTabAsync. Set before the shell is shown.
+   */
+  ShowTabBar = true;
+  /**
+   * The app's own tab bar in place of the built-in one (undefined = built-in), built once and placed at the bottom,
+   * TabBarHeight tall (plus the bottom inset). It calls SelectTabAsync and follows TabSelected to show the selection.
+   * Set before the shell is shown.
+   */
+  TabBarTemplate?: (info: ShellTabBarInfo) => ShellContent | undefined;
+  /** The selected tab changed: the new index (C# TabSelected). */
+  TabSelected?: (index: number) => void;
+
   private titles?: Record<string, string>;
   /** Title shown in the nav bar per route name; defaults to the route name. */
   get Titles(): Record<string, string> | undefined { return this.titles; }
@@ -268,6 +309,9 @@ export class SkiaShell extends SkiaLayer {
   private readonly modals: Overlay[] = [];
   private readonly toasts: Overlay[] = [];
   private tabBar?: SkiaLayer;
+  /** The tab bar is the app's (TabBarTemplate), with what it built. */
+  private customTabBar = false;
+  private tabBarContent?: ShellContent;
   private tabCells: { cell: SkiaLayer; label: SkiaLabel; marker?: SkiaShape }[] = [];
   private selected = 0;
   /** The page sliding out during a pop. */
@@ -351,7 +395,7 @@ export class SkiaShell extends SkiaLayer {
   }
 
   private get EffectiveInsets(): Thickness { return this.insets ?? Super.Insets; }
-  private get RootBottom(): number { return this.HasTabs ? this.tabBarHeight + this.EffectiveInsets.Bottom : 0; }
+  private get RootBottom(): number { return this.HasTabs && this.ShowTabBar ? this.tabBarHeight + this.EffectiveInsets.Bottom : 0; }
 
   /** A tabbed shell has no RootContent to start it: it is built at the first measure. */
   override Measure(widthConstraint: number, heightConstraint: number, scale: number) {
@@ -371,7 +415,7 @@ export class SkiaShell extends SkiaLayer {
       this.InsertChild(c, this.FirstPageHost());
       this.SetRoot(i, undefined, this.HasTabs ? this.CreateTabRoot(i) : this.rootContent);
     }
-    if (this.HasTabs) this.BuildTabBar();
+    if (this.HasTabs && this.ShowTabBar) this.BuildTabBar();
     if (!this.started) { this.started = true; queueMicrotask(() => this.Start()); }
   }
 
@@ -379,7 +423,7 @@ export class SkiaShell extends SkiaLayer {
   private RebuildContainers(): void {
     for (let i = 0; i < this.containers.length; i++) this.RemoveContainer(i);
     this.containers.length = 0; this.tabRoots.length = 0;
-    if (this.tabBar) { this.RemoveSubView(this.tabBar); this.tabBar.Dispose(); this.tabBar = undefined; this.tabCells = []; }
+    if (this.tabBar) { this.Detach(this.tabBarContent); this.RemoveSubView(this.tabBar); this.tabBar.Dispose(); this.tabBar = undefined; this.tabCells = []; this.tabBarContent = undefined; this.customTabBar = false; }
     const count = this.HasTabs ? this.tabs!.length : 1;
     for (let t = count; t < this.stacks.length; t++) for (const p of this.stacks[t]) this.RemovePageHost(p);
     this.stacks.length = Math.min(this.stacks.length, count);
@@ -422,6 +466,15 @@ export class SkiaShell extends SkiaLayer {
 
   private BuildTabBar(): void {
     const insets = this.EffectiveInsets;
+    if (this.TabBarTemplate) {
+      const custom = this.Create(SkiaLayer, this.CustomTabBarProps(insets));
+      this.tabBarContent = this.TabBarTemplate({ Tabs: [...this.tabs!], SelectedTab: this.selected });
+      this.Place(this.tabBarContent, custom);
+      this.customTabBar = true;
+      this.tabBar = custom;
+      this.InsertChild(custom);
+      return;
+    }
     const bar = this.Create(SkiaLayer, this.TabBarProps(insets));
     bar.InsertChild(this.Create(SkiaLayer, { HeightRequest: 1, BackgroundColor: "#343A40" }));
     const grid = this.Create(SkiaGrid, { ColumnDefinitions: this.tabs!.map(() => "*").join(","), HorizontalOptions: "Fill", VerticalOptions: "Fill" });
@@ -439,6 +492,9 @@ export class SkiaShell extends SkiaLayer {
   }
   /** The mouse over a shell control (a tab, Back, Home): its background takes the hover tint, the rest stays (touch never hovers). */
   private Tint(c: SkiaControl, color: Color | undefined): void { this.Declare(c, { ...this.declared.get(c), BackgroundColor: color }); }
+  private CustomTabBarProps(insets: Thickness): ControlProps {
+    return { HeightRequest: this.tabBarHeight + insets.Bottom, HorizontalOptions: "Fill", VerticalOptions: "End", ZIndex: ShellDefaults.ZIndexModals - 1, BlockGesturesBelow: true, Padding: T(0, 0, 0, insets.Bottom) };
+  }
   private TabBarProps(insets: Thickness): ControlProps {
     return { HeightRequest: this.tabBarHeight + insets.Bottom, VerticalOptions: "End", BackgroundColor: this.tabBarColor, ZIndex: ShellDefaults.ZIndexModals - 1, BlockGesturesBelow: true, Padding: T(0, 0, 0, insets.Bottom) };
   }
@@ -448,6 +504,7 @@ export class SkiaShell extends SkiaLayer {
   }
   private RenderTabBar(): void {
     if (!this.tabBar || !this.tabs) return;
+    if (this.customTabBar) { this.Declare(this.tabBar, this.CustomTabBarProps(this.EffectiveInsets)); return; }
     this.Declare(this.tabBar, this.TabBarProps(this.EffectiveInsets));
     this.tabCells.forEach((x, i) => {
       const t = this.tabs![i];
@@ -480,17 +537,23 @@ export class SkiaShell extends SkiaLayer {
       for (const p of s) {
         const visible = t === this.selected && (p.Route === topRoute || transitioning);
         this.Declare(p.Host, { VerticalOptions: "Fill", HorizontalOptions: "Fill", Margin: T(0, 0, 0, bottom), BackgroundColor: this.pageBackgroundColor, IsVisible: visible, BlockGesturesBelow: true });
-        this.Declare(p.Body, { VerticalOptions: "Fill", Margin: T(0, navTop, 0, 0) });
-        this.Declare(p.Bar, { HeightRequest: navTop, BackgroundColor: this.navBarColor, Padding: T(0, insets.Top, 0, 0) });
-        this.Declare(p.Title, this.TitleProps(p.Route));
+        this.Declare(p.Body, { VerticalOptions: "Fill", Margin: T(0, p.Bar ? navTop : 0, 0, 0) });
+        if (p.Bar) this.Declare(p.Bar, p.Title ? this.NavBarProps(navTop, insets) : this.CustomNavBarProps(navTop, insets));
+        if (p.Title) this.Declare(p.Title, this.TitleProps(p.Route));
       }
     });
     this.RenderTabBar();
   }
 
+  private NavBarProps(navTop: number, insets: Thickness): ControlProps {
+    return { HeightRequest: navTop, BackgroundColor: this.navBarColor, Padding: T(0, insets.Top, 0, 0) };
+  }
+  private CustomNavBarProps(navTop: number, insets: Thickness): ControlProps {
+    return { HeightRequest: navTop, HorizontalOptions: "Fill", VerticalOptions: "Start", Padding: T(0, insets.Top, 0, 0) };
+  }
+  private TitleText(route: string): string { const name = SplitRoute(route).name; return this.titles?.[name] ?? name; }
   private TitleProps(route: string): ControlProps {
-    const name = SplitRoute(route).name;
-    return { Text: this.titles?.[name] ?? name, FontSize: 18, FontFamily: "FontTextBold", TextColor: Colors.White, HorizontalOptions: "Fill", HorizontalTextAlignment: "Center", VerticalOptions: "Center", MaxLines: 1, Margin: T(96, 0, 96, 0), AccessibilityRole: "heading" };
+    return { Text: this.TitleText(route), FontSize: 18, FontFamily: "FontTextBold", TextColor: Colors.White, HorizontalOptions: "Fill", HorizontalTextAlignment: "Center", VerticalOptions: "Center", MaxLines: 1, Margin: T(96, 0, 96, 0), AccessibilityRole: "heading" };
   }
 
   // ---- notifications ----
@@ -524,7 +587,8 @@ export class SkiaShell extends SkiaLayer {
     this.unsubscribeInsets?.();
     // content hosts let go of their content; the controls themselves are disposed with the shell's children
     for (const c of this.tabRoots) if (c && IsContentHost(c)) c.Detach();
-    for (const s of this.stacks) for (const p of s) if (p.Content && IsContentHost(p.Content)) p.Content.Detach();
+    for (const s of this.stacks) for (const p of s) { this.Detach(p.Content); this.Detach(p.BarContent); }
+    this.Detach(this.tabBarContent);
     for (const o of [...this.popups, ...this.modals, ...this.toasts]) if (o.body && IsContentHost(o.body)) o.body.Detach();
     super.OnDisposing();
   }
@@ -609,29 +673,42 @@ export class SkiaShell extends SkiaLayer {
   private readonly hoverNavButton = (c: SkiaControl, on: boolean) => this.Tint(c, on ? ShellDefaults.NavButtonHoverColor : "#00000000");
 
   /** Builds a page host (content under its nav bar) for `route` in tab `tab` and adds it; it slides in from the right. */
-  private CreatePage(route: string, memory: ShellArguments | undefined, tab: number): PageEntry {
+  private CreatePage(route: string, memory: ShellArguments | undefined, tab: number, isRoot: boolean): PageEntry {
     const insets = this.EffectiveInsets;
     const navTop = this.navBarHeight + insets.Top;
     const host = this.Create(SkiaLayer, { VerticalOptions: "Fill", HorizontalOptions: "Fill", Margin: T(0, 0, 0, this.RootBottom), BackgroundColor: this.pageBackgroundColor, IsVisible: true, BlockGesturesBelow: true });
-    const body = this.Create(SkiaLayer, { VerticalOptions: "Fill", Margin: T(0, navTop, 0, 0) });
-    const bar = this.Create(SkiaLayer, { HeightRequest: navTop, BackgroundColor: this.navBarColor, Padding: T(0, insets.Top, 0, 0) });
-    bar.InsertChild(this.Create(SkiaButton, { Text: "‹  Back", BackgroundColor: "#00000000", TextColor: "#6EA8FE", FontSize: 16, VerticalOptions: "Center", Margin: T(8, 0, 8, 0), ApplyEffect: "Ripple", Tapped: () => void this.GoBackAsync(), HoverChanged: this.hoverNavButton, AccessibilityRole: "button", AccessibilityLabel: "Back" }));
-    const title = this.Create(SkiaLabel, this.TitleProps(route));
-    bar.InsertChild(title);
-    bar.InsertChild(this.Create(SkiaButton, { Text: "Home", BackgroundColor: "#00000000", TextColor: "#6EA8FE", FontSize: 16, HorizontalOptions: "End", VerticalOptions: "Center", Margin: T(0, 0, 8, 0), ApplyEffect: "Ripple", Tapped: () => void this.PopToRootAsync(), HoverChanged: this.hoverNavButton, AccessibilityRole: "button", AccessibilityLabel: "Home" }));
-    bar.InsertChild(this.Create(SkiaLayer, { HeightRequest: 1, VerticalOptions: "End", BackgroundColor: "#343A40" }));
+    const { bar, title, barContent } = this.CreateNavBar(route, navTop, insets, isRoot);
+    const body = this.Create(SkiaLayer, { VerticalOptions: "Fill", Margin: T(0, bar ? navTop : 0, 0, 0) });
     const { name, args } = SplitRoute(route);
     const factory = this.Routes[name];
     const content = factory ? factory({ ...args, ...memory }) : undefined;
     this.Place(content, body);
     host.InsertChild(body);
-    host.InsertChild(bar);
-    const entry: PageEntry = { Route: route, Memory: memory, Host: host, Body: body, Bar: bar, Title: title, Content: content };
+    if (bar) host.InsertChild(bar);
+    const entry: PageEntry = { Route: route, Memory: memory, Host: host, Body: body, Bar: bar, Title: title, BarContent: barContent, Content: content };
     this.InsertChild(host, this.FirstPageHost(tab) ?? this.tabBar ?? this.FirstOverlay());
     // slides in once, when added (C# SkiaViewSwitcher PushView), whether the push was animated or not
     const speed = this.PagesAnimationSpeed;
     if (speed > 0) { host.TranslationX = CanvasWidthPts(host); void host.TranslateToAsync(0, 0, speed); }
     return entry;
+  }
+
+  /** A pushed page's bar: none (ShowNavBar false), the app's (NavBarTemplate) or the built-in Back, title, Home. */
+  private CreateNavBar(route: string, navTop: number, insets: Thickness, isRoot: boolean): { bar?: SkiaLayer; title?: SkiaLabel; barContent?: ShellContent } {
+    if (!this.ShowNavBar) return {};
+    if (this.NavBarTemplate) {
+      const bar = this.Create(SkiaLayer, this.CustomNavBarProps(navTop, insets));
+      const barContent = this.NavBarTemplate({ Route: SplitRoute(route).name, Title: this.TitleText(route), CanGoBack: true, IsRoot: isRoot });
+      this.Place(barContent, bar);
+      return { bar, barContent };
+    }
+    const bar = this.Create(SkiaLayer, this.NavBarProps(navTop, insets));
+    bar.InsertChild(this.Create(SkiaButton, { Text: "‹  Back", BackgroundColor: "#00000000", TextColor: "#6EA8FE", FontSize: 16, VerticalOptions: "Center", Margin: T(8, 0, 8, 0), ApplyEffect: "Ripple", Tapped: () => void this.GoBackAsync(), HoverChanged: this.hoverNavButton, AccessibilityRole: "button", AccessibilityLabel: "Back" }));
+    const title = this.Create(SkiaLabel, this.TitleProps(route));
+    bar.InsertChild(title);
+    bar.InsertChild(this.Create(SkiaButton, { Text: "Home", BackgroundColor: "#00000000", TextColor: "#6EA8FE", FontSize: 16, HorizontalOptions: "End", VerticalOptions: "Center", Margin: T(0, 0, 8, 0), ApplyEffect: "Ripple", Tapped: () => void this.PopToRootAsync(), HoverChanged: this.hoverNavButton, AccessibilityRole: "button", AccessibilityLabel: "Home" }));
+    bar.InsertChild(this.Create(SkiaLayer, { HeightRequest: 1, VerticalOptions: "End", BackgroundColor: "#343A40" }));
+    return { bar, title };
   }
 
   private FirstOverlay(): SkiaControl | undefined {
@@ -642,6 +719,7 @@ export class SkiaShell extends SkiaLayer {
     if (p.Host.IsDisposed) return;
     this.RemoveSubView(p.Host);
     this.Detach(p.Content);
+    this.Detach(p.BarContent);
     p.Host.Dispose();
   }
 
@@ -651,7 +729,7 @@ export class SkiaShell extends SkiaLayer {
     const next: PageEntry[] = [];
     old.forEach((p, i) => { if (routes[i] !== p.Route) this.RemovePageHost(p); });
     this.stacks[tab] = next;
-    routes.forEach((r, i) => { next.push(old[i] && old[i].Route === r ? old[i] : this.CreatePage(r, undefined, tab)); });
+    routes.forEach((r, i) => { next.push(old[i] && old[i].Route === r ? old[i] : this.CreatePage(r, undefined, tab, i === 0)); });
     if (this.leaving && !next.includes(this.leaving)) this.leaving = undefined;
     this.RenderChrome();
     this.Notify();
@@ -693,7 +771,7 @@ export class SkiaShell extends SkiaLayer {
     const full = BuildRoute(name, { ...fromRoute, ...args });
     const s = this.Stack;
     if (!this.CanNavigate(full, "Push", undefined, s[s.length - 1]?.Host)) return;
-    const entry = this.CreatePage(full, args ? { ...fromRoute, ...args } : undefined, this.selected);
+    const entry = this.CreatePage(full, args ? { ...fromRoute, ...args } : undefined, this.selected, s.length === 0);
     s.push(entry);
     this.PushHistory("page", this.NavigationStack);
     if (animated) this.transitions++;
@@ -751,7 +829,7 @@ export class SkiaShell extends SkiaLayer {
     const from = this.selected;
     this.leaving = undefined;
     if (to === from) { this.RenderChrome(); return; }
-    if (!this.AnimateTabs) { this.selected = to; this.RenderChrome(); this.Notify(); this.CheckRoute(); return; }
+    if (!this.AnimateTabs) { this.selected = to; this.RenderChrome(); this.Notify(); this.TabSelected?.(to); this.CheckRoute(); return; }
     // C# SelectRightTab / SelectLeftTab: the new root slides in from 0.75 width with a fade, the old one slides out.
     // The animations take their start values before the new root is placed off to the side, so the new root shows at
     // once over the old one sliding out under it (the shell has always done this, kept as is)
@@ -768,6 +846,7 @@ export class SkiaShell extends SkiaLayer {
     this.selected = to;
     this.RenderChrome();
     this.Notify();
+    this.TabSelected?.(to);
     this.CheckRoute();
     await AnimateWithTimeout(anim, speed + 500);
     // the tab left stays (its state kept): hidden first, then back in place for its next turn

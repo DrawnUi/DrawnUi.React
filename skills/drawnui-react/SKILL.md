@@ -141,6 +141,13 @@ createRoot(document.getElementById("root")!).render(
   `PushModalAsync`, `ShowToast`, tabs), `Navigating` (set `e.Cancel`) / `Navigated` / `RouteChanged`, browser
   history + deep links (`UseBrowserHistory`), safe-area `Insets`. `RouteChanged` fires once when the shell starts (a deep link's
   page): a component that mounts later and needs the route reads `useShell().Route` or keeps the last value it got.
+  Own bars: `NavBarTemplate={(info) => <MyBar />}` (info: `Route`, `Title`, `CanGoBack`, `IsRoot`) replaces Back /
+  title / Home on every pushed page, NavBarHeight tall at the top; its buttons call `useShell().GoBackAsync()` /
+  `PopToRootAsync()`. `TabBarTemplate={(info) => <MyTabs />}` (info: `Tabs`, `SelectedTab`, re-rendered on every tab
+  change) replaces the tab bar, TabBarHeight tall at the bottom; it calls `SelectTabAsync(i)`. `ShowNavBar={false}`
+  starts pages at the top with no bar, `ShowTabBar={false}` lets the tab roots reach the bottom. `TabSelected(index)`
+  follows tab changes. The built-in Back, Home and tabs tint under the mouse (`ShellDefaults.NavButtonHoverColor`,
+  `TabHoverColor`).
 - Colors are DrawnUi strings everywhere: `#RGB`, `#ARGB`, `#RRGGBB`, `#AARRGGBB` (alpha FIRST, as in MAUI / C#), or
   `rgb()` / `rgba()`. When app code paints with CanvasKit directly (an offscreen `Surface`, a `Paint`), convert with
   `Super.ParseColor(color)`; never call `CK.parseColorString` (CSS order, reads `#22FFFFFF` as opaque cyan) or build
@@ -477,9 +484,5 @@ renders through the canvas's WebGL 2 context.
 - On-screen FPS: `<SkiaLabelFps />` (C# SkiaLabelFps) as a sibling on top of your content, e.g. `{import.meta.env.DEV && <SkiaLabelFps VerticalOptions="End" HorizontalOptions="End" />}` inside a `<SkiaLayer>`. It shows the frames the canvas draws (measured over 0.5 s, 0 on a still screen) and asks for no frames itself; `ForceRefresh={true}` keeps the canvas drawing every frame, so it reads the rate the canvas reaches.
 - The accessibility overlay is the easiest automation hook: every accessible control is a DOM node with
   `role` / `aria-label` positioned over its drawn rect (labels expose their text). Drive UI tests through it.
-- Sharp screenshots in headless Playwright: launch Chromium with `--force-device-scale-factor=2` (plus
-  `--window-size=W,H`) and create the context with `viewport: null`. The canvas then draws at 2x. A context's
-  `deviceScaleFactor` emulation keeps the canvas at 1x: it sizes from `devicePixelContentBox`, which the emulation
-  leaves unscaled.
 - Nothing repaints while idle: an animation or a scroll must request frames (`Repaint()`, animators). If something
   moves in the overlay but not on screen, a cached parent was not staled (`RepaintComposition`).
