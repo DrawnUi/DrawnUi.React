@@ -1,4 +1,4 @@
-import { Colors, Thickness } from "../core/Types";
+import { type Color, Colors, Thickness } from "../core/Types";
 import { Super } from "../core/Super";
 import { Easing } from "../core/Easing";
 import { SkiaControl } from "../core/SkiaControl";
@@ -79,6 +79,10 @@ export const ShellDefaults = {
   /** Accent of the selected tab. */
   TabSelectedColor: "#6EA8FE",
   TabColor: "#ADB5BD",
+  /** Tint of a nav bar button (Back, Home) under the mouse, on its rounded shape (C# SkiaShell.NavButtonHoverColor). */
+  NavButtonHoverColor: "#1FFFFFFF" as Color,
+  /** Tint of a tab under the mouse (C# SkiaShell.TabHoverColor). */
+  TabHoverColor: "#0FFFFFFF" as Color,
 };
 
 /**
@@ -422,7 +426,7 @@ export class SkiaShell extends SkiaLayer {
     bar.InsertChild(this.Create(SkiaLayer, { HeightRequest: 1, BackgroundColor: "#343A40" }));
     const grid = this.Create(SkiaGrid, { ColumnDefinitions: this.tabs!.map(() => "*").join(","), HorizontalOptions: "Fill", VerticalOptions: "Fill" });
     this.tabCells = this.tabs!.map((t, i) => {
-      const cell = this.Create(SkiaLayer, { Column: i, HorizontalOptions: "Fill", VerticalOptions: "Fill", AnimationTapped: "Ripple", Tapped: () => void this.SelectTabAsync(i), AccessibilityRole: "button", AccessibilityLabel: t.title });
+      const cell = this.Create(SkiaLayer, { Column: i, HorizontalOptions: "Fill", VerticalOptions: "Fill", AnimationTapped: "Ripple", Tapped: () => void this.SelectTabAsync(i), HoverChanged: (c: SkiaControl, on: boolean) => this.Tint(c, on ? ShellDefaults.TabHoverColor : undefined), AccessibilityRole: "button", AccessibilityLabel: t.title });
       const label = this.Create(SkiaLabel, this.TabLabelProps(t, i));
       cell.InsertChild(label);
       grid.InsertChild(cell);
@@ -433,6 +437,8 @@ export class SkiaShell extends SkiaLayer {
     this.InsertChild(bar);
     this.RenderTabBar();
   }
+  /** The mouse over a shell control (a tab, Back, Home): its background takes the hover tint, the rest stays (touch never hovers). */
+  private Tint(c: SkiaControl, color: Color | undefined): void { this.Declare(c, { ...this.declared.get(c), BackgroundColor: color }); }
   private TabBarProps(insets: Thickness): ControlProps {
     return { HeightRequest: this.tabBarHeight + insets.Bottom, VerticalOptions: "End", BackgroundColor: this.tabBarColor, ZIndex: ShellDefaults.ZIndexModals - 1, BlockGesturesBelow: true, Padding: T(0, 0, 0, insets.Bottom) };
   }
@@ -446,7 +452,7 @@ export class SkiaShell extends SkiaLayer {
     this.tabCells.forEach((x, i) => {
       const t = this.tabs![i];
       if (!t) return;
-      this.Declare(x.cell, { Column: i, HorizontalOptions: "Fill", VerticalOptions: "Fill", AnimationTapped: "Ripple", Tapped: x.cell.Tapped, AccessibilityRole: "button", AccessibilityLabel: t.title });
+      this.Declare(x.cell, { Column: i, HorizontalOptions: "Fill", VerticalOptions: "Fill", AnimationTapped: "Ripple", Tapped: x.cell.Tapped, HoverChanged: x.cell.HoverChanged, BackgroundColor: x.cell.IsHovered ? ShellDefaults.TabHoverColor : undefined, AccessibilityRole: "button", AccessibilityLabel: t.title });
       this.Declare(x.label, this.TabLabelProps(t, i));
       // the selected tab's marker: made when its tab is selected, dropped when it is not
       if (i === this.selected && !x.marker) {
@@ -599,6 +605,9 @@ export class SkiaShell extends SkiaLayer {
 
   // ---- pages ----
 
+  // a button's BackgroundColor is its rounded frame's, so the tint follows its corners
+  private readonly hoverNavButton = (c: SkiaControl, on: boolean) => this.Tint(c, on ? ShellDefaults.NavButtonHoverColor : "#00000000");
+
   /** Builds a page host (content under its nav bar) for `route` in tab `tab` and adds it; it slides in from the right. */
   private CreatePage(route: string, memory: ShellArguments | undefined, tab: number): PageEntry {
     const insets = this.EffectiveInsets;
@@ -606,10 +615,10 @@ export class SkiaShell extends SkiaLayer {
     const host = this.Create(SkiaLayer, { VerticalOptions: "Fill", HorizontalOptions: "Fill", Margin: T(0, 0, 0, this.RootBottom), BackgroundColor: this.pageBackgroundColor, IsVisible: true, BlockGesturesBelow: true });
     const body = this.Create(SkiaLayer, { VerticalOptions: "Fill", Margin: T(0, navTop, 0, 0) });
     const bar = this.Create(SkiaLayer, { HeightRequest: navTop, BackgroundColor: this.navBarColor, Padding: T(0, insets.Top, 0, 0) });
-    bar.InsertChild(this.Create(SkiaButton, { Text: "‹  Back", BackgroundColor: "#00000000", TextColor: "#6EA8FE", FontSize: 16, VerticalOptions: "Center", Margin: T(8, 0, 8, 0), ApplyEffect: "Ripple", Tapped: () => void this.GoBackAsync(), AccessibilityRole: "button", AccessibilityLabel: "Back" }));
+    bar.InsertChild(this.Create(SkiaButton, { Text: "‹  Back", BackgroundColor: "#00000000", TextColor: "#6EA8FE", FontSize: 16, VerticalOptions: "Center", Margin: T(8, 0, 8, 0), ApplyEffect: "Ripple", Tapped: () => void this.GoBackAsync(), HoverChanged: this.hoverNavButton, AccessibilityRole: "button", AccessibilityLabel: "Back" }));
     const title = this.Create(SkiaLabel, this.TitleProps(route));
     bar.InsertChild(title);
-    bar.InsertChild(this.Create(SkiaButton, { Text: "Home", BackgroundColor: "#00000000", TextColor: "#6EA8FE", FontSize: 16, HorizontalOptions: "End", VerticalOptions: "Center", Margin: T(0, 0, 8, 0), ApplyEffect: "Ripple", Tapped: () => void this.PopToRootAsync(), AccessibilityRole: "button", AccessibilityLabel: "Home" }));
+    bar.InsertChild(this.Create(SkiaButton, { Text: "Home", BackgroundColor: "#00000000", TextColor: "#6EA8FE", FontSize: 16, HorizontalOptions: "End", VerticalOptions: "Center", Margin: T(0, 0, 8, 0), ApplyEffect: "Ripple", Tapped: () => void this.PopToRootAsync(), HoverChanged: this.hoverNavButton, AccessibilityRole: "button", AccessibilityLabel: "Home" }));
     bar.InsertChild(this.Create(SkiaLayer, { HeightRequest: 1, VerticalOptions: "End", BackgroundColor: "#343A40" }));
     const { name, args } = SplitRoute(route);
     const factory = this.Routes[name];

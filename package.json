@@ -179,6 +179,7 @@
     "check:add3d-framing": "node dev/check.mjs dev/check-add3d-framing.ts",
     "check:add3d-extrude": "node dev/check.mjs dev/check-add3d-extrude.ts",
     "check:bucketed-cache": "node dev/check.mjs dev/check-bucketed-cache.ts",
+    "check:shell-hover": "node dev/check.mjs dev/check-shell-hover.ts",
     "check:label-selection": "node dev/check.mjs dev/check-label-selection.ts",
     "check:frame-errors": "node dev/check.mjs dev/check-frame-errors.ts",
     "browser:editor-keyboard": "node dev/check-editor-keyboard.mjs",
