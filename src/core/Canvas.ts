@@ -208,6 +208,8 @@ export class Canvas {
   }
 
   private surface?: Surface;
+  /** The on-screen surface, for engine code that makes offscreen images on its GPU context. */
+  get SurfaceInternal(): Surface | undefined { return this.surface; }
   /** GL context + GrContext live for the Canvas lifetime; only the on-screen surface is recreated on resize. */
   private glHandle?: WebGLContextHandle;
   private grContext?: GrDirectContext;

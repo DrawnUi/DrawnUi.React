@@ -37,8 +37,44 @@ export class CachedObject {
     readonly Bounds: SKRect,
     readonly Scale: number,
     readonly Picture?: SkPicture,
+    /** The pixels; an Image cache's surface is rounded up to a size step (`Bucket`), its content is the top-left `Width` x `Height`. */
     readonly Image?: Image,
+    /** The cache's own pixel size (the image's size unless it was rounded up). */
+    readonly Width = Image?.width() ?? 0,
+    readonly Height = Image?.height() ?? 0,
   ) {}
+
+  /**
+   * Image caches record into surfaces rounded up to a step (32 px up to 256, 64 up to 1024, 128 above): Skia reuses a
+   * freed GPU texture only at the same size, so rows of uneven heights share textures instead of each new height
+   * allocating one (drawnui-cross 5m).
+   */
+  static Bucket(n: number): number {
+    const step = n <= 256 ? 32 : n <= 1024 ? 64 : 128;
+    return Math.ceil(n / step) * step;
+  }
+
+  /** The image is bigger than the cache's own pixels. */
+  get IsBucketed(): boolean { return !!this.Image && (this.Image.width() !== this.Width || this.Image.height() !== this.Height); }
+
+  /**
+   * The cache's pixels at exactly its size, for readers of it as a texture (shader effects): the image itself, or a
+   * copy of its top-left part made on the first call (on `main`'s GPU context when given) and kept while the cache lives.
+   */
+  GetExactImage(main?: Surface): Image | undefined {
+    if (!this.Image || !this.IsBucketed) return this.Image;
+    if (this.exactImage) return this.exactImage;
+    const CK = Super.CK;
+    const surface = main?.makeSurface({ ...main.imageInfo(), width: this.Width, height: this.Height }) ?? CK.MakeSurface(this.Width, this.Height);
+    if (!surface) return undefined;
+    const canvas = surface.getCanvas();
+    canvas.clear(CK.TRANSPARENT);
+    canvas.drawImage(this.Image, 0, 0);
+    this.exactImage = surface.makeImageSnapshot();
+    surface.dispose();
+    return this.exactImage;
+  }
+  private exactImage?: Image;
 
   /** Canvas.GpuEpoch it was made in: after a WebGL context restore it is remade (a picture may replay old GPU images). */
   Epoch = 0;
@@ -56,13 +92,22 @@ export class CachedObject {
     return dither ? (CachedObject.blitPaintDithered ??= make()) : (CachedObject.blitPaint ??= make());
   }
 
-  /** Replays the cache with its top-left moved to (left, top); `smooth` = an image drawn distorted (linear + mipmaps). */
-  Draw(canvas: SkCanvas, left: number, top: number, smooth = false): void {
+  /**
+   * Replays the cache with its top-left moved to (left, top); `smooth` = an image drawn distorted (linear + mipmaps),
+   * `main` = the surface whose GPU context makes the exact-size copy a rounded-up image needs for that.
+   */
+  Draw(canvas: SkCanvas, left: number, top: number, smooth = false, main?: Surface): void {
     const CK = Super.CK;
     if (this.Image) {
       // nearest keeps a bitmap blitted 1:1 sharp; once scaled, turned or projected it needs smooth sampling (C# 1e4610f6)
-      if (smooth) canvas.drawImageOptions(this.Image, left, top, CK.FilterMode.Linear, CK.MipmapMode.Linear, CachedObject.BlitPaint(true));
-      else canvas.drawImageOptions(this.Image, left, top, CK.FilterMode.Nearest, CK.MipmapMode.None, CachedObject.BlitPaint(false));
+      if (smooth) {
+        // CanvasKit samples a source rect strictly only with nearest (drawImageRect): a rounded-up image drawn smooth
+        // would blend in its transparent rest at the edges, so that draw uses the exact-size copy (as DrawnUi.Net)
+        const image = this.GetExactImage(main) ?? this.Image;
+        canvas.drawImageOptions(image, left, top, CK.FilterMode.Linear, CK.MipmapMode.Linear, CachedObject.BlitPaint(true));
+      } else if (this.IsBucketed) {
+        canvas.drawImageRect(this.Image, CK.LTRBRect(0, 0, this.Width, this.Height), CK.LTRBRect(left, top, left + this.Width, top + this.Height), CachedObject.BlitPaint(false), false);
+      } else canvas.drawImageOptions(this.Image, left, top, CK.FilterMode.Nearest, CK.MipmapMode.None, CachedObject.BlitPaint(false));
     } else if (this.Picture) {
       const saved = canvas.save();
       canvas.translate(left - this.Bounds.Left, top - this.Bounds.Top);
@@ -97,6 +142,8 @@ export class CachedObject {
   Dispose(): void {
     this.Picture?.delete();
     this.Image?.delete();
+    this.exactImage?.delete();
+    this.exactImage = undefined;
     this.pictureImage?.delete();
     this.pictureImage = undefined;
   }
@@ -421,7 +468,8 @@ export class SkiaControl {
     if (!c) return undefined;
     if (c.Image) {
       const r = this.AlignedCacheRect(c.Scale);
-      return { Image: c.Image, Bounds: SKRect.Create(r.Left, r.Top, c.Bounds.Width, c.Bounds.Height) };
+      const image = c.GetExactImage(this.Superview?.SurfaceInternal);
+      return image ? { Image: image, Bounds: SKRect.Create(r.Left, r.Top, c.Bounds.Width, c.Bounds.Height) } : undefined;
     }
     // a picture cache: its picture drawn into an image (made in RenderContent), so effects work on this control's
     // content instead of a snapshot of what is behind it (C# caa1c8c1)
@@ -1044,7 +1092,7 @@ export class SkiaControl {
   /** Blits a cache: an image samples smoothly when drawn distorted; a picture being recorded learns it holds image blits. */
   private DrawCache(cache: CachedObject, ctx: DrawingContext, left: number, top: number): void {
     if (cache.Image || cache.HasImageBlits) ctx.Context.HasImageBlits = true;
-    cache.Draw(ctx.Context.Canvas, left, top, !!cache.Image && this.WillDrawDistorted(ctx));
+    cache.Draw(ctx.Context.Canvas, left, top, !!cache.Image && this.WillDrawDistorted(ctx), ctx.Context.Surface ?? this.Superview?.SurfaceInternal);
   }
 
   /** Background + Paint(): the part of the control that a cache captures. */
@@ -1096,7 +1144,7 @@ export class SkiaControl {
     } else {
       const main = ctx.Context.Surface;
       if (!main) { this.cacheDirty = true; this.PaintContent(ctx); return; } // no surface to derive from (e.g. recording): draw live
-      const offscreen = main.makeSurface({ ...main.imageInfo(), width: w, height: h });
+      const offscreen = main.makeSurface({ ...main.imageInfo(), width: CachedObject.Bucket(w), height: CachedObject.Bucket(h) });
       if (!offscreen) { this.cacheDirty = true; if (!this.RenderObjectPrevious) this.PaintContent(ctx); return; }
       const canvas = offscreen.getCanvas();
       canvas.clear(CK.TRANSPARENT);
@@ -1104,7 +1152,7 @@ export class SkiaControl {
       this.PaintContent({ ...ctx, Context: { Canvas: canvas, Surface: offscreen, Origin: { X: r.Left, Y: r.Top } } });
       const image = offscreen.makeImageSnapshot();
       offscreen.delete();
-      this.RenderObject = new CachedObject(cacheType, r, ctx.Scale, undefined, image);
+      this.RenderObject = new CachedObject(cacheType, r, ctx.Scale, undefined, image, w, h);
       this.RenderObject.Epoch = this.Superview?.GpuEpoch ?? 0;
     }
   }
