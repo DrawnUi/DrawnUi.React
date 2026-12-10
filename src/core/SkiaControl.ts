@@ -27,6 +27,11 @@ export interface DrawingContext {
   };
   Destination: SKRect;
   Scale: number;
+  /**
+   * Opacity folded into the draws instead of a layer (drawnui-cross 5l): the control painting multiplies it into its
+   * paints, an Image cache takes it at its blit. Absent = 1.
+   */
+  Alpha?: number;
 }
 
 /** Mirrors DrawnUi CachedObject: what a cached control replays instead of repainting. */
@@ -82,13 +87,23 @@ export class CachedObject {
   PlaybackDistorted = false;
   /** A picture holding image blits, whose sampling was fixed when it was recorded (C# CachedObject.HasImageBlits). */
   HasImageBlits = false;
+  /** The folded opacity a picture was recorded with (drawnui-cross 5l); 1 for an image, whose blit takes it instead. */
+  Alpha = 1;
 
   /** C# PaintRenderObject: the blit paint is antialiased (else a turned bitmap keeps stair steps along its own border), dithered when distorted. */
   private static blitPaint?: Paint;
   private static blitPaintDithered?: Paint;
-  private static BlitPaint(dither: boolean): Paint {
+  private static blitPaintAlpha?: Paint;
+  private static blitPaintAlphaDithered?: Paint;
+  private static BlitPaint(dither: boolean, alpha = 1): Paint {
     const CK = Super.CK;
     const make = () => { const p = new CK.Paint(); p.setAntiAlias(true); p.setDither(dither); return p; };
+    if (alpha < 1) {
+      // a folded opacity (drawnui-cross 5l): the blit takes it
+      const p = dither ? (CachedObject.blitPaintAlphaDithered ??= make()) : (CachedObject.blitPaintAlpha ??= make());
+      p.setAlphaf(alpha);
+      return p;
+    }
     return dither ? (CachedObject.blitPaintDithered ??= make()) : (CachedObject.blitPaint ??= make());
   }
 
@@ -96,7 +111,7 @@ export class CachedObject {
    * Replays the cache with its top-left moved to (left, top); `smooth` = an image drawn distorted (linear + mipmaps),
    * `main` = the surface whose GPU context makes the exact-size copy a rounded-up image needs for that.
    */
-  Draw(canvas: SkCanvas, left: number, top: number, smooth = false, main?: Surface): void {
+  Draw(canvas: SkCanvas, left: number, top: number, smooth = false, main?: Surface, alpha = 1): void {
     const CK = Super.CK;
     if (this.Image) {
       // nearest keeps a bitmap blitted 1:1 sharp; once scaled, turned or projected it needs smooth sampling (C# 1e4610f6)
@@ -104,10 +119,10 @@ export class CachedObject {
         // CanvasKit samples a source rect strictly only with nearest (drawImageRect): a rounded-up image drawn smooth
         // would blend in its transparent rest at the edges, so that draw uses the exact-size copy (as DrawnUi.Net)
         const image = this.GetExactImage(main) ?? this.Image;
-        canvas.drawImageOptions(image, left, top, CK.FilterMode.Linear, CK.MipmapMode.Linear, CachedObject.BlitPaint(true));
+        canvas.drawImageOptions(image, left, top, CK.FilterMode.Linear, CK.MipmapMode.Linear, CachedObject.BlitPaint(true, alpha));
       } else if (this.IsBucketed) {
-        canvas.drawImageRect(this.Image, CK.LTRBRect(0, 0, this.Width, this.Height), CK.LTRBRect(left, top, left + this.Width, top + this.Height), CachedObject.BlitPaint(false), false);
-      } else canvas.drawImageOptions(this.Image, left, top, CK.FilterMode.Nearest, CK.MipmapMode.None, CachedObject.BlitPaint(false));
+        canvas.drawImageRect(this.Image, CK.LTRBRect(0, 0, this.Width, this.Height), CK.LTRBRect(left, top, left + this.Width, top + this.Height), CachedObject.BlitPaint(false, alpha), false);
+      } else canvas.drawImageOptions(this.Image, left, top, CK.FilterMode.Nearest, CK.MipmapMode.None, CachedObject.BlitPaint(false, alpha));
     } else if (this.Picture) {
       const saved = canvas.save();
       canvas.translate(left - this.Bounds.Left, top - this.Bounds.Top);
@@ -318,11 +333,13 @@ export class SkiaControl {
   TrackChildAsDirty(child: SkiaControl): void { if (this.IsCacheComposite) this.DirtyChildrenInternal.add(child); }
   private static readonly rejectRect = new Float32Array(4);
   /** Its cache must be recorded before it can be drawn (none, dirty, another type, scale, size or GPU context). */
-  private CacheStale(scale: number): boolean {
+  private CacheStale(scale: number, alpha = 1): boolean {
     const cacheType = this.UsingCacheType;
     if (cacheType === "None") return false;
     const o = this.RenderObject, r = cacheType === "Operations" ? this.ExpandedCacheRect(scale) : this.AlignedCacheRect(scale);
+    // a picture holds the folded opacity it was recorded with: recorded again when it changes (a fade)
     return this.cacheDirty || !o || o.Type !== cacheType || o.Epoch !== (this.Superview?.GpuEpoch ?? 0) || o.Scale !== scale
+      || (cacheType === "Operations" && o.Alpha !== alpha)
       || Math.round(o.Bounds.Width) !== Math.round(r.Width) || Math.round(o.Bounds.Height) !== Math.round(r.Height);
   }
 
@@ -948,7 +965,10 @@ export class SkiaControl {
       this.Arrange(slot, this.WidthRequest, this.HeightRequest, ctx.Scale);
     }
     const canvas = ctx.Context.Canvas;
-    const applyOpacity = this.Opacity < 1;
+    // opacity goes into the draws when they cannot overlap (FoldOpacity), else into a layer
+    const fold = this.Opacity < 1 && this.FoldOpacity(ctx);
+    const applyOpacity = this.Opacity < 1 && !fold;
+    if (fold) ctx = { ...ctx, Alpha: (ctx.Alpha ?? 1) * Math.max(0, Math.min(1, this.Opacity)) };
     // C# Left/Top: a cached control is blitted at an offset, no matrix and no save/restore around the subtree
     const offsetOnly = (this.Left !== 0 || this.Top !== 0) && this.UsingCacheType !== "None" && this.TranslationX === 0 && this.TranslationY === 0
       && this.Rotation === 0 && this.ScaleX === 1 && this.ScaleY === 1 && this.SkewX === 0 && this.SkewY === 0 && !this.Has3d;
@@ -965,7 +985,7 @@ export class SkiaControl {
     // drawn entirely outside the clip: skipped with its subtree (C# layout Virtualisation, DrawnUi.Rust); the matrix
     // above stays current for hit tests. A cache that must be recorded is still recorded here, as before, so its cost
     // does not move into the frame where the control scrolls in (DrawnUi.Rust records it then)
-    if (this.OutsideClip(canvas, ctx.Scale) && !this.CacheStale(ctx.Scale)) return;
+    if (this.OutsideClip(canvas, ctx.Scale) && !this.CacheStale(ctx.Scale, ctx.Alpha)) return;
     let saved = false;
     // same as DrawnUi: opacity = a layer with alpha, transforms = canvas matrix around the whole subtree (cache included)
     if (applyOpacity) {
@@ -987,6 +1007,32 @@ export class SkiaControl {
     this.RenderContent(ctx, dx, dy);
     if (saved) canvas.restore();
   }
+
+  /**
+   * Opacity without a layer (Flutter's opacity peephole, DrawnUi.Rust 0b34795, drawnui-cross 5l): a layer per
+   * translucent control is an offscreen pass on the GPU, the largest cost of a list whose rows show translucent text. It
+   * is folded into the draws when they cannot overlap each other: an Image cache (its blit takes the alpha, its content
+   * records at full opacity), or a control without children that draws text alone or a fill alone (FoldsOpacity; its
+   * picture cache records with the alpha and again when it changes). Anything else keeps the layer: children that may
+   * overlap, post renderers and post animators (a ripple), double-buffered and composite caches.
+   */
+  private FoldOpacity(ctx: DrawingContext): boolean {
+    if (this.PostAnimators.length > 0 || this.ActivePostRenderers().length > 0) return false;
+    switch (this.UsingCacheType) {
+      case "Image": return !!ctx.Context.Surface;
+      case "None": case "Operations": return this.FoldsOpacity();
+      default: return false;
+    }
+  }
+
+  /**
+   * Draws only content that cannot overlap itself (text alone, a fill alone) and has no children, so its opacity can go
+   * into its paints (`PaintAlpha`) instead of a layer. Default: no.
+   */
+  protected FoldsOpacity(): boolean { return false; }
+
+  /** The folded opacity (drawnui-cross 5l) of the PaintContent running now: a control that FoldsOpacity multiplies it into its paints. */
+  protected PaintAlpha = 1;
 
   /** Port of DrawnUi ApplyTransforms: T(-pivot) · rotation · scale/skew · 3D · T(pivot) · translation, in canvas pixels. */
   protected CreateRenderTransformMatrix(destination: SKRect, scale: number): number[] {
@@ -1073,7 +1119,7 @@ export class SkiaControl {
       // a picture replays its image blits with the sampling chosen when it was recorded: recorded again once its
       // playback turns distorted or straight (C# SamplingMismatch), else a cached child of a turning card stays jagged
       const o = this.RenderObject;
-      if (this.CacheStale(ctx.Scale) || (o?.Picture && o.HasImageBlits && o.PlaybackDistorted !== this.WillDrawDistorted(ctx))) this.CreateRenderingObject({ ...ctx, Destination: this.DrawingRect }, cacheType);
+      if (this.CacheStale(ctx.Scale, ctx.Alpha) || (o?.Picture && o.HasImageBlits && o.PlaybackDistorted !== this.WillDrawDistorted(ctx))) this.CreateRenderingObject({ ...ctx, Destination: this.DrawingRect }, cacheType);
       if (this.RenderObject) {
         // C# DrawRenderObject: with post renderers a cache is not blitted, the effects sample it (CachedImage) and paint
         // the result, so the shader replaces the control; a picture cache hands them its picture drawn into an image
@@ -1092,11 +1138,13 @@ export class SkiaControl {
   /** Blits a cache: an image samples smoothly when drawn distorted; a picture being recorded learns it holds image blits. */
   private DrawCache(cache: CachedObject, ctx: DrawingContext, left: number, top: number): void {
     if (cache.Image || cache.HasImageBlits) ctx.Context.HasImageBlits = true;
-    cache.Draw(ctx.Context.Canvas, left, top, !!cache.Image && this.WillDrawDistorted(ctx), ctx.Context.Surface ?? this.Superview?.SurfaceInternal);
+    // a picture holds the folded opacity (drawnui-cross 5l), an image takes it at its blit
+    cache.Draw(ctx.Context.Canvas, left, top, !!cache.Image && this.WillDrawDistorted(ctx), ctx.Context.Surface ?? this.Superview?.SurfaceInternal, cache.Image ? ctx.Alpha ?? 1 : 1);
   }
 
   /** Background + Paint(): the part of the control that a cache captures. */
   protected PaintContent(ctx: DrawingContext): void {
+    this.PaintAlpha = ctx.Alpha ?? 1;
     if (this.BackgroundColor || (this.FillGradient && this.FillGradientPaintsBackground()) || this.PaintsBackgroundWithoutColor()) this.PaintBackground(ctx);
     this.Paint(ctx);
   }
@@ -1111,6 +1159,18 @@ export class SkiaControl {
 
   /** Drawn when a cache is expected but none exists yet (DrawnUi DrawPlaceholder, ImageDoubleBuffered only). Default: nothing. */
   protected DrawPlaceholder(_ctx: DrawingContext): void {}
+
+  /** An Image cache that could not be made draws live; a folded opacity then takes a layer, as children ignore it. */
+  private PaintLive(ctx: DrawingContext): void {
+    const alpha = ctx.Alpha ?? 1;
+    if (alpha >= 1) { this.PaintContent(ctx); return; }
+    const canvas = ctx.Context.Canvas, paint = new Super.CK.Paint();
+    paint.setAlphaf(alpha);
+    const saved = canvas.saveLayer(paint);
+    paint.delete();
+    this.PaintContent({ ...ctx, Alpha: 1 });
+    canvas.restoreToCount(saved);
+  }
 
   /** Records/renders the content into a new CachedObject for the current DrawingRect. */
   protected CreateRenderingObject(ctx: DrawingContext, cacheType: SkiaCacheType): void {
@@ -1139,17 +1199,19 @@ export class SkiaControl {
       this.RenderObject.Epoch = this.Superview?.GpuEpoch ?? 0;
       this.RenderObject.PlaybackDistorted = playbackDistorted;
       this.RenderObject.HasImageBlits = recording.HasImageBlits;
+      this.RenderObject.Alpha = ctx.Alpha ?? 1;
     } else if (cacheType === "ImageComposite") {
       this.CreateCompositeRenderingObject(ctx, r, w, h);
     } else {
       const main = ctx.Context.Surface;
-      if (!main) { this.cacheDirty = true; this.PaintContent(ctx); return; } // no surface to derive from (e.g. recording): draw live
+      if (!main) { this.cacheDirty = true; this.PaintLive(ctx); return; } // no surface to derive from (e.g. recording): draw live
       const offscreen = main.makeSurface({ ...main.imageInfo(), width: CachedObject.Bucket(w), height: CachedObject.Bucket(h) });
-      if (!offscreen) { this.cacheDirty = true; if (!this.RenderObjectPrevious) this.PaintContent(ctx); return; }
+      if (!offscreen) { this.cacheDirty = true; if (!this.RenderObjectPrevious) this.PaintLive(ctx); return; }
       const canvas = offscreen.getCanvas();
       canvas.clear(CK.TRANSPARENT);
       canvas.translate(-r.Left, -r.Top);
-      this.PaintContent({ ...ctx, Context: { Canvas: canvas, Surface: offscreen, Origin: { X: r.Left, Y: r.Top } } });
+      // at full opacity: a folded opacity is taken by the blit (drawnui-cross 5l)
+      this.PaintContent({ ...ctx, Alpha: 1, Context: { Canvas: canvas, Surface: offscreen, Origin: { X: r.Left, Y: r.Top } } });
       const image = offscreen.makeImageSnapshot();
       offscreen.delete();
       this.RenderObject = new CachedObject(cacheType, r, ctx.Scale, undefined, image, w, h);
@@ -1310,6 +1372,7 @@ export class SkiaControl {
     if (this.BackgroundColor) paint.setColor(Super.ParseColor(this.BackgroundColor));
     if (this.FillBlendMode !== "SrcOver") paint.setBlendMode(CK.BlendMode[this.FillBlendMode]);
     if (this.FillGradient && this.FillGradientPaintsBackground()) this.SetupGradient(paint, this.FillGradient, rect);
+    if (this.PaintAlpha < 1) paint.setAlphaf(paint.getColor()[3] * this.PaintAlpha); // a folded opacity (drawnui-cross 5l)
     return paint;
   }
 

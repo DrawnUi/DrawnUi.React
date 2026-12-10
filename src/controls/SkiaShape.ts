@@ -45,6 +45,14 @@ export class SkiaShape extends SkiaLayout {
   set Shadows(v: (SkiaShadow | Partial<SkiaShadow>)[] | undefined) { this.shadows = (v ?? []).map(SkiaShadow.From); this.Update(); }
 
   protected override PaintsBackgroundWithoutColor(): boolean { return this.shadows.length > 0; }
+  /**
+   * A fill alone (no children, shadows, stroke or bevel) takes a folded opacity into its paint instead of a layer
+   * (drawnui-cross 5l); a subclass that paints more keeps the layer.
+   */
+  protected override FoldsOpacity(): boolean {
+    return this.Views.length === 0 && !this.IsTemplated && this.shadows.length === 0 && !this.UsesStroke() && (this.BevelType === "None" || !this.bevel)
+      && this.Paint === SkiaShape.prototype.Paint && this.PaintBackground === SkiaShape.prototype.PaintBackground && this.PaintContent === SkiaShape.prototype.PaintContent;
+  }
 
   /** C# MergeShadowMargin: spread = 3 * Blur * scale around the offset shadow. */
   override ComputeEffectsMargin(scale: number): Thickness {

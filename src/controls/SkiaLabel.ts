@@ -836,6 +836,16 @@ export class SkiaLabel extends SkiaControl {
   /** The gradient the glyphs are painted with: none when the label's background takes FillGradient. */
   protected get TextFillGradient(): SkiaGradient | undefined { return this.HasBackground() ? undefined : this.FillGradient; }
 
+  /**
+   * Text alone (no background, stroke, drop shadow, span backgrounds, underline, strikeout or selection) takes a folded
+   * opacity into its fill instead of a layer (drawnui-cross 5l); a subclass that paints more keeps the layer.
+   */
+  protected override FoldsOpacity(): boolean {
+    return !this.BackgroundColor && !this.HasStroke() && !this.HasDropShadow() && this.selLength === 0
+      && this.Spans.every((s) => !s.BackgroundColor && !s.HasDecorations)
+      && this.Paint === SkiaLabel.prototype.Paint && this.PaintBackground === SkiaLabel.prototype.PaintBackground && this.PaintContent === SkiaLabel.prototype.PaintContent;
+  }
+
   protected override Paint(ctx: DrawingContext): void {
     if (this.lines.length === 0 || !this.mainFonts) return;
     const scale = ctx.Scale;
@@ -860,12 +870,14 @@ export class SkiaLabel extends SkiaControl {
 
     const CK = Super.CK;
     const paints = new Map<string, InstanceType<typeof CK.Paint>>();
-    const paintFor = (color: Color, stroke = 0) => {
-      const key = color + "|" + stroke;
+    // `fill`: the glyphs' own paint, which takes a folded opacity (drawnui-cross 5l)
+    const paintFor = (color: Color, stroke = 0, fill = false) => {
+      const key = color + "|" + stroke + (fill ? "|f" : "");
       let paint = paints.get(key);
       if (!paint) {
         paint = new CK.Paint();
         paint.setColor(Super.ParseColor(color));
+        if (fill && this.PaintAlpha < 1) paint.setAlphaf(paint.getColor()[3] * this.PaintAlpha);
         paint.setAntiAlias(true);
         if (stroke > 0) { paint.setStyle(CK.PaintStyle.Stroke); paint.setStrokeWidth(stroke); }
         paints.set(key, paint);
@@ -910,8 +922,8 @@ export class SkiaLabel extends SkiaControl {
           // C# DrawText order: drop shadow, stroke, fill
           if (shadowPaint) drawRun(run, x + shadowDx, baseline + shadowDy, shadowPaint);
           if (strokePaint) drawRun(run, x, baseline, strokePaint);
-          const paint = paintFor(color);
-          if (gradient && gradientRect) this.SetupGradient(paint, gradient, gradientRect);
+          const paint = paintFor(color, 0, true);
+          if (gradient && gradientRect) { this.SetupGradient(paint, gradient, gradientRect); if (this.PaintAlpha < 1) paint.setAlphaf(this.PaintAlpha); }
           drawRun(run, x, baseline, paint);
         }
         if (span?.HasDecorations) {

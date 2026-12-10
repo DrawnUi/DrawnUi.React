@@ -204,6 +204,10 @@ createRoot(document.getElementById("root")!).render(
   Changes under a hidden parent ask for no frame, its animators pause and go on when it shows again.
 - Web cache defaults: `SkiaLottie` uses `Operations`, `SkiaGif` no cache (the .NET `ImageDoubleBuffered` needs a
   background thread the browser does not have); set `UseCache` to override.
+- `Opacity` below 1 is drawn into the control's own paints where nothing in it can overlap: a label with text alone, a
+  shape with a fill alone, any control with `UseCache="Image"` (its cached image is drawn translucent). Those cost no
+  offscreen pass. Other translucent controls (with children, a stroke, shadows or effects) draw through an offscreen
+  layer, one pass per frame: for translucent rows in a list, put the opacity on the labels or cache the row as `Image`.
 - Transforms, 2D and 3D: applied at render around the arranged box, so layout never changes and the control's own
   cache stays valid while it moves or turns. MAUI names: `TranslationX` / `TranslationY` (points), `Rotation`
   (degrees, clockwise), `ScaleX` / `ScaleY` (`-1` mirrors), `SkewX` / `SkewY`, `Opacity`; `AnchorX` / `AnchorY` =
