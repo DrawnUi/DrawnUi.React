@@ -141,6 +141,8 @@ createRoot(document.getElementById("root")!).render(
   `PushModalAsync`, `ShowToast`, tabs), `Navigating` (set `e.Cancel`) / `Navigated` / `RouteChanged`, browser
   history + deep links (`UseBrowserHistory`), safe-area `Insets`. `RouteChanged` fires once when the shell starts (a deep link's
   page): a component that mounts later and needs the route reads `useShell().Route` or keeps the last value it got.
+  The built-in bar speaks the app's language: `BackText="‹  Retour"` and `HomeText="Accueil"` (screen readers get
+  Back without the arrow); `SkiaLabel.CopyButtonText` names the Copy button of a touch selection.
   Own bars: `NavBarTemplate={(info) => <MyBar />}` (info: `Route`, `Title`, `CanGoBack`, `IsRoot`) replaces Back /
   title / Home on every pushed page, NavBarHeight tall at the top; its buttons call `useShell().GoBackAsync()` /
   `PopToRootAsync()`. `TabBarTemplate={(info) => <MyTabs />}` (info: `Tabs`, `SelectedTab`, re-rendered on every tab

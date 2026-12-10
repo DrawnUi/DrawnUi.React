@@ -236,6 +236,10 @@ export class SkiaShell extends SkiaLayer {
   TabBarTemplate?: (info: ShellTabBarInfo) => ShellContent | undefined;
   /** The selected tab changed: the new index (C# TabSelected). */
   TabSelected?: (index: number) => void;
+  /** The built-in nav bar's Back caption; screen readers get it without the leading arrow. Read when a page is pushed: set it in the app's language (C# BackText). */
+  BackText = "‹  Back";
+  /** The built-in nav bar's Home caption. Read when a page is pushed (C# HomeText). */
+  HomeText = "Home";
 
   private titles?: Record<string, string>;
   /** Title shown in the nav bar per route name; defaults to the route name. */
@@ -703,10 +707,10 @@ export class SkiaShell extends SkiaLayer {
       return { bar, barContent };
     }
     const bar = this.Create(SkiaLayer, this.NavBarProps(navTop, insets));
-    bar.InsertChild(this.Create(SkiaButton, { Text: "‹  Back", BackgroundColor: "#00000000", TextColor: "#6EA8FE", FontSize: 16, VerticalOptions: "Center", Margin: T(8, 0, 8, 0), ApplyEffect: "Ripple", Tapped: () => void this.GoBackAsync(), HoverChanged: this.hoverNavButton, AccessibilityRole: "button", AccessibilityLabel: "Back" }));
+    bar.InsertChild(this.Create(SkiaButton, { Text: this.BackText, BackgroundColor: "#00000000", TextColor: "#6EA8FE", FontSize: 16, VerticalOptions: "Center", Margin: T(8, 0, 8, 0), ApplyEffect: "Ripple", Tapped: () => void this.GoBackAsync(), HoverChanged: this.hoverNavButton, AccessibilityRole: "button", AccessibilityLabel: this.BackText.replace(/^[‹ ]+/, "") }));
     const title = this.Create(SkiaLabel, this.TitleProps(route));
     bar.InsertChild(title);
-    bar.InsertChild(this.Create(SkiaButton, { Text: "Home", BackgroundColor: "#00000000", TextColor: "#6EA8FE", FontSize: 16, HorizontalOptions: "End", VerticalOptions: "Center", Margin: T(0, 0, 8, 0), ApplyEffect: "Ripple", Tapped: () => void this.PopToRootAsync(), HoverChanged: this.hoverNavButton, AccessibilityRole: "button", AccessibilityLabel: "Home" }));
+    bar.InsertChild(this.Create(SkiaButton, { Text: this.HomeText, BackgroundColor: "#00000000", TextColor: "#6EA8FE", FontSize: 16, HorizontalOptions: "End", VerticalOptions: "Center", Margin: T(0, 0, 8, 0), ApplyEffect: "Ripple", Tapped: () => void this.PopToRootAsync(), HoverChanged: this.hoverNavButton, AccessibilityRole: "button", AccessibilityLabel: this.HomeText }));
     bar.InsertChild(this.Create(SkiaLayer, { HeightRequest: 1, VerticalOptions: "End", BackgroundColor: "#343A40" }));
     return { bar, title };
   }

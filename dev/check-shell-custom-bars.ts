@@ -84,6 +84,17 @@ class FakeCanvas {
     await h.tap(200, 20);
     check("app nav bar: its tap goes back", h.shell.NavigationStack.length === 1, `${h.shell.NavigationStack.length} pages`);
   }
+  // the built-in nav bar in the app's language (C# BackText / HomeText)
+  {
+    const h = host((s) => { s.BackText = "‹  Retour"; s.HomeText = "Accueil"; s.RootContent = page(); s.Routes = { detail: () => page() }; });
+    await h.frames();
+    void h.shell.GoToAsync("detail", false); await h.frames();
+    const buttons: string[] = [];
+    const walk = (c: SkiaControl) => { if (c.AccessibilityRole === "button" && c.AccessibilityLabel) buttons.push(c.AccessibilityLabel); for (const k of c.Views ?? []) walk(k); };
+    walk(h.shell);
+    check("built-in nav bar: Back and Home show the app's captions", h.labels().includes("‹  Retour") && h.labels().includes("Accueil") && !h.labels().includes("Home"), h.labels().join(", "));
+    check("built-in nav bar: screen readers get Back without the arrow", buttons.includes("Retour") && buttons.includes("Accueil"), buttons.join(", "));
+  }
   // no nav bar
   {
     let detail: SkiaControl | undefined;

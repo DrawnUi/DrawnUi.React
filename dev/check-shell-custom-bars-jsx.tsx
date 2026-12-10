@@ -84,6 +84,14 @@ class FakeCanvas {
     check("JSX ShowNavBar false: the page starts at y 0, no Back", label?.DrawingRect.Top === 0 && !m.find("‹  Back"), `${label?.DrawingRect.Top}`);
   }
 
+  {
+    const m = mount();
+    let shell!: ShellNavigation;
+    m.root.render(<SkiaShell ref={(s: ShellNavigation | null) => { if (s) shell = s; }} Routes={pages} BackText="‹  Retour" HomeText="Accueil" UseBrowserHistory={false} PagesAnimationSpeed={0} Insets={Thickness.Zero}><SkiaLayer VerticalOptions="Fill" /></SkiaShell>);
+    await m.frames(4);
+    await shell.GoToAsync("detail", false); await m.frames();
+    check("JSX BackText / HomeText: the built-in bar shows the app's captions", !!m.find("‹  Retour") && !!m.find("Accueil") && !m.find("‹  Back"));
+  }
   console.log(failures ? `FAIL: ${failures} checks` : "OK: <SkiaShell> takes the app's own bars as JSX");
   process.exit(failures ? 1 : 0);
 })();

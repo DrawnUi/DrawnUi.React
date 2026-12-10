@@ -92,6 +92,10 @@ export interface SkiaShellProps {
   TabBarTemplate?: (info: ShellTabBarInfo) => ReactNode;
   /** The selected tab changed: the new index (C# TabSelected). */
   TabSelected?: (index: number) => void;
+  /** The built-in nav bar's Back caption, in the app's language (default "‹  Back"; screen readers get it without the arrow). */
+  BackText?: string;
+  /** The built-in nav bar's Home caption, in the app's language (default "Home"). */
+  HomeText?: string;
 }
 
 /** Ties a `<SkiaShell>` element to its engine shell: re-renders on navigation, hands over the tab roots. */
@@ -197,7 +201,7 @@ const ShellHostTag = "SkiaShellHost" as unknown as FC<Record<string, unknown>>;
  * C# GoBack (popup, then modal, then page). Navigation via ref or useShell().
  */
 export const SkiaShell = forwardRef<ShellNavigation, SkiaShellProps>(function SkiaShell(
-  { Routes, children, NavBarHeight = 56, NavBarColor = "#212529", Titles, PagesAnimationSpeed = 200, PageBackgroundColor = "#212529", Tabs, TabBarHeight = 56, TabBarColor = "#212529", UseBrowserHistory = true, AnimateTabs = false, TabsAnimationSpeed = 150, Navigating, Navigated, RouteChanged, Insets, ShowNavBar = true, NavBarTemplate, ShowTabBar = true, TabBarTemplate, TabSelected }, ref,
+  { Routes, children, NavBarHeight = 56, NavBarColor = "#212529", Titles, PagesAnimationSpeed = 200, PageBackgroundColor = "#212529", Tabs, TabBarHeight = 56, TabBarColor = "#212529", UseBrowserHistory = true, AnimateTabs = false, TabsAnimationSpeed = 150, Navigating, Navigated, RouteChanged, Insets, ShowNavBar = true, NavBarTemplate, ShowTabBar = true, TabBarTemplate, TabSelected, BackText = "‹  Back", HomeText = "Home" }, ref,
 ) {
   const hasTabs = !!Tabs && Tabs.length > 0;
   const [, rerender] = useReducer((x: number) => x + 1, 0);
@@ -264,7 +268,7 @@ export const SkiaShell = forwardRef<ShellNavigation, SkiaShellProps>(function Sk
       <ShellHostTag Bridge={bridge} VerticalOptions="Fill" Routes={engineRoutes} Titles={Titles} NavBarHeight={NavBarHeight} NavBarColor={NavBarColor}
         PagesAnimationSpeed={PagesAnimationSpeed} PageBackgroundColor={PageBackgroundColor} TabBarHeight={TabBarHeight} TabBarColor={TabBarColor}
         UseBrowserHistory={UseBrowserHistory} AnimateTabs={AnimateTabs} TabsAnimationSpeed={TabsAnimationSpeed} Navigating={Navigating} Navigated={Navigated}
-        RouteChanged={RouteChanged} Insets={Insets} ShowNavBar={ShowNavBar} NavBarTemplate={engineNavBar} ShowTabBar={ShowTabBar} TabBarTemplate={engineTabBar}
+        RouteChanged={RouteChanged} Insets={Insets} ShowNavBar={ShowNavBar} NavBarTemplate={engineNavBar} ShowTabBar={ShowTabBar} TabBarTemplate={engineTabBar} BackText={BackText} HomeText={HomeText}
         TabSelected={TabSelected} Tabs={Tabs} RootContent={rootHost}>
         {hasTabs ? bridge.tabHosts.map(portal) : portal(rootHost)}
         {[...bridge.attached].map(portal)}
