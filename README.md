@@ -49,6 +49,14 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.4.1
+
+- Lists load the next page earlier during a fast scroll, so new items are ready when the scroll stops.
+- New LoadMoreLatencyMs: tell the list how long a page takes to arrive, and it asks for it in time. Without it, the list measures that time itself.
+- Faster drawing of see-through text, shapes and cached rows: more frames and smoother scrolling in lists with translucent content.
+- Fullscreen from the app: Super.SetFullscreen, Super.IsFullscreen and Super.OnFullscreenChanged.
+- Labels with a line limit fill the last line up to the "…", so more of the text shows.
+
 ## What's new in 1.4.0
 
 - **Pictures on screen load first:** a visible picture already being preloaded takes the next free network slot.
