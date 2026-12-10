@@ -245,6 +245,8 @@ createRoot(document.getElementById("root")!).render(
   measured (a `MeasureVisible` list estimates rows it has not measured yet), so it lands on the row; a press, the
   wheel or another scroll cancels it, and `LoadMoreCommand` waits until it lands. It reaches any item of a templated
   list, Row, Wrap, Grid, split Column or Masonry that is the scroll's `Content`, shown or not.
+- `LoadMoreCommand` fires once per content within `LoadMoreOffset` of the end; a fling counts from where it will stop,
+  so the next page starts loading while the list still flies.
 - Effects: `VisualEffects={[effect]}` with `SkiaShaderEffect` (`ShaderSource` url or `ShaderCode`, Shadertoy
   uniforms `iResolution` / `iImageResolution` / `iTime` / `iOffset` / `iMouse` + `iImage1`, `SetUniform`,
   `UseBackground` Always / Once / Never), `ShaderDoubleTexturesEffect`, `ShaderTransitionEffect`,

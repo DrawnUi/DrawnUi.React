@@ -262,7 +262,7 @@ export class SkiaScroll extends SkiaControl {
   Scrolled?: (sender: SkiaScroll, e: ScaledPoint) => void;
 
   // ---- LoadMore (DrawnUi SkiaScroll.LoadMoreCommand / LoadMoreTopCommand, callbacks instead of ICommand) ----
-  /** Called when scrolling within LoadMoreOffset points of the end (bottom / right), or when the content underfills the viewport. */
+  /** Called when scrolling within LoadMoreOffset points of the end (bottom / right), or when the content underfills the viewport; a fling counts from where it will stop. */
   LoadMoreCommand?: (sender: SkiaScroll) => void;
   /** Called when scrolling within LoadMoreTopOffset points of the start (top / left). */
   LoadMoreTopCommand?: (sender: SkiaScroll) => void;
@@ -285,7 +285,10 @@ export class SkiaScroll extends SkiaControl {
       const underfills = min >= 0; // nothing to scroll: keep paging until the viewport is filled
       if (!isNaN(this.loadMoreBottomAt) && this.loadMoreBottomAt !== extent) this.loadMoreBottomAt = NaN;
       else if (!isNaN(this.loadMoreBottomAt) && !underfills && offset - min > this.LoadMoreOffset + 100 && now - this.loadMoreBottomTime > 2000) this.loadMoreBottomAt = NaN;
-      if (isNaN(this.loadMoreBottomAt) && (underfills || offset <= min + this.LoadMoreOffset)) {
+      // A running fling is judged where it will stop (DrawnUi.Rust 440aa27): the next page loads while the list still flies
+      const fling = vertical ? this.animatorFlingY : this.animatorFlingX;
+      const reach = this.flinging && fling.IsRunning && fling.Parameters ? Math.min(fling.Parameters.ValueAt(fling.Speed), offset) : offset;
+      if (isNaN(this.loadMoreBottomAt) && (underfills || reach <= min + this.LoadMoreOffset)) {
         this.loadMoreBottomAt = extent; this.loadMoreBottomTime = now;
         this.LoadMoreCommand(this);
       }

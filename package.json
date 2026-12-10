@@ -182,6 +182,7 @@
     "check:shell-hover": "node dev/check.mjs dev/check-shell-hover.ts",
     "check:shell-custom-bars": "node dev/check.mjs dev/check-shell-custom-bars.ts",
     "check:shell-custom-bars-jsx": "node dev/check.mjs dev/check-shell-custom-bars-jsx.tsx",
+    "check:fling-load-more": "node dev/check.mjs dev/check-fling-load-more.ts",
     "check:label-selection": "node dev/check.mjs dev/check-label-selection.ts",
     "check:frame-errors": "node dev/check.mjs dev/check-frame-errors.ts",
     "browser:editor-keyboard": "node dev/check-editor-keyboard.mjs",
