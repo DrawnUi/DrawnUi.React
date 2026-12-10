@@ -49,6 +49,10 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.4.2
+
+- SkiaShell BackText and HomeText: the nav bar's Back and Home buttons in your app's language.
+
 ## What's new in 1.4.1
 
 - Lists load the next page earlier during a fast scroll, so new items are ready when the scroll stops.
