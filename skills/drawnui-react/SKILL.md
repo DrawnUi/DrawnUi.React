@@ -148,6 +148,9 @@ createRoot(document.getElementById("root")!).render(
   starts pages at the top with no bar, `ShowTabBar={false}` lets the tab roots reach the bottom. `TabSelected(index)`
   follows tab changes. The built-in Back, Home and tabs tint under the mouse (`ShellDefaults.NavButtonHoverColor`,
   `TabHoverColor`).
+- Fullscreen from the app: `Super.SetFullscreen(on)` from a tap or a key handler (browsers allow it only right after
+  user input; a refused request logs a warning), `Super.IsFullscreen` reads the page's state, and
+  `Super.OnFullscreenChanged((on) => ...)` (returns the unsubscribe) runs once per change, the browser's Esc included.
 - Colors are DrawnUi strings everywhere: `#RGB`, `#ARGB`, `#RRGGBB`, `#AARRGGBB` (alpha FIRST, as in MAUI / C#), or
   `rgb()` / `rgba()`. When app code paints with CanvasKit directly (an offscreen `Surface`, a `Paint`), convert with
   `Super.ParseColor(color)`; never call `CK.parseColorString` (CSS order, reads `#22FFFFFF` as opaque cyan) or build

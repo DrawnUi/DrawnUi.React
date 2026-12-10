@@ -149,6 +149,59 @@ export class Super {
   /** C# Super.OpenLink: opens an address in a new browser tab (noopener: the opened page gets no handle on this one). */
   static OpenLink(url: string): void { window.open(url, "_blank", "noopener"); }
 
+  // ---- fullscreen (C# Super.SetFullscreen / IsFullscreen / FullscreenChanged, DrawnUi.Rust b2503af) ----
+  private static fullscreenListening = false;
+  private static fullscreenState = false;
+  private static readonly fullscreenChanged = new Set<(on: boolean) => void>();
+  /** The page is fullscreen now (also when the user or the browser made it so). */
+  static get IsFullscreen(): boolean {
+    if (typeof document === "undefined") return false;
+    return !!(document.fullscreenElement ?? (document as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement);
+  }
+  /**
+   * Runs once per change of the page's fullscreen state: SetFullscreen, the browser's Esc and its own controls alike
+   * (C# Super.FullscreenChanged). Returns the unsubscribe.
+   */
+  static OnFullscreenChanged(handler: (on: boolean) => void): () => void {
+    Super.ListenFullscreen();
+    Super.fullscreenChanged.add(handler);
+    return () => Super.fullscreenChanged.delete(handler);
+  }
+  /**
+   * The page fills the screen (true) or leaves it (false). Call it from a tap or a key handler: browsers allow it only
+   * right after user input. A refused request (no user input, a browser without the API such as iPhone Safari) logs a
+   * warning and leaves IsFullscreen as the page really is.
+   */
+  static SetFullscreen(on: boolean): void {
+    if (typeof document === "undefined") return;
+    Super.ListenFullscreen();
+    if (on === Super.IsFullscreen) return;
+    type Webkit = { webkitRequestFullscreen?: () => Promise<void> | void; webkitExitFullscreen?: () => Promise<void> | void };
+    const page = document.documentElement as HTMLElement & Webkit;
+    const call = on ? (page.requestFullscreen ?? page.webkitRequestFullscreen) : (document.exitFullscreen ?? (document as Document & Webkit).webkitExitFullscreen);
+    const refused = (e: unknown) => { console.warn("DrawnUi fullscreen request refused", e); Super.ReportFullscreen(); };
+    if (!call) { refused("not supported by this browser"); return; }
+    try {
+      const done = on ? call.call(page) : call.call(document);
+      if (done && typeof (done as Promise<void>).catch === "function") (done as Promise<void>).catch(refused);
+    } catch (e) { refused(e); }
+  }
+  private static ListenFullscreen(): void {
+    if (Super.fullscreenListening || typeof document === "undefined") return;
+    Super.fullscreenListening = true;
+    Super.fullscreenState = Super.IsFullscreen;
+    const changed = () => Super.ReportFullscreen();
+    document.addEventListener("fullscreenchange", changed);
+    document.addEventListener("webkitfullscreenchange", changed);
+  }
+  /** Raises FullscreenChanged when the page's state differs from the last one reported: once per change. */
+  private static ReportFullscreen(): void {
+    const now = Super.IsFullscreen;
+    if (now === Super.fullscreenState) return;
+    Super.fullscreenState = now;
+    for (const h of [...Super.fullscreenChanged]) h(now);
+  }
+
   /** Master switch: false makes every control render uncached (DrawnUi Super.CacheEnabled). */
   static CacheEnabled = true;
 
