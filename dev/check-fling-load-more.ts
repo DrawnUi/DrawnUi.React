@@ -1,7 +1,8 @@
 // LoadMore fires from where a fling will stop (DrawnUi.Rust tests/fling_load_more.rs, 440aa27), checked in Node
 // (`npm run check:fling-load-more`): 30 rows 50 tall in a 400 tall scroll, LoadMoreOffset 300. A flick whose fling will end
 // in the zone calls LoadMore right after it starts, far from the zone, so the next page loads while the list still flies;
-// a slow drag that stops short of the zone calls nothing.
+// a slow drag that stops short of the zone calls nothing. With a page that takes time (LoadMoreLatencyMs, or measured from
+// the last page) a fling also counts how far a fling as fast goes in that time (DrawnUi.Rust a8a795f).
 import {
   Super, SKRect, SKPoint, Canvas, SkiaAccessibilityManager, HoverManager, SkiaShape, SkiaStack, SkiaScroll,
   TouchActionEventArgs, MultitouchTracker, type AnimatorBase, type TouchActionType,
@@ -32,13 +33,15 @@ class FakeCanvas {
   const CK = await CanvasKitInit({ locateFile: () => `${ROOT}/node_modules/canvaskit-wasm/bin/full/canvaskit.wasm` });
   (Super as unknown as { CK: unknown }).CK = CK;
 
-  const scene = () => {
+  const scene = (rows = 30, latencyMs = 0) => {
     const fake = new FakeCanvas();
     const scroll = new SkiaScroll(); scroll.Orientation = "Vertical"; scroll.HorizontalOptions = "Fill"; scroll.VerticalOptions = "Fill";
     const stack = new SkiaStack(); stack.Spacing = 0;
-    for (let i = 0; i < 30; i++) { const r = new SkiaShape(); r.HeightRequest = 50; r.HorizontalOptions = "Fill"; r.BackgroundColor = i % 2 ? "#333" : "#555"; stack.AddSubView(r); }
+    const add = (n: number) => { for (let i = 0; i < n; i++) { const r = new SkiaShape(); r.HeightRequest = 50; r.HorizontalOptions = "Fill"; r.BackgroundColor = i % 2 ? "#333" : "#555"; stack.AddSubView(r); } };
+    add(rows);
     scroll.Content = stack;
     scroll.LoadMoreOffset = 300;
+    scroll.LoadMoreLatencyMs = latencyMs;
     const calls: number[] = [];
     scroll.LoadMoreCommand = (s) => calls.push(s.ViewportOffsetY);
     scroll._superview = fake as unknown as Canvas;
@@ -61,7 +64,8 @@ class FakeCanvas {
       canvas.OnTouchAction(a); canvas.ProcessPendingGestures(); frame();
     };
     const done = () => { scroll.Dispose(); surface.delete(); };
-    return { scroll, frame, send, calls, done };
+    const flick = () => { send("Pressed", 390); for (let step = 1; step <= 5; step++) send("Moved", 390 - step * 60); send("Released", 90); };
+    return { scroll, frame, send, calls, done, add, flick };
   };
 
   // a flick: the fling will end in the zone (offset <= -800 of -1100), LoadMore fires right after it starts
@@ -86,6 +90,29 @@ class FakeCanvas {
     s.send("Released", 150);
     for (let i = 0; i < 200; i++) s.frame();
     check("a slow drag that stops short of the zone calls nothing", s.calls.length === 0 && s.scroll.ViewportOffsetY > -800, `calls ${s.calls.length}, offset ${s.scroll.ViewportOffsetY.toFixed(0)}`);
+    s.done();
+  }
+
+  // a slow page: 50 rows (zone from -1800), a flick whose fling stops short of the zone
+  const flung = async (s: ReturnType<typeof scene>) => { s.flick(); const stop = s.scroll.ViewportOffsetY; for (let i = 0; i < 400; i++) s.frame(); return `${s.calls.length} calls (last at ${s.calls.at(-1)?.toFixed(0)}), stopped at ${s.scroll.ViewportOffsetY.toFixed(0)} (${stop.toFixed(0)} at release)`; };
+  {
+    const s = scene(50); for (let i = 0; i < 3; i++) s.frame();
+    const d = await flung(s);
+    check("no page time: a fling that stops short of the zone calls nothing", s.calls.length === 0 && s.scroll.ViewportOffsetY > -1800, d);
+    s.done();
+  }
+  {
+    const s = scene(50, 800); for (let i = 0; i < 3; i++) s.frame();
+    const d = await flung(s);
+    check("LoadMoreLatencyMs 800: the same fling asks once, during the fling", s.calls.length === 1 && s.calls[0] > s.scroll.ViewportOffsetY + 50 && s.scroll.ViewportOffsetY > -1800, d);
+    s.done();
+  }
+  for (const [afterMs, early] of [[0, false], [800, true]] as const) {
+    const s = scene(8); s.frame();
+    const first = s.calls.length;
+    await sleep(afterMs); s.add(42); for (let i = 0; i < 3; i++) s.frame();
+    const d = await flung(s);
+    check(`measured: after a page that took ${afterMs} ms the fling ${early ? "asks once more" : "asks nothing"}`, first === 1 && s.calls.length === (early ? 2 : 1), d);
     s.done();
   }
 

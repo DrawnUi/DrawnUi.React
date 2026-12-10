@@ -268,8 +268,16 @@ export class SkiaScroll extends SkiaControl {
   LoadMoreTopCommand?: (sender: SkiaScroll) => void;
   LoadMoreOffset = 0;
   LoadMoreTopOffset = 0;
+  /**
+   * Milliseconds a page takes to arrive after LoadMoreCommand asked for it; 0 = measured from the pages this scroll got.
+   * During a fling the command fires when a fling as fast as this one would reach the end zone from where this one stops
+   * within that time.
+   */
+  LoadMoreLatencyMs = 0;
   private loadMoreBottomAt = NaN;   // content extent (points) when the bottom command last fired; NaN = armed
   private loadMoreBottomTime = 0;
+  /** Milliseconds the last page took from the call to the content changing (0 = none yet). */
+  private loadMoreTripMs = 0;
   /** Top fires only after the user has actually left the top edge and comes back (a fresh list at offset 0 is not a "reached the top"). */
   private loadMoreTopArmed = false;
 
@@ -283,11 +291,21 @@ export class SkiaScroll extends SkiaControl {
     const now = performance.now();
     if (this.LoadMoreCommand) {
       const underfills = min >= 0; // nothing to scroll: keep paging until the viewport is filled
-      if (!isNaN(this.loadMoreBottomAt) && this.loadMoreBottomAt !== extent) this.loadMoreBottomAt = NaN;
-      else if (!isNaN(this.loadMoreBottomAt) && !underfills && offset - min > this.LoadMoreOffset + 100 && now - this.loadMoreBottomTime > 2000) this.loadMoreBottomAt = NaN;
-      // A running fling is judged where it will stop (DrawnUi.Rust 440aa27): the next page loads while the list still flies
+      // A fling toward the end is judged where it will stop, plus how far a fling as fast goes while a page is on its way
+      // (DrawnUi.Rust 440aa27, a8a795f): the next page is asked for early enough to be there when the viewport gets to the end.
       const fling = vertical ? this.animatorFlingY : this.animatorFlingX;
-      const reach = this.flinging && fling.IsRunning && fling.Parameters ? Math.min(fling.Parameters.ValueAt(fling.Speed), offset) : offset;
+      const p = this.flinging && fling.IsRunning ? fling.Parameters : undefined;
+      const stop = p ? p.ValueAt(fling.Speed) : offset;
+      let reach = offset;
+      if (p && stop < offset) {
+        const latency = this.LoadMoreLatencyMs > 0 ? this.LoadMoreLatencyMs : this.loadMoreTripMs;
+        reach = stop - (latency > 0 ? Math.abs(p.ValueAt(latency / 1000) - p.ValueAt(0)) : 0);
+      }
+      if (!isNaN(this.loadMoreBottomAt) && this.loadMoreBottomAt !== extent) {
+        this.loadMoreTripMs = now - this.loadMoreBottomTime; // ponytail: the last trip only; smooth it if pages vary a lot
+        this.loadMoreBottomAt = NaN;
+      }
+      else if (!isNaN(this.loadMoreBottomAt) && !underfills && reach - min > this.LoadMoreOffset + 100 && now - this.loadMoreBottomTime > 2000) this.loadMoreBottomAt = NaN;
       if (isNaN(this.loadMoreBottomAt) && (underfills || reach <= min + this.LoadMoreOffset)) {
         this.loadMoreBottomAt = extent; this.loadMoreBottomTime = now;
         this.LoadMoreCommand(this);
