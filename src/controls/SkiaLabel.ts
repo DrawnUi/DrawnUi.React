@@ -21,7 +21,7 @@ interface TextRun { Text: string; Font: Font; Width: number; Span?: TextSpan; Fo
 /** A drawn line as the selection sees it (pixels relative to DrawingRect): its source range, caret slots and glyph boxes. */
 interface SelectionLine { Start: number; Length: number; Left: number; Right: number; Top: number; Bottom: number; Rtl: boolean; Slots: { Offset: number; X: number }[]; Boxes: { Offset: number; Length: number; Left: number; Right: number }[] }
 /** One laid-out line: runs, total advance, max ascent above / descent below the baseline (pixels). */
-interface TextLine { Runs: TextRun[]; Width: number; Ascent: number; Descent: number; /** Starts a paragraph after the first one (ParagraphSpacing above it). */ Para?: boolean; /** Its paragraph runs right to left (first strong letter). */ Rtl?: boolean }
+interface TextLine { Runs: TextRun[]; Width: number; Ascent: number; Descent: number; /** Starts a paragraph after the first one (ParagraphSpacing above it). */ Para?: boolean; /** Its paragraph runs right to left (first strong letter). */ Rtl?: boolean; /** Continues the line before it in the same paragraph (a wrap); `true`: a space was dropped at the break. */ Wrap?: boolean | "space" }
 /** A paragraph of wrap tokens; `LineBreak`: it follows a U+2028 line separator, not a new paragraph. */
 type Paragraph = Token[] & { LineBreak?: boolean };
 
@@ -465,16 +465,16 @@ export class SkiaLabel extends SkiaControl {
           if (k > 0) {
             const [head, rest] = this.SplitWord(word, k);
             this.Append(line, space); this.Append(line, head);
-            out.push(line); line = this.NewLine(); word = rest; this.wrapped = true;
+            out.push(line); line = this.NewLine(); line.Wrap = true; word = rest; this.wrapped = true;
             continue;
           }
-          if (line.Runs.length > 0) { out.push(line); line = this.NewLine(); this.wrapped = true; continue; }
+          if (line.Runs.length > 0) { out.push(line); line = this.NewLine(); line.Wrap = space.length > 0 ? "space" : true; this.wrapped = true; continue; }
           // word longer than the line: break by code points
           for (const r of word) {
             for (const ch of Array.from(r.Text)) {
               const run = this.Segment(ch, r.Fonts, r.Span);
               const chW = this.Width(run);
-              if (line.Runs.length > 0 && line.Width + chW - sp > maxWidth) { out.push(line); line = this.NewLine(); this.wrapped = true; }
+              if (line.Runs.length > 0 && line.Width + chW - sp > maxWidth) { out.push(line); line = this.NewLine(); line.Wrap = true; this.wrapped = true; }
               this.Append(line, run);
             }
           }
@@ -499,10 +499,21 @@ export class SkiaLabel extends SkiaControl {
     }
     if (kept < out.length) {
       this.truncated = true;
+      const last = out[kept - 1];
+      // tail truncation cuts the last line by characters (C#: the rest of the paragraph plus the trail, cut to the line):
+      // the paragraph's following lines join it, only as much as can still show
+      if (this.lineBreakMode === "TailTruncation" && last.Runs.length > 0) {
+        const { Ascent, Descent } = last;
+        for (let j = kept; j < out.length && out[j].Wrap && last.Width - sp <= maxWidth; j++) {
+          const next = out[j];
+          if (next.Wrap === "space" && next.Runs.length > 0) this.Append(last, this.Segment(" ", next.Runs[0].Fonts, next.Runs[0].Span));
+          this.Append(last, next.Runs);
+        }
+        last.Ascent = Ascent; last.Descent = Descent;
+      }
       out.length = kept;
       const truncates = this.lineBreakMode === "TailTruncation" || this.lineBreakMode === "HeadTruncation" || this.lineBreakMode === "MiddleTruncation";
       if (truncates) {
-        const last = out[kept - 1];
         const tailRun = last.Runs[last.Runs.length - 1];
         const fonts = tailRun ? tailRun.Fonts : this.mainFonts!;
         const ell = this.Segment("…", fonts, tailRun?.Span);

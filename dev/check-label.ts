@@ -133,6 +133,16 @@ const WORDS = "The quick brown fox jumps over the lazy dog again and again";
     check("Japanese tail truncation keeps MaxLines", cut.length === 2 && fit(cut, 301), cut.map((x) => `${x.text} (${x.width.toFixed(0)})`).join(" | "));
   }
 
+  // MaxLines 1 with tail truncation cuts the last line by characters, not at a word (C# 'the rest of the paragraph plus
+  // the trail, cut to the line'; the ellipsis stays inside the width: "Studio Hea" 82 px + "…" 13 px > 90)
+  const tail = (text: string, width: number) => lines(measure((x) => { x.Text = text; x.FontSize = 16; x.MaxLines = 1; x.WidthRequest = width; })).join(" | ");
+  for (const [width, expected] of [[90, "Studio He…"], [120, "Studio Headp…"], [150, "Studio Headphones"]] as const) {
+    const got = tail("Studio Headphones", width);
+    check(`MaxLines 1 at ${width}: the last line is cut by characters`, got === expected, got);
+  }
+  const para = tail("Studio\nHeadphones", 120);
+  check("MaxLines 1: the next paragraph does not join the cut line", para === "Studio…", para);
+
   console.log(failures ? `FAIL: ${failures} checks` : "OK: label rules");
   process.exit(failures ? 1 : 0);
 })();
