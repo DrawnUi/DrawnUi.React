@@ -145,6 +145,7 @@
     "browser:game-background": "node dev/check-game-background.mjs",
     "browser:bucketed-cache": "node dev/check-bucketed-cache.mjs",
     "browser:fullscreen": "node dev/check-fullscreen.mjs",
+    "browser:handler-source": "node dev/check-handler-source.mjs",
     "browser:wheel-glide": "node dev/check-wheel-glide.mjs",
     "browser:scrollbar-thumb": "node dev/check-scrollbar-thumb.mjs",
     "browser:menu-focus": "node dev/check-menu-focus.mjs",
