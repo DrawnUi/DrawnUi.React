@@ -49,6 +49,18 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.4.0
+
+- **Pictures on screen load first:** a visible picture already being preloaded takes the next free network slot.
+- **Smoother scrolling of lists with rows of different heights:** saved row images reuse GPU memory.
+- **Shell hover:** Back, Home and tabs show a tint under the mouse (`ShellDefaults.NavButtonHoverColor`,
+  `TabHoverColor`).
+- **Your own shell bars:** build your own nav bar and tab bar, or switch them off (`NavBarTemplate`, `TabBarTemplate`,
+  `ShowNavBar`, `ShowTabBar`, `TabSelected`).
+- **Games in a hidden tab:** `DrawnGame.AllowInBackground = "Loop"` keeps the game loop running while the tab is
+  hidden, at the rate the browser gives it; nothing is drawn until the tab shows again.
+- **3D add-on 1.0.2:** extruded text and shapes keep their holes open (letters such as o, a, e).
+
 ## What's new in 1.3.0
 
 - **Pictures load where you stop:** while a list flings or the wheel spins fast, new picture loads wait
