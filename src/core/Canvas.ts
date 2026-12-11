@@ -288,6 +288,7 @@ export class Canvas {
         this.grContext = (this.glHandle ? CK.MakeWebGLContext(this.glHandle) : null) ?? undefined;
       }
       if (this.grContext) {
+        this.grContext.setResourceCacheLimitBytes(Super.GpuResourceCacheBudget(w, h));
         const gl = CK.MakeOnScreenGLSurface(this.grContext, w, h, CK.ColorSpace.SRGB);
         if (gl) return gl;
       }

@@ -206,6 +206,19 @@ export class Super {
   static CacheEnabled = true;
 
   /**
+   * Skia GPU resource cache of each accelerated canvas (DrawnUi Super.GpuResourceCacheBytes): -1 (default) = 12 screens
+   * of the canvas's 4-byte pixels, never below Skia's own 256 MB, so cached images fit and are not uploaded again every
+   * frame; 0 = Skia's default; above 0 = that many bytes. Read when a canvas makes or resizes its surface.
+   */
+  static GpuResourceCacheBytes = -1;
+
+  /** The budget Super.GpuResourceCacheBytes gives a canvas of `w` x `h` device pixels. */
+  static GpuResourceCacheBudget(w: number, h: number): number {
+    const v = Super.GpuResourceCacheBytes, skia = 256 * 1024 * 1024;
+    return v > 0 ? v : v === 0 ? skia : Math.max(skia, w * h * 48);
+  }
+
+  /**
    * Address every engine loader fetches a source from (images, sprites, fonts, SVG, GIF, Lottie, shaders); caches
    * stay keyed by the source itself. Web-only, no C# counterpart. Default: a file listed in
    * `globalThis.DrawnUiAssetStamps` (written into index.html by the `drawnUiAssetStamps()` Vite plugin) gets
