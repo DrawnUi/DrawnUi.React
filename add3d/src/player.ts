@@ -1,7 +1,20 @@
 // Plays a scene's animations: one main animation (looped, once and back, or held on its last frame), a cross-fade from
 // the one before, and animations layered on top for other objects. Port of DrawnUi.Add3d Player3D.
-import { SlerpInto } from "./math";
+import { QuatMul, QuatNormalize, QuatSlerp, SlerpInto } from "./math";
 import { LOCAL, type Scene3D, type Track } from "./scene";
+
+/** How a layer mixes into what plays below it (DrawnUi.Rust player.rs Mix, .NET Player3D LayerMix). */
+export interface LayerMix {
+  /** The nodes it moves (a bone and what hangs under it), by node index; undefined = all its animation moves. */
+  Mask?: boolean[];
+  /** 0 = nothing of it, 1 = all of it. */
+  Weight: number;
+  /** Added to what plays below: its change from its own first frame (three.js makeClipAdditive). */
+  Additive: boolean;
+}
+
+/** The translation and scale slots of a node's local transform (rotation at 3..6). */
+const TS = [0, 1, 2, 7, 8, 9];
 
 export class Player3D {
   /** The main animation; Animation -1 = none. */
@@ -18,6 +31,9 @@ export class Player3D {
   Playing = true;
   Speed = 1;
   private old = new Float32Array(0);
+  private readonly mixes = new Map<number, LayerMix>();
+  private now = new Float32Array(0);
+  private first = new Float32Array(0);
 
   /** Loops the scene's first animation (none when it has none). */
   constructor(scene?: Scene3D) {
@@ -55,6 +71,13 @@ export class Player3D {
 
   RemoveLayer(animation: number): void {
     for (let i = this.layers.length - 1; i >= 0; i--) if (this.layers[i].Animation === animation) this.layers.splice(i, 1);
+  }
+
+  /** How the layer playing `animation` mixes in; kept per animation, set before or while it plays. */
+  Mix(animation: number): LayerMix {
+    let mix = this.mixes.get(animation);
+    if (!mix) this.mixes.set(animation, (mix = { Weight: 1, Additive: false }));
+    return mix;
   }
 
   /** Something moves: the frames go on. */
@@ -103,6 +126,44 @@ export class Player3D {
         }
       } else scene.Apply(this.Main, local);
     }
-    for (const layer of this.layers) scene.Apply(layer, local);
+    for (const layer of this.layers) {
+      const mix = this.mixes.get(layer.Animation);
+      if (mix) this.ApplyMix(scene, layer, mix, local); else scene.Apply(layer, local);
+    }
+  }
+
+  private ApplyMix(scene: Scene3D, track: Track, mix: LayerMix, local: Float32Array): void {
+    const n = scene.Nodes.length, w = Math.min(Math.max(mix.Weight, 0), 1), mask = mix.Mask;
+    if (this.now.length < n * LOCAL) this.now = new Float32Array(n * LOCAL);
+    const now = this.now;
+    // ponytail: whole-scene copies per layer and frame, as Rust; sample only the layer's channels if scenes with
+    // thousands of nodes and several layers show it
+    if (mix.Additive) {
+      if (this.first.length < n * LOCAL) this.first = new Float32Array(n * LOCAL);
+      const first = this.first;
+      scene.Rest(first);
+      scene.Apply({ Animation: track.Animation, Time: 0, Looped: false }, first);
+      now.set(first.subarray(0, n * LOCAL));
+      scene.Apply(track, now);
+      for (let i = 0; i < n; i++) {
+        if (mask && !mask[i]) continue;
+        const at = i * LOCAL;
+        for (const k of TS) local[at + k] += (now[at + k] - first[at + k]) * w;
+        // below * slerp(identity, inverse(first) * now, w)
+        const f: [number, number, number, number] = [-first[at + 3], -first[at + 4], -first[at + 5], first[at + 6]];
+        const turn = QuatSlerp([0, 0, 0, 1], QuatMul(f, [now[at + 3], now[at + 4], now[at + 5], now[at + 6]]), w);
+        const q = QuatNormalize(QuatMul([local[at + 3], local[at + 4], local[at + 5], local[at + 6]], turn));
+        local[at + 3] = q[0]; local[at + 4] = q[1]; local[at + 5] = q[2]; local[at + 6] = q[3];
+      }
+      return;
+    }
+    now.set(local.subarray(0, n * LOCAL));
+    scene.Apply(track, now);
+    for (let i = 0; i < n; i++) {
+      if (mask && !mask[i]) continue;
+      const at = i * LOCAL;
+      for (const k of TS) local[at + k] += (now[at + k] - local[at + k]) * w;
+      SlerpInto(local, at + 3, local, at + 3, now, at + 3, w);
+    }
   }
 }

@@ -327,6 +327,42 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   PlayLayer(name: string): boolean { return this.WithAnimation(name, 3); }
   /** Stops an animation started with PlayLayer. */
   StopLayer(name: string): void { this.WithAnimation(name, 4); }
+  /**
+   * The layer playing `animation` moves only these nodes and everything under them (a punch on the arm while the body
+   * keeps its idle); an empty list lifts the mask. Kept per animation, set before or while it plays. False when the
+   * animation or a node is missing.
+   */
+  SetLayerMask(animation: string, nodes: string[]): boolean {
+    const scene = this.scene, i = scene?.AnimationNamed(animation) ?? -1;
+    if (!scene || i < 0) return false;
+    const picked = nodes.map((n) => scene.NodeNamed(n));
+    if (picked.some((n) => n < 0)) return false;
+    let mask: boolean[] | undefined;
+    if (picked.length > 0) {
+      mask = new Array<boolean>(scene.Nodes.length).fill(false);
+      for (const n of picked) mask[n] = true;
+      for (const n of scene.Order) { const p = scene.Nodes[n].Parent; if (p >= 0 && mask[p]) mask[n] = true; }
+    }
+    this.player.Mix(i).Mask = mask; this.Changed();
+    return true;
+  }
+  /** How much of the layer playing `animation` shows over what plays below, 0..1 (default 1). False when none such. */
+  SetLayerWeight(animation: string, weight: number): boolean {
+    const i = this.scene?.AnimationNamed(animation) ?? -1;
+    if (i < 0) return false;
+    this.player.Mix(i).Weight = Math.min(Math.max(weight, 0), 1); this.Changed();
+    return true;
+  }
+  /**
+   * The layer playing `animation` adds its change from its own first frame to what plays below (a nod over a walk),
+   * instead of replacing it. False when none such.
+   */
+  SetLayerAdditive(animation: string, additive: boolean): boolean {
+    const i = this.scene?.AnimationNamed(animation) ?? -1;
+    if (i < 0) return false;
+    this.player.Mix(i).Additive = additive; this.Changed();
+    return true;
+  }
 
   /** Glides the view (turn, tilt, zoom) back to the one the app set last through Yaw, Pitch and Zoom, in 300 ms. */
   ResetView(): void {

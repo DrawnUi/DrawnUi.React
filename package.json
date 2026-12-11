@@ -180,6 +180,7 @@
     "check:recycled-doublebuffer": "node dev/check.mjs dev/check-recycled-doublebuffer.ts",
     "check:add3d-framing": "node dev/check.mjs dev/check-add3d-framing.ts",
     "check:add3d-extrude": "node dev/check.mjs dev/check-add3d-extrude.ts",
+    "check:add3d-layers": "node dev/check.mjs dev/check-add3d-layers.ts",
     "check:bucketed-cache": "node dev/check.mjs dev/check-bucketed-cache.ts",
     "check:shell-hover": "node dev/check.mjs dev/check-shell-hover.ts",
     "check:shell-custom-bars": "node dev/check.mjs dev/check-shell-custom-bars.ts",
