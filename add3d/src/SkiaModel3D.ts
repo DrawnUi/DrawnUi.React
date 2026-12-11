@@ -183,7 +183,10 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     try {
       const response = await fetch(Super.ResolveAssetUrl(source));
       if (!response.ok) problem = `the server answered ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`;
-      else ({ Scene: scene, Error: problem } = Scene3D.Shared(await response.arrayBuffer()));
+      else {
+        ({ Scene: scene, Error: problem } = Scene3D.Shared(await response.arrayBuffer()));
+        if (scene) scene.Name = source;
+      }
     } catch (e) {
       problem = e instanceof TypeError ? "there was no answer from the server" : e instanceof Error ? e.message : String(e);
     }

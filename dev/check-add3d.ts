@@ -81,6 +81,18 @@ const near = (a: number, b: number, e = 1e-4) => Math.abs(a - b) <= e;
   // joint matrices: as many as the device's vertex uniform vectors allow, 64 to 256 (DrawnUi.Rust 8a5db92, .NET 597bedc3b)
   check("joint cap from the device: 64 at WebGL2's minimum, 224 at 1024 vectors, 256 at 4096", MaxJoints(256) === 64 && MaxJoints(1024) === 224 && MaxJoints(4096) === 256, `${MaxJoints(256)} ${MaxJoints(1024)} ${MaxJoints(4096)}`);
 
+  // a skin with more joints than the GPU moves is logged once, per skin; a skin under the cap never (Rust a57a236, .NET 325b2bd1a)
+  {
+    const warned: string[] = [];
+    const warn = console.warn; console.warn = (...x: unknown[]) => { warned.push(String(x[0])); };
+    const s = new Scene3D(); s.Name = "snake.glb";
+    s.Skins = [{ Joints: new Array(100).fill(0), InverseBind: new Float32Array(1600) }, { Joints: new Array(40).fill(0), InverseBind: new Float32Array(640) }];
+    const first = s.NoteJointCap(0, 64), again = s.NoteJointCap(0, 64), small = s.NoteJointCap(1, 64);
+    console.warn = warn;
+    check("a skin over the joint cap logs once, a skin under it never", first && !again && !small && warned.length === 1
+      && warned[0] === "add3d: snake.glb has a skin of 100 joints, this GPU moves 64: the joints past them stay at rest", warned.join(" | "));
+  }
+
   // KHR_materials_unlit: a material carrying it is read as unlit, one without it is not
   {
     const bin = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);

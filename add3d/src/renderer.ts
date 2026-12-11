@@ -555,6 +555,7 @@ export class Renderer3D {
           jointsSet = true;
           if (skinned) {
             const n = scene.JointMatrices(node.Skin, item.Pose, this.joints);
+            if (n < scene.Skins[node.Skin].Joints.length) scene.NoteJointCap(node.Skin, n);
             gl.uniformMatrix4fv(u.Joints, false, this.joints, 0, n * 16);
             gl.uniformMatrix4fv(u.Model, false, this.identity);
           } else gl.uniformMatrix4fv(u.Model, false, item.Pose, i * 16, 16);

@@ -64,6 +64,8 @@ export interface MaterialOverride {
 export const LOCAL = 10;
 
 export class Scene3D {
+  /** What the logs call it: its url (set by the control that loaded it), else the glTF scene's name. */
+  Name = "";
   Nodes: Node3D[] = [];
   Meshes: Primitive3D[][] = [];
   Materials: Material3D[] = [];
@@ -79,6 +81,19 @@ export class Scene3D {
   PlayMin: Vec3 = [-1, -1, -1];
   PlayMax: Vec3 = [1, 1, 1];
   private animationBounds: ([Vec3, Vec3] | undefined)[] = [];
+  private cappedSkins?: Set<number>;
+
+  /**
+   * Says once per skin that it has more joints than the renderer moves (DrawnUi.Rust a57a236, .NET 325b2bd1a): the
+   * joints past `cap` stay at rest. True when it logged now.
+   */
+  NoteJointCap(skin: number, cap: number): boolean {
+    const joints = this.Skins[skin]?.Joints.length ?? 0;
+    if (joints <= cap || this.cappedSkins?.has(skin)) return false;
+    (this.cappedSkins ??= new Set()).add(skin);
+    console.warn(`add3d: ${this.Name || "a model"} has a skin of ${joints} joints, this GPU moves ${cap}: the joints past them stay at rest`);
+    return true;
+  }
   private restProfile?: Profile3D;
   private profiles: (Profile3D | undefined)[] = [];
   /** The most joints any skin has. */
@@ -673,6 +688,8 @@ class GltfReader {
       else { const d = DataUri(b.uri); if (!d) throw new Error(`external buffer ${b.uri} (use a .glb)`); this.buffers.push(d); }
     }
     const scene = new Scene3D();
+    const named = this.root.scenes?.[this.root.scene ?? 0]?.name;
+    if (typeof named === "string") scene.Name = named;
     scene.Images = (this.root.images ?? []).map((i: any) => this.ReadImage(i));
     scene.Materials = (this.root.materials ?? []).map((m: any) => this.ReadMaterial(m));
     scene.Meshes = (this.root.meshes ?? []).map((m: any) => this.ReadMesh(m));
