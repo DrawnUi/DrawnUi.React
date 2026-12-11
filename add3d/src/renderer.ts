@@ -16,10 +16,16 @@ interface Saved {
   program: WebGLProgram | null; vao: WebGLVertexArrayObject | null; arrayBuffer: WebGLBuffer | null; align: number; flip: boolean; premul: boolean;
 }
 
-/** Joint matrices a skinned mesh may use (WebGL2 guarantees 256 vertex uniform vectors). */
-const MAX_JOINTS = 64;
+/**
+ * Joint matrices a skinned mesh may use: what the device's vertex uniform vectors leave after 128 for the rest, four per
+ * matrix, between 64 (WebGL2 guarantees only 256 vectors) and 256 (DrawnUi.Rust 8a5db92, DrawnUi.Net 597bedc3b).
+ */
+export function MaxJoints(vertexUniformVectors: number): number {
+  return Math.min(256, Math.max(64, Math.floor((vertexUniformVectors - 128) / 4)));
+}
 
-const VS = `#version 300 es
+const VS = (maxJoints: number) => `#version 300 es
+#define DUI_MAX_JOINTS ${maxJoints}
 layout(location=0) in vec3 a_pos;
 layout(location=1) in vec3 a_nrm;
 layout(location=2) in vec2 a_uv;
@@ -28,7 +34,7 @@ layout(location=4) in vec4 a_weights;
 layout(location=5) in vec3 a_outline_nrm;
 uniform mat4 u_model;
 uniform mat4 u_view_proj;
-uniform mat4 u_joints[64];
+uniform mat4 u_joints[DUI_MAX_JOINTS];
 uniform bool u_skinned;
 uniform float u_outline;
 uniform vec2 u_viewport;
@@ -73,6 +79,7 @@ uniform vec3 u_light;
 uniform int u_look;
 uniform bool u_outline_pass;
 uniform vec4 u_outline_color;
+uniform bool u_unlit;
 out vec4 o_color;
 void main() {
     if (u_outline_pass) { o_color = vec4(u_outline_color.rgb * u_outline_color.a, u_outline_color.a); return; }
@@ -80,6 +87,8 @@ void main() {
     // glTF colors are linear; textures are sRGB: light in linear, show in sRGB.
     if (u_textured) { vec4 t = texture(u_texture, v_uv); c *= vec4(pow(t.rgb, vec3(2.2)), t.a); }
     if (c.a < 0.02) discard;
+    // KHR_materials_unlit: the base color as it is, no light (dui_unlit in DrawnUI for Rust)
+    if (u_unlit) { o_color = vec4(pow(c.rgb, vec3(1.0 / 2.2)) * c.a, c.a); return; }
     vec3 n = normalize(v_nrm);
     if (!gl_FrontFacing) n = -n;
     float sun = max(dot(n, u_light), 0.0);
@@ -152,7 +161,7 @@ export function Eye(viewProj: Mat4): [number, number, number, number] {
 
 interface GpuModel { Vaos: WebGLVertexArrayObject[][]; Counts: number[][]; Textures: WebGLTexture[] }
 
-type Uniforms = Record<"Model" | "ViewProj" | "Joints" | "Skinned" | "Color" | "Textured" | "Texture" | "Light" | "Look" | "Outline" | "Viewport" | "OutlinePass" | "OutlineColor" | "Roughness" | "Eye", WebGLUniformLocation | null>;
+type Uniforms = Record<"Model" | "ViewProj" | "Joints" | "Skinned" | "Color" | "Textured" | "Texture" | "Light" | "Look" | "Outline" | "Viewport" | "OutlinePass" | "OutlineColor" | "Roughness" | "Eye" | "Unlit", WebGLUniformLocation | null>;
 
 export class Renderer3D {
   private static readonly renderers = new WeakMap<Canvas, Renderer3D>();
@@ -179,7 +188,7 @@ export class Renderer3D {
   private anisotropy = -1;
   private readonly models = new WeakMap<Scene3D, GpuModel>();
   private readonly images = new WeakMap<Image3D, WebGLTexture>();
-  private readonly joints = new Float32Array(MAX_JOINTS * 16);
+  private joints = new Float32Array(64 * 16);
   private readonly identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   // GL state set during one draw, 0 = not set yet
   private stateCull = 0;
@@ -210,7 +219,9 @@ export class Renderer3D {
     const gl = this.gl;
     // the compile runs in the GPU process; with this extension the page asks whether it is done without waiting
     this.parallel = gl.getExtension("KHR_parallel_shader_compile");
-    this.vs = this.Shader(gl.VERTEX_SHADER, VS);
+    const maxJoints = MaxJoints(gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS) as number);
+    this.joints = new Float32Array(maxJoints * 16);
+    this.vs = this.Shader(gl.VERTEX_SHADER, VS(maxJoints));
     this.fs = this.Shader(gl.FRAGMENT_SHADER, FS);
     this.program = gl.createProgram();
     if (!this.program || !this.vs || !this.fs) return false;
@@ -250,6 +261,7 @@ export class Renderer3D {
       Model: at("u_model"), ViewProj: at("u_view_proj"), Joints: at("u_joints"), Skinned: at("u_skinned"), Color: at("u_color"),
       Textured: at("u_textured"), Texture: at("u_texture"), Light: at("u_light"), Look: at("u_look"), Outline: at("u_outline"),
       Viewport: at("u_viewport"), OutlinePass: at("u_outline_pass"), OutlineColor: at("u_outline_color"), Roughness: at("u_roughness"), Eye: at("u_eye"),
+      Unlit: at("u_unlit"),
     };
   }
 
@@ -556,6 +568,7 @@ export class Renderer3D {
         if (this.stateCull !== (cull ? 1 : 2)) { if (cull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE); this.stateCull = cull ? 1 : 2; }
         gl.uniform4f(u.Color, color[0], color[1], color[2], color[3]);
         gl.uniform1f(u.Roughness, changed?.Roughness ?? material?.Roughness ?? 1);
+        gl.uniform1i(u.Unlit, material?.Unlit ? 1 : 0);
         if (this.stateTexture !== texture) { gl.uniform1i(u.Textured, texture ? 1 : 0); gl.bindTexture(gl.TEXTURE_2D, texture); this.stateTexture = texture; }
         const skin = skinned && p.Skinned ? 1 : 2;
         if (this.stateSkinned !== skin) { gl.uniform1i(u.Skinned, skin === 1 ? 1 : 0); this.stateSkinned = skin; }

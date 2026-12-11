@@ -35,6 +35,8 @@ export interface Material3D {
   Roughness: number;
   DoubleSided: boolean;
   Blend: boolean;
+  /** KHR_materials_unlit: drawn in its base color, no light. */
+  Unlit?: boolean;
 }
 
 /** Unpremultiplied RGBA pixels. */
@@ -698,6 +700,7 @@ class GltfReader {
       Name: m.name ?? "",
       DoubleSided: m.doubleSided === true,
       Blend: m.alphaMode === "BLEND",
+      Unlit: m.extensions?.KHR_materials_unlit !== undefined,
       Color: Array.isArray(c) && c.length === 4 ? [c[0], c[1], c[2], c[3]] : [1, 1, 1, 1],
       Roughness: typeof pbr.roughnessFactor === "number" ? Math.min(Math.max(pbr.roughnessFactor, 0), 1) : 1,
       Texture: typeof texture === "number" && texture >= 0 && texture < this.textures.length && typeof this.textures[texture].source === "number" ? this.textures[texture].source : -1,

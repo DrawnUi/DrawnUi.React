@@ -7,6 +7,7 @@ import { Super } from "../src/index.ts";
 import { FromTRS, Invert, Mul, Decompose, SlerpInto, Mat4Identity } from "../add3d/src/math.ts";
 import { Scene3D, LOCAL } from "../add3d/src/scene.ts";
 import { Player3D } from "../add3d/src/player.ts";
+import { MaxJoints } from "../add3d/src/renderer.ts";
 
 declare const CanvasKitInit: (o: { locateFile: () => string }) => Promise<any>;
 const ROOT = process.cwd();
@@ -75,6 +76,34 @@ const near = (a: number, b: number, e = 1e-4) => Math.abs(a - b) <= e;
     const hit = scene.RayHit(pose, hidden, [], From, Dir);
     const away = scene.RayHit(pose, hidden, [], [scene.BoundsMax[0] + 10, 0, 0], [1, 0, 0]);
     check(`${name}: the center ray meets the model, a ray going away does not`, !!hit && !away, hit ? `node ${scene.Nodes[hit.Node].Name}` : "no hit");
+  }
+
+  // joint matrices: as many as the device's vertex uniform vectors allow, 64 to 256 (DrawnUi.Rust 8a5db92, .NET 597bedc3b)
+  check("joint cap from the device: 64 at WebGL2's minimum, 224 at 1024 vectors, 256 at 4096", MaxJoints(256) === 64 && MaxJoints(1024) === 224 && MaxJoints(4096) === 256, `${MaxJoints(256)} ${MaxJoints(1024)} ${MaxJoints(4096)}`);
+
+  // KHR_materials_unlit: a material carrying it is read as unlit, one without it is not
+  {
+    const bin = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const json = JSON.stringify({
+      asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0, 1] }],
+      nodes: [{ mesh: 0 }, { mesh: 1 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }, { primitives: [{ attributes: { POSITION: 0 }, material: 1 }] }],
+      materials: [{ name: "plain" }, { name: "flat", extensions: { KHR_materials_unlit: {} } }],
+      extensionsUsed: ["KHR_materials_unlit"],
+      buffers: [{ byteLength: bin.byteLength }], bufferViews: [{ buffer: 0, byteLength: bin.byteLength }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] }],
+    });
+    const pad = (n: number) => (n + 3) & ~3;
+    const jsonBytes = new TextEncoder().encode(json.padEnd(pad(json.length), " "));
+    const glb = new Uint8Array(12 + 8 + jsonBytes.length + 8 + bin.byteLength);
+    const v = new DataView(glb.buffer);
+    v.setUint32(0, 0x46546C67, true); v.setUint32(4, 2, true); v.setUint32(8, glb.length, true);
+    v.setUint32(12, jsonBytes.length, true); v.setUint32(16, 0x4E4F534A, true); glb.set(jsonBytes, 20);
+    const at = 20 + jsonBytes.length;
+    v.setUint32(at, bin.byteLength, true); v.setUint32(at + 4, 0x004E4942, true); glb.set(new Uint8Array(bin.buffer), at + 8);
+    const { Scene: scene, Error: error } = Scene3D.Shared(glb);
+    const mats = scene?.Materials ?? [];
+    check("KHR_materials_unlit: the material with it is unlit, the one without it is not", mats.length === 2 && !mats[0].Unlit && mats[1].Unlit === true, error ?? mats.map((x) => `${x.Name} ${x.Unlit}`).join(", "));
   }
 
   console.log(failures ? `FAIL: ${failures} checks` : "OK: the 3D add-on's math, reader, skins, animations and rays");
