@@ -620,6 +620,19 @@ export class SkiaShell extends SkiaLayer {
     return window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent).filter((r) => !!this.Routes[SplitRoute(r).name]);
   }
 
+  /**
+   * Browser entries for a stack the shell builds at once, one per page, so Back walks down one page at a time
+   * (DrawnUi.Rust seed_history). `root`: the current entry becomes the root (no hash) and every page is pushed (a deep
+   * link, where Back must reach the root); else the current entry becomes the first page.
+   */
+  private SeedHistory(routes: readonly string[], root: boolean): void {
+    const state = (n: number) => ({ [HISTORY_KEY]: n });
+    let first = 1;
+    if (root || routes.length === 0) window.history.replaceState(state(0), "", this.HashFor([]));
+    else { window.history.replaceState(state(1), "", this.HashFor(routes.slice(0, 1))); first = 2; }
+    for (let n = first; n <= routes.length; n++) window.history.pushState(state(n), "", this.HashFor(routes.slice(0, n)));
+  }
+
   private StopHistory(): void {
     if (this.onPop) window.removeEventListener("popstate", this.onPop);
     this.onPop = undefined;
@@ -632,7 +645,7 @@ export class SkiaShell extends SkiaLayer {
     if (initial.length) {
       this.ReplaceStack(this.selected, initial);
       this.history = initial.map(() => "page" as HistoryKind);
-      window.history.replaceState({ [HISTORY_KEY]: this.history.length }, "", this.HashFor(initial));
+      this.SeedHistory(initial, true);
     }
     // popstate: the browser popped OUR last entry (back), or moved forward to a hash we can rebuild
     this.onPop = () => {
@@ -664,7 +677,10 @@ export class SkiaShell extends SkiaLayer {
         // the hash names the pages, rebuild the stack without animation (overlays cannot be restored)
         if (depth === this.history.length && target.join("/") === this.NavigationStack.join("/")) return;
         this.history = target.map(() => "page" as HistoryKind);
-        window.history.replaceState({ [HISTORY_KEY]: this.history.length }, "", this.HashFor(target));
+        // a new entry the browser made for a typed hash or a link (depth 0) becomes the first page and every page above
+        // it gets an entry of its own; an entry of ours (Forward) already has the ones below it
+        if (depth === 0) this.SeedHistory(target, false);
+        else window.history.replaceState({ [HISTORY_KEY]: this.history.length }, "", this.HashFor(target));
         this.ReplaceStack(this.selected, target);
       }
     };
