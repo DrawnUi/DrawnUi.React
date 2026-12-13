@@ -302,6 +302,14 @@ npm run build            # typecheck + build all samples into dist/<name>/
 
 ## Skills for AI agents
 
+### Quick start
+
+1. You need an AI coding agent (Claude Code, Codex, Cursor) and Node.js.
+2. Add the skills: `npx skills add DrawnUi/DrawnUi.Skills`
+3. In an empty folder, ask your agent: "build me a habit tracker for desktop, phone and web"
+
+It checks your machine, builds the app in Rust (or C# or React, if you ask for it) and runs it on desktop, in the browser and on your phone.
+
 `skills/drawnui-react/SKILL.md` teaches an agent this library (install, startup, composition rules, scroll / shell
 extras, caching, effects, accessibility). Save it under `~/.claude/skills/drawnui-react/SKILL.md` or fetch it from
 the demo site: https://helloreact.drawnui.net/skills/drawnui-react/SKILL.md — `llms.txt` / `llms-full.txt` at the
