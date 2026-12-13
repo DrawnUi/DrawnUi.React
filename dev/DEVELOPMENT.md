@@ -8,7 +8,7 @@
   - `src/react` — reconciler host config + typed JSX tags + `<Canvas>` bridge component.
 - `samples/demo/` — the deployed demo: root menu + pages (`pages/ImagesPage.tsx`, `SvgPage.tsx`, `CellsPage.tsx` with `ContactCell.ts`) navigated by the React-level `SkiaShell`.
 - `samples/<name>/` — one folder per sample: `index.html`, `main.tsx`, two-line `vite.config.ts` (`defineSample`). Shared assets (fonts) in `samples/public`.
-- `skills/` — public agent skills, synced from the maintainer's local copy (`npm run sync:skills`, leak-guarded) and served by the demo site.
+- `skills/` — public agent skills, copies of the DrawnUi/skills hub where they are edited (`npm run sync:skills` refreshes them, leak-guarded), served by the demo site.
 - `dev/` — maintainer material: `build-samples.mjs` builds every sample into `dist/<name>/` + a `dist/index.html` list; used by the Pages workflow.
 
 What is intentionally missing: see [SKIPPED.md](SKIPPED.md). Maintainer notes live in `dev/`: [PARITY.md](dev/PARITY.md) (where and why the port diverges from DrawnUi.Net) and [PROGRESS.md](dev/PROGRESS.md) (work log).
@@ -21,7 +21,7 @@ npm run dev              # samples/demo at http://localhost:5173
 npx vite samples/<name>  # any other sample
 npm run build            # typecheck + build all samples into dist/<name>/ (+ site extras for the demo)
 npm run build:lib        # library build into dist/ (what npm publish ships)
-npm run sync:skills      # copy the maintainer's local drawnui-react skill into skills/ (leak-guarded)
+npm run sync:skills      # refresh skills/ from the DrawnUi/skills hub (leak-guarded)
 ```
 
 Ledgers: `SKIPPED.md` (root, per control: ported / partial / skipped and what exactly), `dev/PROGRESS.md` (work log),
@@ -29,8 +29,8 @@ Ledgers: `SKIPPED.md` (root, per control: ported / partial / skipped and what ex
 
 ## Public skill + llms.txt
 
-`skills/drawnui-react/SKILL.md` is the public agent skill, synced from the maintainer's local copy by
-`dev/sync-skills.mjs`, which refuses internal markers (`dev/sync-skills-guard.mjs`). `dev/site-extras.mjs` runs after
+`skills/drawnui-react/SKILL.md` is the public agent skill, a copy of the DrawnUi/skills hub (edit it there);
+`dev/sync-skills.mjs` runs the hub's sync, which refuses internal markers and copies edited outside the hub. `dev/site-extras.mjs` runs after
 the demo build (locally and in the workflow): it copies `skills/` into `dist/demo/skills/` and writes
 `llms-full.txt` = `samples/public/llms.txt` + every skill, so agents can fetch them from the demo site.
 
