@@ -2,8 +2,12 @@
 name: drawnui-react
 description: Build web UIs with DrawnUi.React (npm `drawnui-react`) — the DrawnUi (.NET) drawn-UI engine in TypeScript on CanvasKit (Skia WASM), composed with React through a custom react-reconciler. Use for any app using `drawnui-react` / `drawnui-react/core`, and for porting DrawnUi XAML / C# screens to React. Demo: https://helloreact.drawnui.net, source: https://github.com/DrawnUi/DrawnUi.React
 ---
+<!-- Copy of skills/drawnui-react in https://github.com/DrawnUi/skills: edit it there, this file is overwritten. -->
+
 
 # DrawnUi.React
+
+Works with: DrawnUi.React 1.4.2 (npm `drawnui-react`).
 
 Same API as DrawnUi.Net: same control names, PascalCase property names, same measure / arrange / paint
 contract, same defaults. Everything the `drawnui` skill (https://drawnui.net/skills/drawnui/SKILL.md) teaches
@@ -45,7 +49,7 @@ SkiaLabel.DefaultAccessibilityRole = Aria.RoleText;      // classes from "drawnu
 SkiaButton.DefaultAccessibilityRole = Aria.RoleButton;
 
 createRoot(document.getElementById("root")!).render(
-  <Canvas BackgroundColor="#212529" RenderingMode="Accelerated" Gestures="Enabled" style={{ height: "100dvh" }}>
+  <Canvas BackgroundColor="#212529" RenderingMode="Accelerated" Gestures="Enabled" style={{ height: "100vh" }}>
     <SkiaShell Routes={ROUTES} Titles={TITLES}><RootPage /></SkiaShell>
   </Canvas>,
 );
