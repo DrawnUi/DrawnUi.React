@@ -45,7 +45,7 @@ SkiaLabel.DefaultAccessibilityRole = Aria.RoleText;      // classes from "drawnu
 SkiaButton.DefaultAccessibilityRole = Aria.RoleButton;
 
 createRoot(document.getElementById("root")!).render(
-  <Canvas BackgroundColor="#212529" RenderingMode="Accelerated" Gestures="Enabled" style={{ height: "100vh" }}>
+  <Canvas BackgroundColor="#212529" RenderingMode="Accelerated" Gestures="Enabled" style={{ height: "100dvh" }}>
     <SkiaShell Routes={ROUTES} Titles={TITLES}><RootPage /></SkiaShell>
   </Canvas>,
 );
