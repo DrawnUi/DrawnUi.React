@@ -1,4 +1,4 @@
-// skills/drawnui-react is a copy of skills/drawnui-react in the DrawnUi/skills hub, the one place the public
+// skills/drawnui-react is a copy of skills/drawnui-react in the DrawnUi/DrawnUi.Skills hub, the one place the public
 // DrawnUI skills are edited (DRAWNUI_SKILLS_REPO, default ../DrawnUi.Skills). This runs the hub's sync: it checks
 // every skill for internal markers and writes the hub's skills into their copies, this one included.
 import { execFileSync } from "node:child_process";
