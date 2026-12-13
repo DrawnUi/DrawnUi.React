@@ -111,6 +111,8 @@ createRoot(document.getElementById("root")!).render(
 - A stack packs its children along its axis: a child's `VerticalOptions="Center"` cannot centre it in a column's
   leftover space (nor `HorizontalOptions` in a row). Use `SkiaLayer` (absolute) when a child has to sit in the
   middle of a bigger box, which is also how a full-height drag handle keeps its icon centred.
+- A row aligns its children to the top (`VerticalOptions` Start is the default): a row mixing font sizes, or an
+  icon with text, needs `VerticalOptions="Center"` on each child, or the smaller one sits high.
 - Code-behind controls: `new MySprite()` then `host.AddSubView(x)` in `useEffect`, and on cleanup
   `host.RemoveSubView(x); x.Dispose()`. JSX children are disposed by the renderer when they unmount.
 - Games: subclass `DrawnGame` (engine class, DrawnUi.Gaming API): build sprites in the constructor, `StartLoop()`
