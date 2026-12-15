@@ -33,14 +33,14 @@ export function RootPage() {
   return (
     <SkiaScroll HorizontalOptions="Fill" VerticalOptions="Fill" Orientation="Vertical">
 
-      <SkiaStack Spacing={24} Padding={new Thickness(24, 24, 24, 40)} HorizontalOptions="Center" MaximumWidthRequest={820} UseCache="Image">
+      <SkiaStack Spacing={24} Padding={new Thickness(24, 24, 24, 40)} HorizontalOptions="Center" MaximumWidthRequest={820} UseCache="Operations">
         <SkiaSvg Source="images/drawnui.svg" WidthRequest={120} LockRatio={1} HorizontalOptions="Center" Margin={new Thickness(0, 16, 0, 0)} AccessibilityRole={Aria.RoleImg} AccessibilityLabel="DrawnUI logo" />
         <SkiaLabel Text="DrawnUI for React" FontSize={48} FontFamily="FontTextBold" TextColor={Colors.White} HorizontalOptions="Center" AccessibilityRole={Aria.RoleHeading} />
         <SkiaLabel Text="A UI rendering engine on top of CanvasKit: layouts, controls, gestures, effects and animations" FontSize={16} TextColor="#ADB5BD" HorizontalOptions="Center" HorizontalTextAlignment="Center" Margin={SUBTITLE_MARGIN} />
 
         {/* samples */}
         {/* two columns on wide screens, one on phones: cards in a SkiaMasonry, each column as tall as its cards */}
-        <SkiaMasonry Split={0} MinimumColumnWidth={MINIMUM_COLUMN_WIDTH} Spacing={GAP} HorizontalOptions="Fill" UseCache="ImageComposite">
+        <SkiaMasonry Split={0} MinimumColumnWidth={MINIMUM_COLUMN_WIDTH} Spacing={GAP} HorizontalOptions="Fill">
           {SAMPLES.map((s, i) => (
             <SkiaShape key={s.route} Type="Rectangle" CornerRadius={12} BackgroundColor="#2B3035" StrokeColor="#373B3E" StrokeWidth={1} HorizontalOptions="Fill" AnimationTapped="Ripple" HoverChanged={hoverCard} Tapped={(_, e) => { if ((e.Parameters.Event.Pointer?.Button ?? "Left") === "Left") void shell.GoToAsync(s.route); }}
               AccessibilityRole={Aria.RoleButton} AccessibilityLabel={s.title} AccessibilityHint={s.text}>

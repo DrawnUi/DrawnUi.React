@@ -1205,6 +1205,7 @@ export class SkiaControl {
     } else {
       const main = ctx.Context.Surface;
       if (!main) { this.cacheDirty = true; this.PaintLive(ctx); return; } // no surface to derive from (e.g. recording): draw live
+      this.WarnTextureLimit(w, h);
       const offscreen = main.makeSurface({ ...main.imageInfo(), width: CachedObject.Bucket(w), height: CachedObject.Bucket(h) });
       if (!offscreen) { this.cacheDirty = true; if (!this.RenderObjectPrevious) this.PaintLive(ctx); return; }
       const canvas = offscreen.getCanvas();
@@ -1225,7 +1226,16 @@ export class SkiaControl {
    * their old and new bounds — plus every sibling they overlap — are erased and just those children are painted
    * again. Anything else (own content, structure, size, scale) records fully.
    */
-  private CreateCompositeRenderingObject(ctx: DrawingContext, r: SKRect, w: number, h: number): void {
+/** Largest texture side many phone GPUs accept; a bigger cache can cost a whole frame to draw. */
+  static readonly GpuTextureLimit = 8192;
+  private warnedTextureLimit = false;
+  private WarnTextureLimit(w: number, h: number): void {
+    if (this.warnedTextureLimit || (w <= SkiaControl.GpuTextureLimit && h <= SkiaControl.GpuTextureLimit)) return;
+    this.warnedTextureLimit = true;
+    console.warn(`[Cache] ${this.constructor.name} ${this.Tag ?? ""} caches ${w}x${h} px, past the ${SkiaControl.GpuTextureLimit} px GPU texture limit of many phones, which can cost a whole frame to draw. For tall scroll content use UseCache="Operations".`);
+  }
+
+    private CreateCompositeRenderingObject(ctx: DrawingContext, r: SKRect, w: number, h: number): void {
     const CK = Super.CK;
     const main = ctx.Context.Surface;
     if (!main) { this.PaintContent(ctx); return; }
@@ -1235,6 +1245,7 @@ export class SkiaControl {
     // the kept surface belongs to the GPU context it was made on: after a context restore it is made again
     const sameGeometry = !!surface && !!prev && prev.Type === "ImageComposite" && prev.Scale === ctx.Scale && prev.Epoch === epoch
       && Math.round(prev.Bounds.Width) === w && Math.round(prev.Bounds.Height) === h;
+    if (!sameGeometry) this.WarnTextureLimit(w, h);
     if (!sameGeometry) { surface?.delete(); surface = main.makeSurface({ ...main.imageInfo(), width: w, height: h }) ?? undefined; this.compositeSurface = surface; }
     if (!surface) { this.PaintContent(ctx); return; }
     const canvas = surface.getCanvas();
