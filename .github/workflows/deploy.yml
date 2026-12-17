@@ -20,10 +20,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsc --noEmit
-      - name: Build samples/demo (hosted at the domain root)
+      - name: Build samples/demo (hosted at the domain root) + SEO Pre-render (a page per screen, sitemap)
         run: npx vite build samples/demo
         env:
           BASE_PATH: /
+          DRAWNUI_PRERENDER: dist/demo
+          DRAWNUI_SITE_URL: https://helloreact.drawnui.net/
       - name: Site extras (public skills + llms-full.txt)
         run: node dev/site-extras.mjs dist/demo
       - name: Deploy to Cloudflare Pages (helloreact.drawnui.net)

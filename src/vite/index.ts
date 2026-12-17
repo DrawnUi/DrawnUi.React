@@ -2,8 +2,10 @@
  * Vite helpers for DrawnUi.React apps: `import { drawnUiStatic, drawnUiAssetStamps } from "drawnui-react/vite"`.
  * Build-time only; the runtime bundle never imports this module and the frame loop knows nothing about it.
  */
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Plugin, ResolvedConfig } from "vite";
 
@@ -37,6 +39,59 @@ export function drawnUiAssetStamps(): Plugin {
     },
   };
 }
+
+/**
+ * SEO Pre-render after `vite build` (`drawnui-react/prerender`): when DRAWNUI_PRERENDER names the built folder, the
+ * entry module (your app's startup plus `RunPrerenderIfRequested(title, content)`, no DOM code) is bundled for Node and
+ * run once: it writes a page per exported SkiaShell route, the sitemap and robots.txt into that folder. Without the
+ * variable the build is left alone. In Node, the app's own files (fonts, images, Lottie) are read from the built
+ * folder; remote files arrive empty.
+ * Usage: `plugins: [react(), drawnUiPrerender("src/prerender.tsx")]`, then
+ * `DRAWNUI_PRERENDER=dist DRAWNUI_SITE_URL=https://example.com/ npx vite build`.
+ */
+export function drawnUiPrerender(entry: string): Plugin {
+  let config: ResolvedConfig;
+  return {
+    name: "drawnui-prerender",
+    apply: "build",
+    configResolved(c) { config = c; },
+    async closeBundle() {
+      const out = process.env.DRAWNUI_PRERENDER;
+      if (!out) return;
+      const { build } = await import("esbuild");
+      const file = join(tmpdir(), `drawnui-prerender-${process.pid}.mjs`);
+      const folder = resolve(out);
+      await build({
+        stdin: { contents: `import ${JSON.stringify(resolve(config.root, entry))};\nprocess.exit(process.exitCode ?? 0);`, resolveDir: config.root, loader: "js" },
+        // the app's own Vite aliases (exact names)
+        alias: Object.fromEntries(config.resolve.alias.filter((a) => typeof a.find === "string").map((a) => [a.find as string, a.replacement])),
+        // the entry runs for its effects, also in a package marked "sideEffects": false
+        ignoreAnnotations: true,
+        outfile: file, bundle: true, platform: "node", format: "esm", target: "node20", jsx: "automatic", logLevel: "warning",
+        define: { "import.meta.env": JSON.stringify({ DEV: false, PROD: true, MODE: config.mode, BASE_URL: config.base }) },
+        // CommonJS parts of the bundle (CanvasKit) need require; the browser globals the engine reads
+        banner: { js: `import { createRequire as __cr } from "node:module"; import { fileURLToPath as __fp } from "node:url"; const require = __cr(import.meta.url), __filename = __fp(import.meta.url), __dirname = __filename.replace(/[\\\\/][^\\\\/]*$/, ""); globalThis.window ??= globalThis; ${PRERENDER_FETCH}` },
+        plugins: [{
+          name: "drawnui-url-imports",
+          // "file?url" (Vite): the file's own path, which CanvasKit's Node build reads directly
+          setup(b) { b.onResolve({ filter: /\?url$/ }, async (a) => { const r = await b.resolve(a.path.slice(0, -4), { kind: a.kind, resolveDir: a.resolveDir }); return { path: r.path, namespace: "drawnui-url" }; });
+            b.onLoad({ filter: /.*/, namespace: "drawnui-url" }, (a) => ({ contents: `export default ${JSON.stringify(a.path)}`, loader: "js" })); },
+        }],
+      });
+      try {
+        execFileSync(process.execPath, [file], { stdio: "inherit", env: { ...process.env, DRAWNUI_PRERENDER: folder } });
+      } catch {
+        throw new Error("drawnui prerender failed (see the error above)");
+      }
+    },
+  };
+}
+
+/** In the Node run: the app's relative fetches read the built folder (query stripped), remote ones answer 404. */
+const PRERENDER_FETCH = `{ const fs = await import("node:fs"), path = await import("node:path"); globalThis.fetch = async (u) => {
+  const url = String(u?.url ?? u); if (/^[a-z]+:/i.test(url)) return new Response(null, { status: 404 });
+  try { return new Response(fs.readFileSync(path.join(process.env.DRAWNUI_PRERENDER, decodeURIComponent(url.split(/[?#]/)[0]).replace(/^\\.?\\//, "")))); }
+  catch { return new Response(null, { status: 404 }); } }; }`;
 
 export interface DrawnUiStaticOptions {
   /**

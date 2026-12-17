@@ -403,10 +403,60 @@ the control's `ContextMenu` with the selection kept (`canvas.SelectedText`, `Cop
 `ClearTextSelection()`). The label takes the mouse press for this, so keep it off on labels inside gesture-driven
 controls. The overlay stays for screen readers and the keyboard only: nothing in it is ever selected in the DOM.
 
+## Search engines: SEO Pre-render (a page per screen)
+
+The SEO Pre-render draws the app headless in Node (CanvasKit, no browser) once per `SkiaShell` route and writes each
+screen's accessibility text as its own HTML page in the built site, with title, description, canonical address, link
+preview tags, links to every page, a sitemap and robots.txt. Same output and rules as DrawnUI for .NET and DrawnUI for
+Rust. The browser opens the page's screen and removes the static copy at the first live accessibility snapshot, so the
+running app pays nothing for it.
+
+```tsx
+// app.tsx: startup and what goes inside <Canvas>, shared by main.tsx and prerender.tsx
+<SkiaShell Routes={ROUTES} Titles={TITLES} PageMeta={{
+  "": { Title: "Canvas UI demo" },                                  // home (optional; default: the page's own title)
+  pong: { Address: "react-pong-game", Title: "Pong game in React", // folder and search title
+          Image: "og/pong.jpg", ImageAlt: "Pong on a canvas", Description: "Pong drawn with Skia" },
+  item: { Export: false },                                         // needs arguments: no page
+}}>
+```
+
+```tsx
+// prerender.tsx: no DOM code, runs in Node
+import { RunPrerenderIfRequested } from "drawnui-react/prerender";
+import { AppContent, Startup } from "./app";
+await Startup();
+await RunPrerenderIfRequested("My app", () => <AppContent />);
+```
+
+```ts
+// vite.config.ts
+import { drawnUiPrerender } from "drawnui-react/vite";
+export default defineConfig({ plugins: [react(), drawnUiPrerender("prerender.tsx")] });
+```
+
+Build with `DRAWNUI_PRERENDER=dist DRAWNUI_SITE_URL=https://example.com/ npx vite build`. Without `DRAWNUI_PRERENDER` the
+build is unchanged. Each page is `<address>/index.html` (default address: the nav title, e.g. "Tooltips & Menus" gives
+`tooltips-menus`), every link is relative to the app's folder (`./`, `address/`), so a site under `/app/` works as at a
+domain root. The app's own files (fonts, images) are read from the built folder during the run.
+
+Rules worth knowing:
+- Problems stop the run before anything is written, with exit code 1 and the route and a fix in the message: an empty
+  or duplicate address, a folder or sitemap-pages.xml the pre-render did not make, a route that does not open within
+  300 frames, a template without `<head>` / `<body>`, more than one title, description, canonical or base.
+- The site's own robots.txt and sitemap.xml stay: the pages go to sitemap-pages.xml and the run prints the robots lines
+  to add. Pages an earlier run wrote for routes that are gone are removed; other files never.
+- In the browser, a screen with a page shows its clean address (`/react-pong-game/`), reloads and shares with its own
+  title and picture; other screens use `#/route`, and old `#/route` links still open.
+- Code that touches `document` or `window` runs only in the browser: guard it (`typeof document !== "undefined"`) in
+  components the pre-render draws.
+- Pages hold what the screen shows after opening without arguments: rows of a virtual list that are drawn, text that
+  is an accessibility label, data that arrives within the frames drawn.
+
 ## Crawlers and AI agents: static HTML from the accessibility tree
 
-A drawn app serves `<div id="root"></div>`; a crawler that does not run JavaScript sees nothing. The
-`drawnUiStatic` Vite plugin fixes that at build time, from the app itself:
+For a single-page app without a shell, the `drawnUiStatic` Vite plugin writes the accessibility text of the root page
+(and the pages its buttons open) into `dist/index.html` at build time, from the app itself:
 
 ```ts
 // vite.config.ts

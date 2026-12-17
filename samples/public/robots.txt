@@ -1,4 +1,7 @@
 User-agent: *
 Allow: /
+# crawlers read the pre-rendered pages; the app's wasm only slows their renderer down
+Disallow: /*.wasm
 
 Sitemap: https://helloreact.drawnui.net/sitemap.xml
+Sitemap: https://helloreact.drawnui.net/sitemap-pages.xml

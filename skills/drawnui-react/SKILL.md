@@ -455,6 +455,16 @@ createRoot(document.getElementById("root")!).render(
   engine loader (images, sprites, fonts, SVG, GIF, Lottie, shaders) fetches through `Super.ResolveAssetUrl`, which
   adds `?v=<hash>`, so browsers and CDNs can cache those files for long without serving an old copy after a change.
   Bundled files already have hashed names. Replace `Super.ResolveAssetUrl` to map sources yourself (a CDN prefix).
+- SEO Pre-render, a page per screen (next release): `SkiaShell` `PageMeta={{ "": {...}, route: { Address, Title,
+  Description, Image, ImageAlt, Export } }}` (all optional; Address default from the nav title, `Export: false` for
+  routes that need arguments). Put startup and the content inside `<Canvas>` in a module without DOM code
+  (`app.tsx`), then `prerender.tsx`: `await Startup(); await RunPrerenderIfRequested("My app", () => <AppContent />)`
+  from `drawnui-react/prerender`, and `drawnUiPrerender("prerender.tsx")` from `drawnui-react/vite` in `plugins`.
+  `DRAWNUI_PRERENDER=dist DRAWNUI_SITE_URL=https://example.com/ npx vite build` draws every exported route headless in
+  Node and writes `<address>/index.html` (title, description, canonical, link previews, links), sitemap and robots;
+  same pages as DrawnUI for .NET and Rust. Problems stop it before writing (exit 1, route + fix named). The browser
+  shows pre-rendered screens at their clean address (`/pong-game/`), old `#/route` links open. Guard `document` /
+  `window` in components it draws (`typeof document !== "undefined"`). Link preview pictures: JPG, 1200x630.
 - Crawlers / AI agents: `import { drawnUiStatic } from "drawnui-react/vite"`, `plugins: [react(), drawnUiStatic()]`
   (needs `playwright-core` + a Chrome at build). After `vite build` it boots the built app headlessly, reads the
   accessibility tree of the root page and of each page a root button opens, and writes visible semantic HTML

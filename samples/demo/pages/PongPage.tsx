@@ -30,9 +30,11 @@ export function PongPage() {
     // a hidden tab gets no frames: pause, and Resume() restarts the frame clock, else the first frame back
     // carries the whole hidden time as its delta (what MAUI apps do from OnSleep / OnResume)
     const onVisibility = () => { if (document.hidden) game.Pause(); else game.Resume(); };
-    document.addEventListener("visibilitychange", onVisibility);
+    // no document when the SEO Pre-render draws the page headless
+    const page = typeof document === "undefined" ? undefined : document;
+    page?.addEventListener("visibilitychange", onVisibility);
     return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
+      page?.removeEventListener("visibilitychange", onVisibility);
       layer.RemoveSubView(field);
       field.Dispose();
     };

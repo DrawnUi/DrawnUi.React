@@ -2,13 +2,15 @@ import { createContext, forwardRef, useContext, useImperativeHandle, useLayoutEf
 import type { Thickness } from "../core/Types";
 import type { SkiaControl } from "../core/SkiaControl";
 import type { SkiaLayout } from "../controls/SkiaLayout";
-import { SkiaShell as SkiaShellControl, SplitRoute, type ModalOptions, type PopupOptions, type ShellArguments, type ShellContent, type ShellContentHost, type ShellNavBarInfo, type ShellRouteFactory, type ShellTab, type ShellTabBarInfo, type SkiaShellNavigatedArgs, type SkiaShellNavigatingArgs } from "../controls/SkiaShell";
+import { SkiaShell as SkiaShellControl, SplitRoute, type ModalOptions, type PageMeta, type PopupOptions, type ShellArguments, type ShellContent, type ShellContentHost, type ShellNavBarInfo, type ShellRouteFactory, type ShellTab, type ShellTabBarInfo, type SkiaShellNavigatedArgs, type SkiaShellNavigatingArgs } from "../controls/SkiaShell";
 import { Registry, createDrawnPortal, type DrawnContainer } from "./reconciler";
 
 // the shell itself lives in the engine ("drawnui-react/core" SkiaShell); these are its types and helpers
 export { BuildRoute, ShellDefaults, SplitRoute, type ModalOptions, type NavigationSource, type PopupOptions, type ShellArguments, type ShellNavBarInfo, type ShellTab, type ShellTabBarInfo, type SkiaShellNavigatedArgs, type SkiaShellNavigatingArgs } from "../controls/SkiaShell";
 
 /** Route name -> page factory receiving the navigation arguments. Pages are plain JSX, rendered inside the shell when navigated to. */
+const NO_PAGE_META: Record<string, PageMeta> = {};
+
 export type ShellRoutes = Record<string, (args: ShellArguments) => ReactNode>;
 
 /** Navigation API, same verbs as DrawnUi SkiaShell. */
@@ -60,6 +62,8 @@ export interface SkiaShellProps {
   NavBarColor?: string;
   /** Title shown in the nav bar; defaults to the route name. */
   Titles?: Record<string, string>;
+  /** Pre-render page data by route ("" = the home page): address, title, description, picture (`drawnui-react/prerender`). */
+  PageMeta?: Record<string, PageMeta>;
   /** Page push/pop slide duration in ms (C# SkiaViewSwitcher.PagesAnimationSpeed). */
   PagesAnimationSpeed?: number;
   /** Opaque background of pushed pages (they slide over the page below). */
@@ -201,7 +205,7 @@ const ShellHostTag = "SkiaShellHost" as unknown as FC<Record<string, unknown>>;
  * C# GoBack (popup, then modal, then page). Navigation via ref or useShell().
  */
 export const SkiaShell = forwardRef<ShellNavigation, SkiaShellProps>(function SkiaShell(
-  { Routes, children, NavBarHeight = 56, NavBarColor = "#212529", Titles, PagesAnimationSpeed = 200, PageBackgroundColor = "#212529", Tabs, TabBarHeight = 56, TabBarColor = "#212529", UseBrowserHistory = true, AnimateTabs = false, TabsAnimationSpeed = 150, Navigating, Navigated, RouteChanged, Insets, ShowNavBar = true, NavBarTemplate, ShowTabBar = true, TabBarTemplate, TabSelected, BackText = "‹  Back", HomeText = "Home" }, ref,
+  { Routes, children, NavBarHeight = 56, NavBarColor = "#212529", Titles, PagesAnimationSpeed = 200, PageBackgroundColor = "#212529", Tabs, TabBarHeight = 56, TabBarColor = "#212529", UseBrowserHistory = true, PageMeta = NO_PAGE_META, AnimateTabs = false, TabsAnimationSpeed = 150, Navigating, Navigated, RouteChanged, Insets, ShowNavBar = true, NavBarTemplate, ShowTabBar = true, TabBarTemplate, TabSelected, BackText = "‹  Back", HomeText = "Home" }, ref,
 ) {
   const hasTabs = !!Tabs && Tabs.length > 0;
   const [, rerender] = useReducer((x: number) => x + 1, 0);
@@ -265,7 +269,7 @@ export const SkiaShell = forwardRef<ShellNavigation, SkiaShellProps>(function Sk
   const portal = (h: PortalHost) => createDrawnPortal(<>{h.render()}<Committed host={h} /></>, h, h.key);
   return (
     <ShellContext.Provider value={nav}>
-      <ShellHostTag Bridge={bridge} VerticalOptions="Fill" Routes={engineRoutes} Titles={Titles} NavBarHeight={NavBarHeight} NavBarColor={NavBarColor}
+      <ShellHostTag Bridge={bridge} VerticalOptions="Fill" Routes={engineRoutes} Titles={Titles} PageMeta={PageMeta} NavBarHeight={NavBarHeight} NavBarColor={NavBarColor}
         PagesAnimationSpeed={PagesAnimationSpeed} PageBackgroundColor={PageBackgroundColor} TabBarHeight={TabBarHeight} TabBarColor={TabBarColor}
         UseBrowserHistory={UseBrowserHistory} AnimateTabs={AnimateTabs} TabsAnimationSpeed={TabsAnimationSpeed} Navigating={Navigating} Navigated={Navigated}
         RouteChanged={RouteChanged} Insets={Insets} ShowNavBar={ShowNavBar} NavBarTemplate={engineNavBar} ShowTabBar={ShowTabBar} TabBarTemplate={engineTabBar} BackText={BackText} HomeText={HomeText}

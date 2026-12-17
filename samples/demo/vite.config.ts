@@ -1,7 +1,7 @@
 import { defineSample } from "../vite.shared";
-import { drawnUiStatic } from "../../src/vite"; // consumers: import { drawnUiStatic } from "drawnui-react/vite"
+import { drawnUiPrerender } from "../../src/vite"; // consumers: import { drawnUiPrerender } from "drawnui-react/vite"
 
 const config = defineSample(import.meta.url);
-// crawlable HTML generated from the app's own accessibility tree after the build (see src/vite/index.ts)
-config.plugins!.push(drawnUiStatic());
+// SEO Pre-render: with DRAWNUI_PRERENDER=<built folder> the build also writes a page per screen (prerender.tsx)
+config.plugins!.push(drawnUiPrerender("prerender.tsx"));
 export default config;

@@ -73,6 +73,25 @@ export interface ShellNavBarInfo {
 /** What an app-built tab bar shows (SkiaShell.TabBarTemplate, C# ShellTabBarInfo). */
 export interface ShellTabBarInfo { Tabs: readonly ShellTab[]; SelectedTab: number }
 
+/**
+ * What a pre-rendered web page tells search engines and link previews (SkiaShell.PageMeta, `drawnui-react/prerender`).
+ * Every part is optional; an empty one takes its default.
+ */
+export interface PageMeta {
+  /** The page's folder; default: made from the nav bar title ("Tooltips & Menus": `tooltips-menus`). */
+  Address?: string;
+  /** The page title; default: the nav bar title. The app's name follows it ("Pong - My app"). */
+  Title?: string;
+  /** The meta description; default: the page's first text longer than 40 characters. */
+  Description?: string;
+  /** The link preview picture (og:image), absolute or relative to the site; default: the web page's own. */
+  Image?: string;
+  /** The picture's text for screen readers (og:image:alt, twitter:image:alt); default: the title. */
+  ImageAlt?: string;
+  /** False: no page, link or sitemap entry for this route (routes that need arguments, private or transient screens). */
+  Export?: boolean;
+}
+
 /** C# SkiaShell static defaults (mutable). */
 export const ShellDefaults = {
   ToastBackgroundColor: "#CC000000",
@@ -121,6 +140,35 @@ const IsContentHost = (c: ShellContent): c is ShellContentHost => typeof (c as S
 const TabsEasing = new Easing((x) => (x - 1) * (x - 1) * ((0.55 + 1) * (x - 1) + 0.55) + 1);
 
 const HISTORY_KEY = "drawnui-shell";
+
+/**
+ * Pages written by the pre-render (`drawnui-react/prerender`): the route -> folder map (#dui-pages) and the app's
+ * folder (where "./" leads from the page's base). Read once; `folder` is empty when the page has no such map.
+ */
+let prerendered: { pageOf: Record<string, string>; routeOf: Record<string, string>; folder: string } | undefined;
+function Prerendered(): NonNullable<typeof prerendered> {
+  if (prerendered) return prerendered;
+  let pageOf: Record<string, string> = {};
+  if (typeof document !== "undefined") try { pageOf = JSON.parse(document.getElementById("dui-pages")?.textContent || "{}"); } catch { /* not a map */ }
+  const routeOf = Object.fromEntries(Object.entries(pageOf).map(([route, slug]) => [slug, route]));
+  const folder = Object.keys(pageOf).length ? new URL("./", document.baseURI).href : "";
+  return (prerendered = { pageOf, routeOf, folder });
+}
+
+/** The route the address names: its hash, else a pre-rendered page's clean folder, else the page's dui-route meta. */
+function LocationHash(): string {
+  if (window.location.hash) return window.location.hash;
+  if (typeof document === "undefined") return "";
+  const { routeOf } = Prerendered();
+  const folder = new URL("./", document.baseURI).href;
+  const here = window.location.origin + window.location.pathname;
+  if (!here.startsWith(folder)) return "";
+  const slug = here.slice(folder.length).replace(/(^|\/)index\.html$/, "").replace(/\/$/, "");
+  if (Object.hasOwn(routeOf, slug)) return "#/" + encodeURIComponent(routeOf[slug]);
+  // a page the map does not know (an older build) still names its route
+  const named = slug && document.querySelector('meta[name="dui-route"]')?.getAttribute("content");
+  return named ? "#/" + encodeURIComponent(named) : "";
+}
 type HistoryKind = "page" | "popup" | "modal";
 
 interface PageEntry {
@@ -240,6 +288,9 @@ export class SkiaShell extends SkiaLayer {
   BackText = "‹  Back";
   /** The built-in nav bar's Home caption. Read when a page is pushed (C# HomeText). */
   HomeText = "Home";
+
+  /** Pre-render page data by route ("" = the home page), see PageMeta. */
+  PageMeta: Record<string, PageMeta> = {};
 
   private titles?: Record<string, string>;
   /** Title shown in the nav bar per route name; defaults to the route name. */
@@ -602,8 +653,16 @@ export class SkiaShell extends SkiaLayer {
   private history: HistoryKind[] = [];
   private onPop?: () => void;
   private get HistoryOn(): boolean { return this.useBrowserHistory && typeof window !== "undefined"; }
+  /**
+   * The address of a stack. On a pre-rendered site (`drawnui-react/prerender`) a route with a page of its own gets its
+   * clean address ("<app>/pong/"), the root the app's folder, others "<app>/#/route"; elsewhere "#/route".
+   */
   private HashFor(routes: readonly string[]): string {
-    return routes.length ? "#/" + routes.map(encodeURIComponent).join("/") : window.location.pathname + window.location.search;
+    const { pageOf, folder } = Prerendered();
+    if (!folder) return routes.length ? "#/" + routes.map(encodeURIComponent).join("/") : window.location.pathname + window.location.search;
+    if (!routes.length) return folder + window.location.search;
+    if (routes.length === 1 && Object.hasOwn(pageOf, routes[0])) return folder + pageOf[routes[0]] + "/";
+    return folder + "#/" + routes.map(encodeURIComponent).join("/");
   }
   private PushHistory(kind: HistoryKind, routes: readonly string[]): void {
     if (!this.HistoryOn) return;
@@ -617,7 +676,7 @@ export class SkiaShell extends SkiaLayer {
     return true;
   }
   private ParseHash(): string[] {
-    return window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent).filter((r) => !!this.Routes[SplitRoute(r).name]);
+    return LocationHash().replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent).filter((r) => !!this.Routes[SplitRoute(r).name]);
   }
 
   /**

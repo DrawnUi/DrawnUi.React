@@ -286,6 +286,8 @@ function valueAttributes(n: AccessibilityNode) {
 
 function AccessibilityOverlay({ view }: { view: CanvasView }) {
   const [nodes, setNodes] = useState<AccessibilityNode[]>(() => view.AccessibilityManager.Snapshot);
+  // the pre-rendered copy of the page (drawnui-react/prerender) is for crawlers until the live overlay has nodes
+  useEffect(() => { if (nodes.length) document.getElementById("dui-static")?.remove(); }, [nodes.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   // keyboard focus moved by the manager (arrow keys in a group): focus that node's element once it is rendered
   const [focusRequest, setFocusRequest] = useState<{ id: number } | undefined>();
   // the Tab stop of a group moves with keyboard focus: re-render on focus

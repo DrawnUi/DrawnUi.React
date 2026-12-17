@@ -15,6 +15,7 @@
     "paths": {
       "drawnui-react": ["src/react/index.tsx"],
       "drawnui-react/core": ["src/index.ts"],
+      "drawnui-react/prerender": ["src/prerender/index.ts"],
       "drawnui-react-add3d": ["add3d/src/react.tsx"],
       "drawnui-react-add3d/core": ["add3d/src/index.ts"]
     }

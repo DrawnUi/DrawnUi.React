@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Only real URLs are listed. The demo keeps its pages in the URL hash (#/images, #/shell/shapes...),
-  and crawlers strip fragments, so every page is the same document: https://helloreact.drawnui.net/
+  The site's files for AI agents. The screens' own pages (one folder per screen) are listed in sitemap-pages.xml,
+  written by the SEO Pre-render at build time.
 -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>

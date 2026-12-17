@@ -18,7 +18,7 @@
       property="og:description"
       content="React canvas UI demo: Skia-drawn controls on CanvasKit, composed in JSX. Lists, text, shapes, shell, shaders and games, running in your browser."
     />
-    <!-- the build (dev/site-extras.mjs) copies .github/images/banner.png to og-banner.<content hash>.png and puts that name here -->
+    <!-- the build (dev/site-extras.mjs) makes .github/images/banner.png a JPG, og-banner.<content hash>.jpg, and puts that name here (every page) -->
     <meta property="og:image" content="https://helloreact.drawnui.net/og-banner.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="600" />
@@ -34,16 +34,14 @@
     <!-- page background = canvas background, so nothing white shows while CanvasKit + fonts load -->
     <style>
       html, body { margin: 0; height: 100%; background: #212529; }
-      /* the crawlable block below the app gives the page a scrollbar until the first frame removes it: keep the gutter
-         so the canvas has the same width before and after boot */
+      /* the pre-rendered copy of the page (SEO Pre-render, #dui-static) can give the page a scrollbar until the live
+         accessibility overlay removes it: keep the gutter so the canvas has the same width before and after */
       html { scrollbar-gutter: stable; }
-      /* .app is the viewport, the canvas fills it. The crawlable block that drawnUiStatic generates at the marker
-         after .app sits below the fold until the app's first frame removes it. */
+      /* .app is the viewport, the canvas fills it */
       .app { height: 100%; display: flex; flex-direction: column; }
       #root { flex: 1; min-height: 0; }
-      /* the crawlable block drawnUiStatic generates after .app (below the fold, removed at the app's first frame) inherits these */
+      /* the pre-rendered copy (behind the canvas, readable when the app cannot start) */
       body { color: #adb5bd; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-      .drawnui-static h1, .drawnui-static h2, .drawnui-static li b { color: #fff; }
     </style>
   </head>
   <body>
@@ -51,7 +49,6 @@
     <div id="root"></div>
     </div>
     <noscript><p>DrawnUI for React: canvas UI drawn with Skia. Guide: <a href="https://drawnui.net/articles/react/">drawnui.net/articles/react</a>, source: <a href="https://github.com/DrawnUi/DrawnUi.React">github.com/DrawnUi/DrawnUi.React</a></p></noscript>
-    <!-- drawnui-static -->
     <script type="module" src="./main.tsx"></script>
   </body>
 </html>

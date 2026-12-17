@@ -1,0 +1,56 @@
+// SEO Pre-render in the browser (drawnui-react/prerender), checked in Playwright's Chromium and WebKit against a
+// pre-rendered build served by `vite preview` (`node dev/check-prerender-browser.mjs [base url]`, default
+// http://localhost:4173; build with DRAWNUI_PRERENDER=dist/demo first). A screen's clean address opens that screen,
+// drops the static copy once the live overlay exists, survives reload; Back reaches the catalog at "/", Forward returns
+// to the clean address; an old #/route link opens its screen and gets the clean address; a screen opened from the
+// catalog writes its clean address.
+import { createRequire } from "node:module";
+const { chromium, webkit } = createRequire(import.meta.url)("playwright-core");
+const base = (process.argv[2] ?? "http://localhost:4173").replace(/\/$/, "");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (name, ok, detail = "") => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? ` (${JSON.stringify(detail)})` : ""}`); };
+
+for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
+  const browser = await type.launch();
+  const page = await (await browser.newContext({ viewport: { width: 1000, height: 760 } })).newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e).slice(0, 160)));
+  const headings = () => page.evaluate(() => [...document.querySelectorAll('.drawnui-a11y-node[role="heading"]')].map((n) => n.getAttribute("aria-label") ?? n.textContent));
+  /** Polls up to 30 s (a cold CanvasKit start) for a heading in the live overlay. */
+  const shows = async (title) => { for (let i = 0; i < 300; i++) { if ((await headings()).includes(title)) return true; await sleep(100); } return false; };
+  const path = () => page.evaluate(() => location.pathname + location.hash);
+  const staticCopy = () => page.evaluate(() => !!document.getElementById("dui-static"));
+  try {
+    const raw = await (await page.request.get(`${base}/react-pong-game/`)).text();
+    check(`${name}: the clean address serves the pre-rendered Pong page`, raw.includes("<h1>Pong</h1>") && raw.includes("<title>Pong game in React - DrawnUI for React</title>"));
+    await page.goto(`${base}/react-pong-game/`);
+    check(`${name}: deep link opens Pong`, await shows("Pong"), await headings());
+    await sleep(800);
+    check(`${name}: static copy removed once the overlay has nodes`, !(await staticCopy()));
+    check(`${name}: deep link keeps its clean address`, (await path()) === "/react-pong-game/", await path());
+    await page.reload();
+    check(`${name}: reload stays on Pong`, (await shows("Pong")) && (await path()) === "/react-pong-game/", await path());
+    await sleep(800);
+    await page.goBack(); await sleep(1200);
+    check(`${name}: Back reaches the catalog at /`, (await path()) === "/" && !(await headings()).includes("Pong"), [await path(), await headings()]);
+    await page.goForward();
+    check(`${name}: Forward returns to Pong at its clean address`, (await shows("Pong")) && (await path()) === "/react-pong-game/", await path());
+    await page.goto(`${base}/#/pong`);
+    check(`${name}: an old #/pong link opens Pong`, await shows("Pong"), await headings());
+    await sleep(500);
+    check(`${name}: and gets the clean address`, (await path()) === "/react-pong-game/", await path());
+    await page.goBack(); await sleep(1200);
+    check(`${name}: Back from it reaches the catalog`, (await path()) === "/", await path());
+    // a screen opened from the catalog (its card, through the overlay) writes its clean address
+    await sleep(800);
+    const opened = await page.evaluate(() => { const el = [...document.querySelectorAll(".drawnui-a11y-node")].find((n) => (n.getAttribute("aria-label") ?? "").startsWith("Shapes")); el?.click(); return !!el; });
+    check(`${name}: catalog card Shapes found`, opened);
+    check(`${name}: opening Shapes writes /react-canvas-shapes/`, (await shows("Shapes")) && (await path()) === "/react-canvas-shapes/", await path());
+    check(`${name}: no page errors`, errors.length === 0, errors);
+  } finally {
+    await browser.close();
+  }
+}
+console.log(failures ? `FAIL: ${failures} checks` : "OK: pre-rendered pages open, reload, go Back and Forward with their clean addresses");
+process.exit(failures ? 1 : 0);
