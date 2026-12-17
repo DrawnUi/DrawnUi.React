@@ -22,19 +22,20 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
   /** Polls up to 30 s (a cold CanvasKit start) for a heading in the live overlay. */
   const shows = async (title) => { for (let i = 0; i < 300; i++) { if ((await headings()).includes(title)) return true; await sleep(100); } return false; };
   const path = () => page.evaluate(() => location.pathname + location.hash);
+  /** Polls up to `ms` for `ok()`: a live site starts and animates slower than a local build. */
+  const until = async (ok, ms = 10000) => { for (let t = 0; t < ms; t += 100) { if (await ok()) return true; await sleep(100); } return false; };
   const staticCopy = () => page.evaluate(() => !!document.getElementById("dui-static"));
   try {
     const raw = await (await page.request.get(`${base}/react-pong-game/`)).text();
     check(`${name}: the clean address serves the pre-rendered Pong page`, raw.includes("<h1>Pong</h1>") && raw.includes("<title>Pong game in React - DrawnUI for React</title>"));
     await page.goto(`${base}/react-pong-game/`);
     check(`${name}: deep link opens Pong`, await shows("Pong"), await headings());
-    await sleep(800);
-    check(`${name}: static copy removed once the overlay has nodes`, !(await staticCopy()));
+    check(`${name}: static copy removed once the overlay has nodes`, await until(async () => !(await staticCopy())));
     check(`${name}: deep link keeps its clean address`, (await path()) === `${P}react-pong-game/`, await path());
     await page.reload();
     check(`${name}: reload stays on Pong`, (await shows("Pong")) && (await path()) === `${P}react-pong-game/`, await path());
     await sleep(800);
-    await page.goBack(); await sleep(1200);
+    await page.goBack(); await until(async () => !(await headings()).includes("Pong"));
     check(`${name}: Back reaches the catalog at /`, (await path()) === P && !(await headings()).includes("Pong"), [await path(), await headings()]);
     await page.goForward();
     check(`${name}: Forward returns to Pong at its clean address`, (await shows("Pong")) && (await path()) === `${P}react-pong-game/`, await path());
@@ -53,7 +54,7 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
     await page.goto(`${base}/react-pong-game/`);
     await shows("Pong"); await sleep(800);
     await page.evaluate(() => [...document.querySelectorAll(".drawnui-a11y-node")].find((n) => n.getAttribute("aria-label") === "Home")?.click());
-    await sleep(1200);
+    await until(async () => (await headings()).includes("DrawnUI for React") && !(await headings()).includes("Pong"));
     check(`${name}: Home from Pong goes to the app's folder`, (await path()) === P, await path());
     await page.evaluate(() => [...document.querySelectorAll(".drawnui-a11y-node")].find((n) => (n.getAttribute("aria-label") ?? "").startsWith("Shapes"))?.click());
     check(`${name}: then Shapes opens at ${P}react-canvas-shapes/`, (await shows("Shapes")) && (await path()) === `${P}react-canvas-shapes/`, await path());
