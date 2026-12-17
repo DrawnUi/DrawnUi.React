@@ -95,6 +95,9 @@ const FPS_MARGIN = new Thickness(0, 0, 4, 24);
 const UNDER_MENU = new Thickness(0, 40, 0, 0);
 
 /** The web pages search engines read (SEO Pre-render): address and search title per page, as HelloRust and HelloBlazor. */
+/** The app's title: the tab title of every screen ends with it, and the pre-render writes it. */
+export const APP_TITLE = "DrawnUI for React";
+
 const PAGE_META: Record<string, PageMeta> = Object.fromEntries(([
   ["cells", "react-virtual-list", "Virtual list with recycled cells in React"],
   ["uneven", "react-list-variable-height", "List with variable row heights in React"],
@@ -129,7 +132,7 @@ export function AppContent({ view }: { view: CanvasView | null }) {
     <CanvasViewContext.Provider value={view}>
       <SkiaLayer VerticalOptions="Fill">
         <SkiaLayer VerticalOptions="Fill" Margin={UNDER_MENU}>
-          <SkiaShell ref={shell} Routes={ROUTES} Titles={TITLES} PageMeta={PAGE_META} RouteChanged={(r) => AppMenuEvents.RouteChanged(r)} Navigated={() => AppMenuEvents.Navigated()}>
+          <SkiaShell ref={shell} Routes={ROUTES} Titles={TITLES} PageMeta={PAGE_META} AppTitle={APP_TITLE} RouteChanged={(r) => AppMenuEvents.RouteChanged(r)} Navigated={() => AppMenuEvents.Navigated()}>
             <RootPage />
             <DemoContextMenu />
           </SkiaShell>

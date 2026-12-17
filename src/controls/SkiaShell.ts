@@ -158,6 +158,19 @@ function Prerendered(): NonNullable<typeof prerendered> {
 // read at load, before any history entry moves the address
 if (typeof document !== "undefined") Prerendered();
 
+/**
+ * The tab title of a screen, the same in the pre-rendered page and in the running app: "page title - app title", the
+ * page title being its PageMeta Title, else its nav title, else the route. Undefined for the home screen without a
+ * PageMeta Title: it keeps the site's own title (C# SkiaShell.PageTitle).
+ */
+export function ShellPageTitle(route: string, meta: PageMeta | undefined, navTitle: string | undefined, appTitle: string): string | undefined {
+  if (!route) return meta?.Title ? `${meta.Title} - ${appTitle}` : undefined;
+  return `${meta?.Title || navTitle || route} - ${appTitle}`;
+}
+
+/** The site's own home title: known only when the app was opened on its home page. */
+const siteHomeTitle = typeof document === "undefined" || window.location.hash.length > 1 || document.querySelector('meta[name="dui-route"]') ? undefined : document.title;
+
 /** The route the address names: its hash, else a pre-rendered page's clean folder, else the page's dui-route meta. */
 function LocationHash(): string {
   if (window.location.hash) return window.location.hash;
@@ -293,6 +306,14 @@ export class SkiaShell extends SkiaLayer {
 
   /** Pre-render page data by route ("" = the home page), see PageMeta. */
   PageMeta: Record<string, PageMeta> = {};
+  /** The app's title: with browser history on, the tab title follows the screen ("page title - app title"); unset leaves the tab title alone. */
+  AppTitle?: string;
+
+  /** The tab title of `route` (a route name, "" = home), see ShellPageTitle. */
+  PageTitle(route: string, appTitle: string): string | undefined {
+    const name = SplitRoute(route ?? "").name;
+    return ShellPageTitle(name, Object.hasOwn(this.PageMeta, name) ? this.PageMeta[name] : undefined, this.titles?.[name], appTitle);
+  }
 
   private titles?: Record<string, string>;
   /** Title shown in the nav bar per route name; defaults to the route name. */
@@ -628,6 +649,7 @@ export class SkiaShell extends SkiaLayer {
     const route = this.Route;
     if (route === this.lastRoute) return;
     this.lastRoute = route;
+    if (this.HistoryOn && this.AppTitle !== undefined && typeof document !== "undefined") document.title = this.PageTitle(route, this.AppTitle) ?? siteHomeTitle ?? this.AppTitle;
     this.RouteChanged?.(route);
   }
 

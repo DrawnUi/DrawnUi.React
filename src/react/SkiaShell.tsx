@@ -64,6 +64,8 @@ export interface SkiaShellProps {
   Titles?: Record<string, string>;
   /** Pre-render page data by route ("" = the home page): address, title, description, picture (`drawnui-react/prerender`). */
   PageMeta?: Record<string, PageMeta>;
+  /** The app's title: the tab title follows the screen, "page title - app title" (browser history on). */
+  AppTitle?: string;
   /** Page push/pop slide duration in ms (C# SkiaViewSwitcher.PagesAnimationSpeed). */
   PagesAnimationSpeed?: number;
   /** Opaque background of pushed pages (they slide over the page below). */
@@ -205,7 +207,7 @@ const ShellHostTag = "SkiaShellHost" as unknown as FC<Record<string, unknown>>;
  * C# GoBack (popup, then modal, then page). Navigation via ref or useShell().
  */
 export const SkiaShell = forwardRef<ShellNavigation, SkiaShellProps>(function SkiaShell(
-  { Routes, children, NavBarHeight = 56, NavBarColor = "#212529", Titles, PagesAnimationSpeed = 200, PageBackgroundColor = "#212529", Tabs, TabBarHeight = 56, TabBarColor = "#212529", UseBrowserHistory = true, PageMeta = NO_PAGE_META, AnimateTabs = false, TabsAnimationSpeed = 150, Navigating, Navigated, RouteChanged, Insets, ShowNavBar = true, NavBarTemplate, ShowTabBar = true, TabBarTemplate, TabSelected, BackText = "‹  Back", HomeText = "Home" }, ref,
+  { Routes, children, NavBarHeight = 56, NavBarColor = "#212529", Titles, PagesAnimationSpeed = 200, PageBackgroundColor = "#212529", Tabs, TabBarHeight = 56, TabBarColor = "#212529", UseBrowserHistory = true, PageMeta = NO_PAGE_META, AppTitle, AnimateTabs = false, TabsAnimationSpeed = 150, Navigating, Navigated, RouteChanged, Insets, ShowNavBar = true, NavBarTemplate, ShowTabBar = true, TabBarTemplate, TabSelected, BackText = "‹  Back", HomeText = "Home" }, ref,
 ) {
   const hasTabs = !!Tabs && Tabs.length > 0;
   const [, rerender] = useReducer((x: number) => x + 1, 0);
@@ -273,7 +275,7 @@ export const SkiaShell = forwardRef<ShellNavigation, SkiaShellProps>(function Sk
   const portal = (h: PortalHost) => createDrawnPortal(<>{content(h)}<Committed host={h} /></>, h, h.key);
   return (
     <ShellContext.Provider value={nav}>
-      <ShellHostTag Bridge={bridge} VerticalOptions="Fill" Routes={engineRoutes} Titles={Titles} PageMeta={PageMeta} NavBarHeight={NavBarHeight} NavBarColor={NavBarColor}
+      <ShellHostTag Bridge={bridge} VerticalOptions="Fill" Routes={engineRoutes} Titles={Titles} PageMeta={PageMeta} AppTitle={AppTitle} NavBarHeight={NavBarHeight} NavBarColor={NavBarColor}
         PagesAnimationSpeed={PagesAnimationSpeed} PageBackgroundColor={PageBackgroundColor} TabBarHeight={TabBarHeight} TabBarColor={TabBarColor}
         UseBrowserHistory={UseBrowserHistory} AnimateTabs={AnimateTabs} TabsAnimationSpeed={TabsAnimationSpeed} Navigating={Navigating} Navigated={Navigated}
         RouteChanged={RouteChanged} Insets={Insets} ShowNavBar={ShowNavBar} NavBarTemplate={engineNavBar} ShowTabBar={ShowTabBar} TabBarTemplate={engineTabBar} BackText={BackText} HomeText={HomeText}

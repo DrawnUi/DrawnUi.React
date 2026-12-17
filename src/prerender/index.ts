@@ -20,7 +20,7 @@ import { HoverManager } from "../core/Hover";
 import type { AnimatorBase } from "../core/Animators";
 import type { Canvas } from "../core/Canvas";
 import type { SkiaControl } from "../core/SkiaControl";
-import { SkiaShell, type PageMeta } from "../controls/SkiaShell";
+import { SkiaShell, ShellPageTitle, type PageMeta } from "../controls/SkiaShell";
 import { createDrawnRoot } from "../react/reconciler";
 
 export type { PageMeta } from "../controls/SkiaShell";
@@ -139,13 +139,13 @@ export async function RunPrerender(options: PrerenderOptions): Promise<Prerender
   const links: [string, string][] = chosen.map(([p, slug]) => [slug, p.title]);
   const hasTitle = found.some((t) => t.name === "title");
   // The home page keeps the site's own title (and its link preview titles) unless the app set one.
-  const homeTitle = home.Title ? `${home.Title} - ${options.title}` : hasTitle ? "" : options.title;
+  const homeTitle = ShellPageTitle("", home, undefined, options.title) ?? (hasTitle ? "" : options.title);
   const pages: { route: string; slug: string; file: string; html: string; url: string; stats: Stats }[] = [];
   const [homeHtml, homeStats] = fill(template, homeTitle, home, homeShot.nodes, links, undefined, site, json);
   pages.push({ route: "", slug: "", file: index, html: homeHtml, url: site ?? "./", stats: homeStats });
   for (const [p, slug] of chosen) {
     const shot = await Render(options.content, w, h, p.route);
-    const pageTitle = `${p.meta.Title || p.title} - ${options.title}`;
+    const pageTitle = ShellPageTitle(p.route, p.meta, p.title, options.title)!;
     let filled: [string, Stats];
     try { filled = fill(template, pageTitle, p.meta, shot.nodes, links, [slug, p.route], site, json); } catch (e) { throw new PrerenderError(`route "${p.route}": ${(e as Error).message}`); }
     pages.push({ route: p.route, slug, file: join(out, slug, "index.html"), html: filled[0], url: site ? `${site}${slug}/` : `${slug}/`, stats: filled[1] });

@@ -57,6 +57,22 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
     check(`${name}: Home from Pong goes to the app's folder`, (await path()) === P, await path());
     await page.evaluate(() => [...document.querySelectorAll(".drawnui-a11y-node")].find((n) => (n.getAttribute("aria-label") ?? "").startsWith("Shapes"))?.click());
     check(`${name}: then Shapes opens at ${P}react-canvas-shapes/`, (await shows("Shapes")) && (await path()) === `${P}react-canvas-shapes/`, await path());
+    // the tab title follows the screen: tap, Back, deep link, Back
+    const tab = () => page.evaluate(() => document.title);
+    const home = "DrawnUI for React \u2014 Skia canvas UI on CanvasKit", app = "DrawnUI for React";
+    await page.goto(`${base}/`); await shows("DrawnUI for React"); await sleep(1200);
+    check(`${name}: home keeps the site's title`, (await tab()) === home, await tab());
+    await page.evaluate(() => [...document.querySelectorAll(".drawnui-a11y-node")].find((n) => (n.getAttribute("aria-label") ?? "").startsWith("Shapes"))?.click());
+    await shows("Shapes"); await sleep(300);
+    const shapesTitle = await tab();
+    check(`${name}: a tap gives the screen's title`, shapesTitle.endsWith(` - ${app}`) && shapesTitle !== home, shapesTitle);
+    await page.goBack(); await shows("DrawnUI for React"); await sleep(300);
+    check(`${name}: Back gives the home title again`, (await tab()) === home, await tab());
+    await page.goto(`${base}/react-pong-game/`); await shows("Pong"); await sleep(1200);
+    const pongTitle = await tab();
+    check(`${name}: a deep link has its page title`, pongTitle === `Pong game in React - ${app}`, pongTitle);
+    await page.goBack(); await shows("DrawnUI for React"); await sleep(300);
+    check(`${name}: Back from a deep link: home has the app title`, (await tab()) === app, await tab());
     check(`${name}: no page errors`, errors.length === 0, errors);
   } finally {
     await browser.close();
