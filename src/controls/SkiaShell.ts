@@ -145,22 +145,24 @@ const HISTORY_KEY = "drawnui-shell";
  * Pages written by the pre-render (`drawnui-react/prerender`): the route -> folder map (#dui-pages) and the app's
  * folder (where "./" leads from the page's base). Read once; `folder` is empty when the page has no such map.
  */
-let prerendered: { pageOf: Record<string, string>; routeOf: Record<string, string>; folder: string } | undefined;
+let prerendered: { pageOf: Record<string, string>; routeOf: Record<string, string>; folder: string; appFolder: string } | undefined;
 function Prerendered(): NonNullable<typeof prerendered> {
   if (prerendered) return prerendered;
   let pageOf: Record<string, string> = {};
   if (typeof document !== "undefined") try { pageOf = JSON.parse(document.getElementById("dui-pages")?.textContent || "{}"); } catch { /* not a map */ }
   const routeOf = Object.fromEntries(Object.entries(pageOf).map(([route, slug]) => [slug, route]));
-  const folder = Object.keys(pageOf).length ? new URL("./", document.baseURI).href : "";
-  return (prerendered = { pageOf, routeOf, folder });
+  // the app's folder as the page was loaded: a relative base follows the address after pushState, so read it once
+  const appFolder = typeof document !== "undefined" ? new URL("./", document.baseURI).href : "";
+  return (prerendered = { pageOf, routeOf, folder: Object.keys(pageOf).length ? appFolder : "", appFolder });
 }
+// read at load, before any history entry moves the address
+if (typeof document !== "undefined") Prerendered();
 
 /** The route the address names: its hash, else a pre-rendered page's clean folder, else the page's dui-route meta. */
 function LocationHash(): string {
   if (window.location.hash) return window.location.hash;
   if (typeof document === "undefined") return "";
-  const { routeOf } = Prerendered();
-  const folder = new URL("./", document.baseURI).href;
+  const { routeOf, appFolder: folder } = Prerendered();
   const here = window.location.origin + window.location.pathname;
   if (!here.startsWith(folder)) return "";
   const slug = here.slice(folder.length).replace(/(^|\/)index\.html$/, "").replace(/\/$/, "");

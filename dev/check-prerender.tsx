@@ -113,6 +113,14 @@ const resolveLink = (pageUrl: string, page: string, href: string) => {
     page("https://cdn.example.net/app/");
     const o = await fails(() => run(out, "https://example.org/app/"));
     check("a full-URL base of another origin: an error", o.includes("DRAWNUI_SITE_URL is https://example.org/app/") && !existsSync(join(out, "about-us")), o);
+    for (const href of ["/app", "https://example.org/app", "//other.org/app/"]) {
+      page(href);
+      const m = await fails(() => run(out, "https://example.org/app/"));
+      check(`base "${href}" with the site at /app/: an error, nothing written`, m.includes('<base href="/app/">') && !existsSync(join(out, "about-us")), m);
+    }
+    page("/app");
+    const n = await fails(() => run(out, ""));
+    check('base "/app" without a site address: an error naming "/app/"', n.includes('<base href="/app/">'), n);
     page("/");
     check('base "/" at the site root: written', (await fails(() => run(out, "https://example.org/"))) === "" && existsSync(join(out, "about-us/index.html")));
     rmSync(out, { recursive: true, force: true });
@@ -152,6 +160,11 @@ const resolveLink = (pageUrl: string, page: string, href: string) => {
     const g = await fails(() => run(out, "https://example.com/", broken));
     check("a route that never opens stops the run, naming the route", g.includes('route "broken" did not open'), g);
     check("and nothing is written", !existsSync(join(out, "fine")) && !existsSync(join(out, "robots.txt")) && !existsSync(join(out, "index.template.html")) && !read(join(out, "index.html")).includes("dui-static"));
+    // a file where a page folder must go
+    writeFileSync(join(out, "fine"), "a file of the site");
+    const okRoute = () => <SkiaShell Routes={{ ok: () => <SkiaStack /> }} Titles={{ ok: "Fine" }}><SkiaStack /></SkiaShell>;
+    const h = await fails(() => run(out, "", okRoute));
+    check("a file where a page folder goes: an error naming it, the file kept", h.includes('route "ok"') && h.includes("is a file") && read(join(out, "fine")) === "a file of the site" && !existsSync(join(out, "robots.txt")), h);
     rmSync(out, { recursive: true, force: true });
   }
 

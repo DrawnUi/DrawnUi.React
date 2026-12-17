@@ -100,10 +100,12 @@ export async function RunPrerender(options: PrerenderOptions): Promise<Prerender
   // an absolute base names the site's folder itself: it must be the folder DRAWNUI_SITE_URL names, else every link and
   // the app's own files resolve somewhere else on the live site
   const templateBase = found.find((t) => t.name === "base")?.attrs.find(([n]) => n === "href")?.[1];
-  if (site && templateBase !== undefined && absolute(templateBase)) {
-    const at = new URL(templateBase, site);
-    if (at.pathname !== sitePath(site) || (templateBase.includes("://") && (at.origin + at.pathname).toLowerCase() !== site.toLowerCase())) {
-      throw new PrerenderError(`index.html has <base href="${templateBase}"> but DRAWNUI_SITE_URL is ${site}: publish with <base href="${sitePath(site)}"> (Vite: \`base: "${sitePath(site)}"\`) or set DRAWNUI_SITE_URL to the site's real address.`);
+  if (templateBase !== undefined && absolute(templateBase)) {
+    // without its trailing slash the browser resolves "pong/" next to the folder, not inside it
+    const at = site ? new URL(templateBase, site) : undefined;
+    const fix = site ? sitePath(site) : `${templateBase}/`;
+    if (!templateBase.endsWith("/") || (site && at && (at.origin !== new URL(site).origin || at.pathname !== sitePath(site)))) {
+      throw new PrerenderError(`index.html has <base href="${templateBase}">${site ? ` but DRAWNUI_SITE_URL is ${site}` : " without its trailing slash"}: publish with <base href="${fix}"> (Vite: \`base: "${fix}"\`)${site ? " or set DRAWNUI_SITE_URL to the site's real address" : ""}.`);
     }
   }
 
@@ -122,6 +124,7 @@ export async function RunPrerender(options: PrerenderOptions): Promise<Prerender
     const file = join(out, slug, "index.html");
     if (!slug) errors.push(`route "${p.route}": "${source}" gives no address (only a-z and 0-9 make one); set one, e.g. PageMeta={{ "${p.route}": { Address: "${suggest()}" } }}`);
     else if (other) errors.push(`route "${p.route}": address "${slug}/" is already route "${other[0].route}"'s; set another, e.g. PageMeta={{ "${p.route}": { Address: "${suggest()}" } }}`);
+    else if (isFile(join(out, slug))) errors.push(`route "${p.route}": ${join(out, slug)} is a file where its page folder goes; set another address, e.g. PageMeta={{ "${p.route}": { Address: "${slug}-page" } }}`);
     else if (isFile(file) && !read(file).includes(GENERATOR)) errors.push(`route "${p.route}": ${file} is not a pre-rendered page; set another address, e.g. PageMeta={{ "${p.route}": { Address: "${slug}-page" } }}`);
     else chosen.push([p, slug]);
   }

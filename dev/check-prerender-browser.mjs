@@ -8,6 +8,8 @@ import { createRequire } from "node:module";
 const { chromium, webkit } = createRequire(import.meta.url)("playwright-core");
 const base = (process.argv[2] ?? "http://localhost:4173").replace(/\/$/, "");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** The app's folder on the server ("/" or "/app/"): every address below is inside it. */
+const P = new URL(`${base}/`).pathname;
 let failures = 0;
 const check = (name, ok, detail = "") => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? ` (${JSON.stringify(detail)})` : ""}`); };
 
@@ -28,25 +30,33 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
     check(`${name}: deep link opens Pong`, await shows("Pong"), await headings());
     await sleep(800);
     check(`${name}: static copy removed once the overlay has nodes`, !(await staticCopy()));
-    check(`${name}: deep link keeps its clean address`, (await path()) === "/react-pong-game/", await path());
+    check(`${name}: deep link keeps its clean address`, (await path()) === `${P}react-pong-game/`, await path());
     await page.reload();
-    check(`${name}: reload stays on Pong`, (await shows("Pong")) && (await path()) === "/react-pong-game/", await path());
+    check(`${name}: reload stays on Pong`, (await shows("Pong")) && (await path()) === `${P}react-pong-game/`, await path());
     await sleep(800);
     await page.goBack(); await sleep(1200);
-    check(`${name}: Back reaches the catalog at /`, (await path()) === "/" && !(await headings()).includes("Pong"), [await path(), await headings()]);
+    check(`${name}: Back reaches the catalog at /`, (await path()) === P && !(await headings()).includes("Pong"), [await path(), await headings()]);
     await page.goForward();
-    check(`${name}: Forward returns to Pong at its clean address`, (await shows("Pong")) && (await path()) === "/react-pong-game/", await path());
+    check(`${name}: Forward returns to Pong at its clean address`, (await shows("Pong")) && (await path()) === `${P}react-pong-game/`, await path());
     await page.goto(`${base}/#/pong`);
     check(`${name}: an old #/pong link opens Pong`, await shows("Pong"), await headings());
     await sleep(500);
-    check(`${name}: and gets the clean address`, (await path()) === "/react-pong-game/", await path());
+    check(`${name}: and gets the clean address`, (await path()) === `${P}react-pong-game/`, await path());
     await page.goBack(); await sleep(1200);
-    check(`${name}: Back from it reaches the catalog`, (await path()) === "/", await path());
+    check(`${name}: Back from it reaches the catalog`, (await path()) === P, await path());
     // a screen opened from the catalog (its card, through the overlay) writes its clean address
     await sleep(800);
     const opened = await page.evaluate(() => { const el = [...document.querySelectorAll(".drawnui-a11y-node")].find((n) => (n.getAttribute("aria-label") ?? "").startsWith("Shapes")); el?.click(); return !!el; });
     check(`${name}: catalog card Shapes found`, opened);
-    check(`${name}: opening Shapes writes /react-canvas-shapes/`, (await shows("Shapes")) && (await path()) === "/react-canvas-shapes/", await path());
+    check(`${name}: opening Shapes writes /react-canvas-shapes/`, (await shows("Shapes")) && (await path()) === `${P}react-canvas-shapes/`, await path());
+    // Home from a screen's clean address, then another screen: the app's folder stays where the page was loaded
+    await page.goto(`${base}/react-pong-game/`);
+    await shows("Pong"); await sleep(800);
+    await page.evaluate(() => [...document.querySelectorAll(".drawnui-a11y-node")].find((n) => n.getAttribute("aria-label") === "Home")?.click());
+    await sleep(1200);
+    check(`${name}: Home from Pong goes to the app's folder`, (await path()) === P, await path());
+    await page.evaluate(() => [...document.querySelectorAll(".drawnui-a11y-node")].find((n) => (n.getAttribute("aria-label") ?? "").startsWith("Shapes"))?.click());
+    check(`${name}: then Shapes opens at ${P}react-canvas-shapes/`, (await shows("Shapes")) && (await path()) === `${P}react-canvas-shapes/`, await path());
     check(`${name}: no page errors`, errors.length === 0, errors);
   } finally {
     await browser.close();
