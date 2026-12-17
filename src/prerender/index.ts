@@ -97,6 +97,16 @@ export async function RunPrerender(options: PrerenderOptions): Promise<Prerender
   const siteRaw = options.siteUrl?.trim();
   const site = siteRaw ? siteRaw.replace(/\/+$/, "") + "/" : undefined;
 
+  // an absolute base names the site's folder itself: it must be the folder DRAWNUI_SITE_URL names, else every link and
+  // the app's own files resolve somewhere else on the live site
+  const templateBase = found.find((t) => t.name === "base")?.attrs.find(([n]) => n === "href")?.[1];
+  if (site && templateBase !== undefined && absolute(templateBase)) {
+    const at = new URL(templateBase, site);
+    if (at.pathname !== sitePath(site) || (templateBase.includes("://") && (at.origin + at.pathname).toLowerCase() !== site.toLowerCase())) {
+      throw new PrerenderError(`index.html has <base href="${templateBase}"> but DRAWNUI_SITE_URL is ${site}: publish with <base href="${sitePath(site)}"> (Vite: \`base: "${sitePath(site)}"\`) or set DRAWNUI_SITE_URL to the site's real address.`);
+    }
+  }
+
   const homeShot = await Render(options.content, w, h, undefined);
   if (homeShot.shells > 1) log(`drawnui prerender: warning: ${homeShot.shells} shells, the first one's routes are written`);
   const home = homeShot.routes.find((p) => p.route === "")?.meta ?? Meta(undefined);

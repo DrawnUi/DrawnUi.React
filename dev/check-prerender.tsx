@@ -100,6 +100,24 @@ const resolveLink = (pageUrl: string, page: string, href: string) => {
     rmSync(out, { recursive: true, force: true });
   }
 
+  // ---- an absolute base must name the site's folder ----
+  {
+    const out = folder("base");
+    const page = (href: string) => writeFileSync(join(out, "index.html"), `<html><head><base href="${href}"><title>t</title></head><body></body></html>`);
+    page("/");
+    const e = await fails(() => run(out, "https://example.org/app/"));
+    check('base "/" with a site under /app/: an error naming the fix, nothing written', e.includes('<base href="/app/">') && !existsSync(join(out, "about-us")) && !existsSync(join(out, "robots.txt")), e);
+    page("/app/");
+    check('base "/app/" with the site at /app/: written', (await fails(() => run(out, "https://example.org/app/"))) === "" && existsSync(join(out, "about-us/index.html")));
+    rmSync(out, { recursive: true, force: true }); mkdirSync(out);
+    page("https://cdn.example.net/app/");
+    const o = await fails(() => run(out, "https://example.org/app/"));
+    check("a full-URL base of another origin: an error", o.includes("DRAWNUI_SITE_URL is https://example.org/app/") && !existsSync(join(out, "about-us")), o);
+    page("/");
+    check('base "/" at the site root: written', (await fails(() => run(out, "https://example.org/"))) === "" && existsSync(join(out, "about-us/index.html")));
+    rmSync(out, { recursive: true, force: true });
+  }
+
   // ---- template forms ----
   {
     const meta = { Address: "", Title: "", Description: "New text", Image: "", ImageAlt: "", Export: true };
