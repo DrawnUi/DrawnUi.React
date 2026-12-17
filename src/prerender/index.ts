@@ -323,9 +323,7 @@ async function Render(make: () => ReactNode, w: number, h: number, route: string
   const host = new HeadlessCanvas(w, h);
   const surface = Super.CK.MakeSurface(Math.max(1, w), Math.max(1, h));
   if (!surface) throw new PrerenderError("no raster surface");
-  // a page that throws while it is built never really opens, even when the shell already counts it as shown
-  let failed: unknown;
-  const root = createDrawnRoot(host as unknown as Canvas, (e) => { failed ??= e; });
+  const root = createDrawnRoot(host as unknown as Canvas);
   root.render(make());
   let nodes: Node[] = [];
   let opened = -1;
@@ -336,11 +334,12 @@ async function Render(make: () => ReactNode, w: number, h: number, route: string
       nodes = host.AccessibilityManager.Snapshot.map((n) => ({ Role: n.Role, Label: n.Label ?? "" }));
       const shell = shellsOf(host.Content)[0];
       const current = shell?.NavigationStack.at(-1);
-      if (failed !== undefined) break;
       if (opened < 0 && (route === undefined ? !shell || current === undefined : current === route)) opened = i;
       if ((opened >= 0 && i >= opened + SETTLE_FRAMES) || (opened < 0 && i >= OPEN_FRAMES)) break;
     }
-    if (failed !== undefined) throw new PrerenderError(`route "${route ?? ""}" did not open: ${(failed as Error)?.message ?? failed}`);
+    // a page can leave right after it showed (a JSX page whose factory threw is dropped by the shell): it must still be current
+    const now = shellsOf(host.Content)[0]?.NavigationStack.at(-1);
+    if (opened >= 0 && route !== undefined && now !== route) opened = -1;
     if (opened < 0) throw new PrerenderError(`route "${route ?? ""}" did not open within ${OPEN_FRAMES} frames`);
     const shells = shellsOf(host.Content);
     const shell = shells[0];

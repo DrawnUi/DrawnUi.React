@@ -2,7 +2,7 @@
 // real reconciler (`npm run check:shell`): switching tabs and back keeps the tab root's component mounted (its state
 // and control kept) and the pushed page of the other tab mounted too, shown again when its tab is selected.
 import { readFileSync } from "node:fs";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { SkiaShell, SkiaLabel, SkiaLayer, SkiaShape, type ShellNavigation } from "../src/react/index.tsx";
 import { createDrawnRoot } from "../src/react/reconciler.ts";
 import { Super, SKRect, Thickness, SkiaAccessibilityManager, HoverManager, type SkiaControl, type AnimatorBase, type Canvas } from "../src/index.ts";
@@ -47,7 +47,7 @@ function Page({ name }: { name: string }) {
   const fake = new FakeCanvas();
   const root = createDrawnRoot(fake as unknown as Canvas);
   let shell!: ShellNavigation;
-  const routes = { home: () => <Page name="home" />, search: () => <Page name="search" />, detail: () => <Page name="detail" /> };
+  const routes = { home: () => <Page name="home" />, search: () => <Page name="search" />, detail: () => <Page name="detail" />, broken: (): ReactElement => { throw new Error("no data"); } };
   const surface = CK.MakeSurface(400, 600);
   const frames = async (n: number) => {
     for (let i = 0; i < n; i++) {
@@ -103,6 +103,15 @@ function Page({ name }: { name: string }) {
   await shell.PopModalAsync(false);
   await frames(8);
   check("closed: no dialog any more", mgr.ActiveModal === undefined, said().join(", "));
+
+  // a JSX page whose factory throws (it renders after the push): logged, leaves the stack, not current (.NET parity)
+  const before = shell.NavigationStack.join("/");
+  const logged: unknown[] = [], error = console.error;
+  console.error = (...a: unknown[]) => { logged.push(a[0]); };
+  try { await shell.GoToAsync("broken", false); await frames(4); } finally { console.error = error; }
+  check("a JSX page that cannot be built: not current, out of the stack, logged", !shell.NavigationStack.includes("broken") && shell.NavigationStack.join("/") === before && String(logged[0]).includes("'broken'"), `${shell.NavigationStack.join("/")} logged ${String(logged[0])}`);
+  await shell.GoToAsync("detail", false); await frames(3);
+  check("the shell still works after it", shell.NavigationStack.at(-1) === "detail", shell.NavigationStack.join("/"));
 
   console.log(failures ? `FAIL: ${failures} checks` : "OK: shell tabs keep their stacks, popups and modals are dialogs");
   process.exit(failures ? 1 : 0);

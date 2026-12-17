@@ -703,8 +703,9 @@ export class SkiaShell extends SkiaLayer {
     const initial = this.ParseHash();
     if (initial.length) {
       this.ReplaceStack(this.selected, initial);
-      this.history = initial.map(() => "page" as HistoryKind);
-      this.SeedHistory(initial, true);
+      const shown = this.NavigationStack; // without a page that could not be built
+      this.history = shown.map(() => "page" as HistoryKind);
+      this.SeedHistory(shown, true);
     }
     // popstate: the browser popped OUR last entry (back), or moved forward to a hash we can rebuild
     this.onPop = () => {
@@ -752,15 +753,17 @@ export class SkiaShell extends SkiaLayer {
   private readonly hoverNavButton = (c: SkiaControl, on: boolean) => this.Tint(c, on ? ShellDefaults.NavButtonHoverColor : "#00000000");
 
   /** Builds a page host (content under its nav bar) for `route` in tab `tab` and adds it; it slides in from the right. */
-  private CreatePage(route: string, memory: ShellArguments | undefined, tab: number, isRoot: boolean): PageEntry {
+  /** A page for `route`; undefined when its factory threw (logged): the route is not shown and takes no place in the stack. */
+  private CreatePage(route: string, memory: ShellArguments | undefined, tab: number, isRoot: boolean): PageEntry | undefined {
+    const { name, args } = SplitRoute(route);
+    const factory = this.Routes[name];
+    let content: ShellContent | undefined;
+    try { content = factory ? factory({ ...args, ...memory }) : undefined; } catch (e) { SkiaShell.PageFailedLog(route, e); return undefined; }
     const insets = this.EffectiveInsets;
     const navTop = this.navBarHeight + insets.Top;
     const host = this.Create(SkiaLayer, { VerticalOptions: "Fill", HorizontalOptions: "Fill", Margin: T(0, 0, 0, this.RootBottom), BackgroundColor: this.pageBackgroundColor, IsVisible: true, BlockGesturesBelow: true });
     const { bar, title, barContent } = this.CreateNavBar(route, navTop, insets, isRoot);
     const body = this.Create(SkiaLayer, { VerticalOptions: "Fill", Margin: T(0, bar ? navTop : 0, 0, 0) });
-    const { name, args } = SplitRoute(route);
-    const factory = this.Routes[name];
-    const content = factory ? factory({ ...args, ...memory }) : undefined;
     this.Place(content, body);
     host.InsertChild(body);
     if (bar) host.InsertChild(bar);
@@ -794,6 +797,37 @@ export class SkiaShell extends SkiaLayer {
     return this.modals[0]?.ctrl ?? this.popups[0]?.ctrl ?? this.toasts[0]?.ctrl;
   }
 
+  private static PageFailedLog(route: string, e: unknown): void { console.error(`DrawnUi: the page of route '${route}' could not be built; the route is not shown`, e); }
+
+  /**
+   * Content of a page that failed while it was built later (a JSX page renders after the push): the page and the pages
+   * above it leave the stack, the route is not current. Called by content hosts.
+   */
+  PageFailed(content: ShellContent, error: unknown): void {
+    for (let tab = 0; tab < this.stacks.length; tab++) {
+      const stack = this.stacks[tab] ?? [];
+      const i = stack.findIndex((p) => p.Content === content);
+      if (i < 0) continue;
+      SkiaShell.PageFailedLog(stack[i].Route, error);
+      for (const p of stack.splice(i)) { if (p === this.leaving) this.leaving = undefined; this.RemovePageHost(p); }
+      if (tab === this.selected) this.TrimHistory(stack.length);
+      this.RenderChrome();
+      this.Notify();
+      this.CheckRoute();
+      return;
+    }
+  }
+
+  /** The browser entries follow a stack cut to `pages` pages: page entries above it go, the address shows the stack. */
+  private TrimHistory(pages: number): void {
+    if (!this.HistoryOn) return;
+    let kept = 0, at = 0;
+    for (; at < this.history.length; at++) { if (this.history[at] === "page" && ++kept > pages) break; }
+    if (at >= this.history.length) return;
+    this.history = this.history.slice(0, at);
+    window.history.replaceState({ [HISTORY_KEY]: this.history.length }, "", this.HashFor(this.NavigationStack));
+  }
+
   private RemovePageHost(p: PageEntry): void {
     if (p.Host.IsDisposed) return;
     this.RemoveSubView(p.Host);
@@ -808,7 +842,12 @@ export class SkiaShell extends SkiaLayer {
     const next: PageEntry[] = [];
     old.forEach((p, i) => { if (routes[i] !== p.Route) this.RemovePageHost(p); });
     this.stacks[tab] = next;
-    routes.forEach((r, i) => { next.push(old[i] && old[i].Route === r ? old[i] : this.CreatePage(r, undefined, tab, i === 0)); });
+    // a page that cannot be built ends the stack there: the pages above it have nothing to stand on
+    for (let i = 0; i < routes.length; i++) {
+      const p = old[i] && old[i].Route === routes[i] ? old[i] : this.CreatePage(routes[i], undefined, tab, i === 0);
+      if (!p) { for (const q of old.slice(i)) this.RemovePageHost(q); this.TrimHistory(next.length); break; }
+      next.push(p);
+    }
     if (this.leaving && !next.includes(this.leaving)) this.leaving = undefined;
     this.RenderChrome();
     this.Notify();
@@ -851,6 +890,7 @@ export class SkiaShell extends SkiaLayer {
     const s = this.Stack;
     if (!this.CanNavigate(full, "Push", undefined, s[s.length - 1]?.Host)) return;
     const entry = this.CreatePage(full, args ? { ...fromRoute, ...args } : undefined, this.selected, s.length === 0);
+    if (!entry) return;
     s.push(entry);
     this.PushHistory("page", this.NavigationStack);
     if (animated) this.transitions++;

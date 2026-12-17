@@ -266,7 +266,11 @@ export const SkiaShell = forwardRef<ShellNavigation, SkiaShellProps>(function Sk
   }, [version, bridge]); // eslint-disable-line react-hooks/exhaustive-deps
   useImperativeHandle(ref, () => nav, [nav]);
 
-  const portal = (h: PortalHost) => createDrawnPortal(<>{h.render()}<Committed host={h} /></>, h, h.key);
+  // a page whose factory throws is left out, and the shell drops its route (as a page that cannot be built in .NET)
+  const content = (h: PortalHost): ReactNode => {
+    try { return h.render(); } catch (e) { queueMicrotask(() => bridge.core?.PageFailed(h, e)); return null; }
+  };
+  const portal = (h: PortalHost) => createDrawnPortal(<>{content(h)}<Committed host={h} /></>, h, h.key);
   return (
     <ShellContext.Provider value={nav}>
       <ShellHostTag Bridge={bridge} VerticalOptions="Fill" Routes={engineRoutes} Titles={Titles} PageMeta={PageMeta} NavBarHeight={NavBarHeight} NavBarColor={NavBarColor}

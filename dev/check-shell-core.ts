@@ -49,7 +49,7 @@ class FakeCanvas {
   shell.Navigated = (e: SkiaShellNavigatedArgs) => { (e.Source === "Push" ? pushed : popped).push(e.Route); views.push(e.View); };
   let detailArgs: ShellArguments | undefined;
   let detailPage: SkiaControl | undefined;
-  shell.Routes = { detail: (args) => { detailArgs = args; const page = new SkiaLayer(); page.VerticalOptions = "Fill"; page.AddSubView(button("Inside detail")); detailPage = page; return page; } };
+  shell.Routes = { broken: () => { throw new Error("no data"); }, detail: (args) => { detailArgs = args; const page = new SkiaLayer(); page.VerticalOptions = "Fill"; page.AddSubView(button("Inside detail")); detailPage = page; return page; } };
   const root = new SkiaLayer(); root.VerticalOptions = "Fill"; root.HorizontalOptions = "Fill";
   const opener = button("Help"), other = button("Pause", 40);
   root.AddSubView(opener); root.AddSubView(other);
@@ -100,6 +100,13 @@ class FakeCanvas {
   await settle(shell.GoBackAsync(false));
   check("GoBackAsync: the page is popped, the root shown again", !shown(page) && shown(root) && shell.NavigationStack.length === 0 && shell.Route === "", shell.NavigationStack.join());
   check("Navigated Pop for the page, to the root route", popped.length === 3 && popped[2] === "", popped.join(", "));
+
+  // a page whose factory throws (.NET: the shell does not take the route): logged, not current, not in the stack
+  const logged: unknown[] = [], error = console.error;
+  console.error = (...a: unknown[]) => { logged.push(a[0]); };
+  let threw = false;
+  try { await settle(shell.GoToAsync("broken", false)); } catch { threw = true; } finally { console.error = error; }
+  check("a page that cannot be built: not current, not in the stack, logged, no throw", !threw && shell.NavigationStack.length === 0 && shell.Route === "" && shown(root) && String(logged[0]).includes("'broken'"), `${shell.NavigationStack.join()} logged ${String(logged[0])}`);
 
   // a popup around a named dialog: one dialog for readers, the keyboard in it, then back to its opener
   mgr.NotifyFocused(opener);
