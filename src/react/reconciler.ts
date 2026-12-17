@@ -210,8 +210,9 @@ export function createDrawnPortal(children: ReactNode, container: DrawnContainer
 }
 
 /** Creates a React root whose container is an engine Canvas. */
-export function createDrawnRoot(canvas: Canvas) {
-  const container = reconciler.createContainer(canvas, ConcurrentRoot, null, false, null, "", onError, onError, onError, noop, null);
+/** `errors`: where render errors go (default: the console). */
+export function createDrawnRoot(canvas: Canvas, errors: (e: unknown) => void = onError) {
+  const container = reconciler.createContainer(canvas, ConcurrentRoot, null, false, null, "", errors, errors, errors, noop, null);
   return {
     render(children: ReactNode) { reconciler.updateContainer(children, container, null, null); },
     /** Renders and commits now: the container holds the drawn controls when it returns. */

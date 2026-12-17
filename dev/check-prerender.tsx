@@ -129,6 +129,11 @@ const resolveLink = (pageUrl: string, page: string, href: string) => {
     const f = await fails(() => run(out, "", mine));
     check("a folder the site owns fails with a suggested address", f.includes('route "a"') && f.includes("docs-page"), f);
     check("the site's page is untouched", read(join(out, "docs/index.html")) === "<html>the site's own docs</html>");
+    // a route that never becomes the shell's current one (its factory throws): the run stops, nothing written
+    const broken = () => <SkiaShell Routes={{ ok: () => <SkiaStack />, broken: () => { throw new Error("no data"); } }} Titles={{ ok: "Fine", broken: "Broken" }}><SkiaStack /></SkiaShell>;
+    const g = await fails(() => run(out, "https://example.com/", broken));
+    check("a route that never opens stops the run, naming the route", g.includes('route "broken" did not open'), g);
+    check("and nothing is written", !existsSync(join(out, "fine")) && !existsSync(join(out, "robots.txt")) && !existsSync(join(out, "index.template.html")) && !read(join(out, "index.html")).includes("dui-static"));
     rmSync(out, { recursive: true, force: true });
   }
 
