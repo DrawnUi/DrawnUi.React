@@ -7,7 +7,7 @@ description: "Build web UIs with DrawnUi.React (npm `drawnui-react`) — the Dra
 
 # DrawnUi.React
 
-Works with: DrawnUi.React 1.4.2 (npm `drawnui-react`).
+Works with: DrawnUi.React 1.5.0 (npm `drawnui-react`).
 
 Same API as DrawnUi.Net: same control names, PascalCase property names, same measure / arrange / paint
 contract, same defaults. Everything the `drawnui` skill (https://drawnui.net/skills/drawnui/SKILL.md) teaches
