@@ -49,6 +49,13 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.5.0
+
+- Static search-engine pages: each screen gets its own page with its own title, description and share picture (PageMeta, drawnUiPrerender Vite plugin).
+- Clean addresses for every screen, like /react-pong-game/, that reload and share with that screen's card.
+- Sites in a folder (example.org/app/) work as well as sites at the root.
+- The browser tab shows the title of the screen on display (SkiaShell AppTitle).
+
 ## What's new in 1.4.2
 
 - SkiaShell BackText and HomeText: the nav bar's Back and Home buttons in your app's language.

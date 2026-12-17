@@ -455,7 +455,7 @@ createRoot(document.getElementById("root")!).render(
   engine loader (images, sprites, fonts, SVG, GIF, Lottie, shaders) fetches through `Super.ResolveAssetUrl`, which
   adds `?v=<hash>`, so browsers and CDNs can cache those files for long without serving an old copy after a change.
   Bundled files already have hashed names. Replace `Super.ResolveAssetUrl` to map sources yourself (a CDN prefix).
-- SEO Pre-render, a page per screen (next release): `SkiaShell` `PageMeta={{ "": {...}, route: { Address, Title,
+- SEO Pre-render, a page per screen (1.5.0): `SkiaShell` `PageMeta={{ "": {...}, route: { Address, Title,
   Description, Image, ImageAlt, Export } }}` (all optional; Address default from the nav title, `Export: false` for
   routes that need arguments). Put startup and the content inside `<Canvas>` in a module without DOM code
   (`app.tsx`), then `prerender.tsx`: `await Startup(); await RunPrerenderIfRequested("My app", () => <AppContent />)`
