@@ -465,6 +465,9 @@ createRoot(document.getElementById("root")!).render(
   same pages as DrawnUI for .NET and Rust. Problems stop it before writing (exit 1, route + fix named). The browser
   shows pre-rendered screens at their clean address (`/pong-game/`), old `#/route` links open. Guard `document` /
   `window` in components it draws (`typeof document !== "undefined"`). Link preview pictures: JPG, 1200x630.
+  Tab title: `<SkiaShell AppTitle="My app">` (the same title the pre-render gets) sets `document.title` on every route
+  change to that route's page title (`SkiaShell.PageTitle(route, appTitle)`); without `AppTitle` the tab title is left
+  alone. A site in a folder: Vite `base: "/app/"` (trailing slash, same origin as `DRAWNUI_SITE_URL`).
 - Crawlers / AI agents: `import { drawnUiStatic } from "drawnui-react/vite"`, `plugins: [react(), drawnUiStatic()]`
   (needs `playwright-core` + a Chrome at build). After `vite build` it boots the built app headlessly, reads the
   accessibility tree of the root page and of each page a root button opens, and writes visible semantic HTML
