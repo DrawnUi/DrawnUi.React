@@ -101,6 +101,13 @@ const count = (s: string, what: string) => s.split(" ").filter((x) => x === what
   s = take();
   check("PopTabToRoot: removed once, the root appears", s === "a:Disappearing a:Disappeared home:Appeared a:Removed", s);
 
+  await settle(shell.GoToAsync("a", false));
+  await settle(shell.GoToAsync("b", false));
+  take();
+  await settle(shell.PopTabToRootAsync());
+  s = take();
+  check("PopTabToRoot over 2 pages: the covered page never appears, each removed once, the root appears once", !s.includes("a:Appeared") && count(s, "a:Removed") === 1 && count(s, "b:Removed") === 1 && count(s, "home:Appeared") === 1 && shell.GetTopmostView() === made.home, s);
+
   const popup = new Rec("popup");
   await settle(shell.OpenPopupAsync(popup, { animated: true }));
   s = take();

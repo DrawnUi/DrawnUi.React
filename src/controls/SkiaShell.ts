@@ -1048,9 +1048,12 @@ export class SkiaShell extends SkiaLayer {
   /** Pops every page of the current tab (C# PopTabToRoot). */
   async PopTabToRootAsync(): Promise<void> {
     this.leaving = undefined;
-    const pages = this.Stack;
+    const pages = this.Stack.reverse();
     this.stacks[this.selected] = [];
-    for (const p of pages.reverse()) this.RemovePage(p);
+    // the covered pages leave under a hold (a page passed through never appears); only the last removal reports (C#)
+    this.holdLayers = true;
+    pages.forEach((p, i) => { if (i === pages.length - 1) this.holdLayers = false; this.RemovePage(p); });
+    this.holdLayers = false;
     this.RenderChrome();
     this.Notify();
     this.CheckRoute();
