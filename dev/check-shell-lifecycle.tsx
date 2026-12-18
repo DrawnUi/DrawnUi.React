@@ -133,6 +133,23 @@ const count = (s: string, what: string) => s.split(" ").filter((x) => x === what
   s = take();
   check("toast: removed once after it closes, no other call", s === "toast:Removed" && toast.IsDisposed, `${s} disposed ${toast.IsDisposed} toasts ${shell.ToastsCount}`);
 
+  // content given as a factory: the control it built gets the calls
+  shell.Routes = { ...shell.Routes, made: () => () => (made.made = new Rec("made")) };
+  await settle(shell.GoToAsync("made", false));
+  await settle(shell.GoBackAsync(false));
+  s = take();
+  check("factory page: the control it built gets the calls, removed once", s === "made:Appearing home:Disappeared made:Appeared made:Disappearing made:Disappeared home:Appeared made:Removed", s);
+  let fp: Rec | undefined;
+  await settle(shell.OpenPopupAsync(() => (fp = new Rec("fp")), { animated: false }));
+  await settle(shell.ClosePopupAsync(false));
+  s = take();
+  check("factory popup: built once, gets the calls, removed once", s === "fp:Appearing home:Disappeared fp:Appeared fp:Disappearing fp:Disappeared home:Appeared fp:Removed" && !!fp?.IsDisposed, s);
+  let fm: Rec | undefined;
+  await settle(shell.PushModalAsync(() => (fm = new Rec("fm")), { animated: false }));
+  await settle(shell.PopModalAsync(false));
+  s = take();
+  check("factory modal: gets the calls, removed once", s === "fm:Appearing home:Disappeared fm:Appeared fm:Disappearing fm:Disappeared home:Appeared fm:Removed" && !!fm?.IsDisposed, s);
+
   // a handler that throws is logged and the navigation goes on
   const bad = new Rec("bad");
   bad.OnRemoved = () => { throw new Error("handler"); };

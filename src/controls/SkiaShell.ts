@@ -146,6 +146,11 @@ export interface IVisibilityAware {
 }
 type Lifecycle = keyof IVisibilityAware;
 
+/** Content given as a factory is built here, once: the shell keeps the control it made as the lifecycle target (C# keeps the view its route factory built). */
+function Built(content: ShellContent | undefined): Exclude<ShellContent, () => SkiaControl> | undefined {
+  return typeof content === "function" ? content() : content;
+}
+
 /** Calls `what` on `view` when it has it; a disposed control is not told (OnRemoved comes before disposal). */
 function Send(view: ShellContent | undefined, what: Lifecycle): void {
   if (!view || typeof view === "function") return;
@@ -550,7 +555,8 @@ export class SkiaShell extends SkiaLayer {
     c.Dispose();
   }
 
-  private SetRoot(tab: number, old: ShellContent | undefined, root: ShellContent | undefined): void {
+  private SetRoot(tab: number, old: ShellContent | undefined, given: ShellContent | undefined): void {
+    const root = Built(given);
     const c = this.containers[tab];
     this.Release(old, c);
     this.tabRoots[tab] = root;
@@ -853,7 +859,7 @@ export class SkiaShell extends SkiaLayer {
     const { name, args } = SplitRoute(route);
     const factory = this.Routes[name];
     let content: ShellContent | undefined;
-    try { content = factory ? factory({ ...args, ...memory }) : undefined; } catch (e) { SkiaShell.PageFailedLog(route, e); return undefined; }
+    try { content = Built(factory ? factory({ ...args, ...memory }) : undefined); } catch (e) { SkiaShell.PageFailedLog(route, e); return undefined; }
     const insets = this.EffectiveInsets;
     const navTop = this.navBarHeight + insets.Top;
     const host = this.Create(SkiaLayer, { VerticalOptions: "Fill", HorizontalOptions: "Fill", Margin: T(0, 0, 0, this.RootBottom), BackgroundColor: this.pageBackgroundColor, IsVisible: true, BlockGesturesBelow: true });
@@ -1131,7 +1137,8 @@ export class SkiaShell extends SkiaLayer {
   }
 
   /** Shows `content` centered over the page (C# OpenPopupAsync): scales in, a tap outside closes it. */
-  async OpenPopupAsync(content: ShellContent, options?: PopupOptions): Promise<void> {
+  async OpenPopupAsync(given: ShellContent, options?: PopupOptions): Promise<void> {
+    const content = Built(given)!;
     const animated = options?.animated ?? true;
     if (!this.CanNavigate(this.Route, "Push")) return;
     const id = this.nextId++;
@@ -1209,7 +1216,8 @@ export class SkiaShell extends SkiaLayer {
   }
 
   /** Shows `content` full screen in a drawer sliding up from the bottom (C# PushModalAsync). */
-  async PushModalAsync(content: ShellContent, options?: ModalOptions): Promise<void> {
+  async PushModalAsync(given: ShellContent, options?: ModalOptions): Promise<void> {
+    const content = Built(given)!;
     const animated = options?.animated ?? true;
     if (!this.CanNavigate(this.Route, "Push")) return;
     const id = this.nextId++;
@@ -1279,7 +1287,7 @@ export class SkiaShell extends SkiaLayer {
       const id = this.nextId++;
       const body: ShellContent = typeof content === "string"
         ? this.Create(SkiaRichLabel, { Text: content, TextColor: ShellDefaults.ToastTextColor, FontFamily: ShellDefaults.ToastTextFont || undefined, FontSize: ShellDefaults.ToastTextSize, Margin: new Thickness(ShellDefaults.ToastTextMargins), HorizontalOptions: "Fill" })
-        : content;
+        : Built(content)!;
       const entry = { id, body } as Overlay;
       entry.ctrl = this.Create(SkiaLayer, { HorizontalOptions: "Fill", VerticalOptions: "End", ZIndex: ShellDefaults.ZIndexToasts + id, BackgroundColor: ShellDefaults.ToastBackgroundColor, BlockGesturesBelow: true, UseCache: "Operations", Opacity: 0 });
       entry.content = this.Create(SkiaLayer, { HorizontalOptions: "Fill" });
