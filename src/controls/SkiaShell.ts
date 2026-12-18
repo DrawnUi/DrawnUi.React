@@ -129,6 +129,32 @@ export interface ShellContentHost {
   /** Resolves once the content is in place; the shell waits for it before it animates or reports the navigation. */
   Ready?(): Promise<void>;
 }
+/**
+ * Navigation lifecycle of what the shell shows (C# IVisibilityAware), every method optional. A page, popup or modal
+ * gets OnAppearing before it is added and OnDisappearing when its closing starts; whenever the layers change, the view
+ * that stopped being on top gets OnDisappeared and the new top one OnAppeared. OnRemoved comes once each time the view
+ * leaves its stack for good (a popped page, a closed popup, modal or toast), after the exit animation and
+ * OnDisappearing, before it is disposed; never for a view that is only covered or for a tab switch. A control that is
+ * shell content implements the methods it needs; JSX content uses `useShellLifecycle`. A handler that throws is logged.
+ */
+export interface IVisibilityAware {
+  OnAppearing?(): void;
+  OnAppeared?(): void;
+  OnDisappearing?(): void;
+  OnDisappeared?(): void;
+  OnRemoved?(): void;
+}
+type Lifecycle = keyof IVisibilityAware;
+
+/** Calls `what` on `view` when it has it; a disposed control is not told (OnRemoved comes before disposal). */
+function Send(view: ShellContent | undefined, what: Lifecycle): void {
+  if (!view || typeof view === "function") return;
+  if ((view as SkiaControl).IsDisposed) return;
+  const f = (view as IVisibilityAware)[what];
+  if (typeof f !== "function") return;
+  try { f.call(view); } catch (e) { console.error(`DrawnUi: ${what} of a shell view failed`, e); }
+}
+
 /** What the shell shows: a control, a function making one (built when shown), or a host filling the room itself. */
 export type ShellContent = SkiaControl | (() => SkiaControl) | ShellContentHost;
 /** Route name -> page factory receiving the navigation arguments (C# Routes). */
@@ -214,6 +240,8 @@ interface Overlay {
   animated?: boolean;
   /** A modal whose close started: out of the modal stack while it still slides away. */
   left?: boolean;
+  /** OnDisappearing was sent (its close started). */
+  disappearing?: boolean;
 }
 
 /** Canvas width in points for a control (page slide distance); falls back to the window. */
@@ -399,6 +427,10 @@ export class SkiaShell extends SkiaLayer {
   /** The tab root leaving during an animated switch (C# PreviousVisibleView) and the slide direction. */
   private tabTransition?: { from: number; dir: 1 | -1 };
   private nextId = 1;
+  /** The view last told OnAppeared (C# _topmost). */
+  private topmost?: ShellContent;
+  /** PopToRoot: no appeared / disappeared until the stacks are final. */
+  private holdLayers = false;
   private lastRoute?: string;
   private started = false;
   private unsubscribeInsets?: () => void;
@@ -522,7 +554,46 @@ export class SkiaShell extends SkiaLayer {
     const c = this.containers[tab];
     this.Release(old, c);
     this.tabRoots[tab] = root;
+    if (root && tab === this.selected) Send(root, "OnAppearing");
     this.Place(root, c);
+    this.OnLayersChanged(old);
+  }
+
+  // ---- visibility (C# IVisibilityAware) ----
+
+  /** The view the user is looking at: the top popup, else the top modal, else the top page of the selected tab, else its root. */
+  GetTopmostView(): ShellContent | undefined {
+    const popup = this.popups[this.popups.length - 1];
+    if (popup) return popup.body;
+    const modal = [...this.modals].reverse().find((m) => !m.left);
+    if (modal) return modal.body;
+    const s = this.Stack;
+    return s.length ? s[s.length - 1].Content : this.tabRoots[this.selected];
+  }
+
+  /** The layers changed: the view that stopped being on top gets OnDisappeared, the new top one OnAppeared; a removed view that was not on top still gets its OnDisappeared. Runs before the removed view is disposed. */
+  private OnLayersChanged(disappeared?: ShellContent): void {
+    if (this.holdLayers) {
+      Send(disappeared, "OnDisappeared");
+      if (this.topmost === disappeared) this.topmost = undefined; // already told
+      return;
+    }
+    const top = this.GetTopmostView();
+    if (this.topmost !== top) {
+      if (this.topmost === disappeared) disappeared = undefined;
+      Send(this.topmost, "OnDisappeared");
+      this.topmost = top;
+      Send(top, "OnAppeared");
+    }
+    if (disappeared) Send(disappeared, "OnDisappeared");
+  }
+
+  /** A page leaves its stack for good: told, then its room is disposed. */
+  private RemovePage(p: PageEntry): void {
+    Send(p.Content, "OnDisappearing");
+    this.OnLayersChanged(p.Content);
+    Send(p.Content, "OnRemoved");
+    this.RemovePageHost(p);
   }
 
   private ContainerProps(t: number): ControlProps {
@@ -864,14 +935,20 @@ export class SkiaShell extends SkiaLayer {
   private ReplaceStack(tab: number, routes: readonly string[]): void {
     const old = this.stacks[tab] ?? [];
     const next: PageEntry[] = [];
-    old.forEach((p, i) => { if (routes[i] !== p.Route) this.RemovePageHost(p); });
+    const held = this.holdLayers;
+    this.holdLayers = true; // the stack is final first
     this.stacks[tab] = next;
+    for (const p of [...old].reverse()) if (routes[old.indexOf(p)] !== p.Route) this.RemovePage(p);
     // a page that cannot be built ends the stack there: the pages above it have nothing to stand on
     for (let i = 0; i < routes.length; i++) {
-      const p = old[i] && old[i].Route === routes[i] ? old[i] : this.CreatePage(routes[i], undefined, tab, i === 0);
-      if (!p) { for (const q of old.slice(i)) this.RemovePageHost(q); this.TrimHistory(next.length); break; }
+      const kept = old[i] && old[i].Route === routes[i] && !old[i].Host.IsDisposed ? old[i] : undefined;
+      const p = kept ?? this.CreatePage(routes[i], undefined, tab, i === 0);
+      if (!p) { for (const q of old.slice(i).reverse()) if (!q.Host.IsDisposed) this.RemovePage(q); this.TrimHistory(next.length); break; }
+      if (!kept && tab === this.selected) Send(p.Content, "OnAppearing");
       next.push(p);
     }
+    this.holdLayers = held;
+    if (!held) this.OnLayersChanged();
     if (this.leaving && !next.includes(this.leaving)) this.leaving = undefined;
     this.RenderChrome();
     this.Notify();
@@ -895,8 +972,11 @@ export class SkiaShell extends SkiaLayer {
     const below = s[s.length - 2];
     const belowRoute = below?.Route ?? "";
     if (!this.CanNavigate(belowRoute, "Pop", current.Host, current.Host)) return false;
+    Send(current.Content, "OnDisappearing");
     await this.SlideOut(current, animated);
     for (const stack of this.stacks) { const i = stack.indexOf(current); if (i >= 0) stack.splice(i, 1); }
+    this.OnLayersChanged(current.Content); // before disposal: a disposed view is not told
+    Send(current.Content, "OnRemoved");
     this.RemovePageHost(current);
     this.RenderChrome();
     this.Notify();
@@ -915,6 +995,7 @@ export class SkiaShell extends SkiaLayer {
     if (!this.CanNavigate(full, "Push", undefined, s[s.length - 1]?.Host)) return;
     const entry = this.CreatePage(full, args ? { ...fromRoute, ...args } : undefined, this.selected, s.length === 0);
     if (!entry) return;
+    Send(entry.Content, "OnAppearing");
     s.push(entry);
     this.PushHistory("page", this.NavigationStack);
     if (animated) this.transitions++;
@@ -927,6 +1008,7 @@ export class SkiaShell extends SkiaLayer {
       this.RenderChrome();
     }
     await this.Ready(entry.Content);
+    this.OnLayersChanged();
     this.NotifyNavigated(full, "Push", entry.Host.IsDisposed ? undefined : entry.Host);
   }
 
@@ -948,7 +1030,10 @@ export class SkiaShell extends SkiaLayer {
       this.history = this.history.filter((k) => k !== "page");
       if (pages) window.history.replaceState({ [HISTORY_KEY]: this.history.length }, "", this.HashFor([]));
     }
-    for (let t = 0; t < this.stacks.length; t++) { for (const p of this.stacks[t]) this.RemovePageHost(p); this.stacks[t] = []; }
+    this.holdLayers = true; // no appeared / disappeared for hidden tabs until every stack is empty
+    for (let t = 0; t < this.stacks.length; t++) { const pages = this.stacks[t]; this.stacks[t] = []; for (const p of pages.reverse()) this.RemovePage(p); }
+    this.holdLayers = false;
+    this.OnLayersChanged();
     this.RenderChrome();
     this.Notify();
     this.CheckRoute();
@@ -957,8 +1042,9 @@ export class SkiaShell extends SkiaLayer {
   /** Pops every page of the current tab (C# PopTabToRoot). */
   async PopTabToRootAsync(): Promise<void> {
     this.leaving = undefined;
-    for (const p of this.Stack) this.RemovePageHost(p);
+    const pages = this.Stack;
     this.stacks[this.selected] = [];
+    for (const p of pages.reverse()) this.RemovePage(p);
     this.RenderChrome();
     this.Notify();
     this.CheckRoute();
@@ -972,7 +1058,14 @@ export class SkiaShell extends SkiaLayer {
     const from = this.selected;
     this.leaving = undefined;
     if (to === from) { this.RenderChrome(); return; }
-    if (!this.AnimateTabs) { this.selected = to; this.RenderChrome(); this.Notify(); this.TabSelected?.(to); this.CheckRoute(); return; }
+    Send(this.GetTopmostView(), "OnDisappearing");
+    if (!this.AnimateTabs) {
+      this.selected = to;
+      Send(this.GetTopmostView(), "OnAppearing");
+      this.RenderChrome(); this.Notify(); this.TabSelected?.(to); this.CheckRoute();
+      this.OnLayersChanged();
+      return;
+    }
     // C# SelectRightTab / SelectLeftTab: the new root slides in from 0.75 width with a fade, the old one slides out.
     // The animations take their start values before the new root is placed off to the side, so the new root shows at
     // once over the old one sliding out under it (the shell has always done this, kept as is)
@@ -987,6 +1080,7 @@ export class SkiaShell extends SkiaLayer {
     ]);
     this.tabTransition = { from, dir };
     this.selected = to;
+    Send(this.GetTopmostView(), "OnAppearing");
     this.RenderChrome();
     this.Notify();
     this.TabSelected?.(to);
@@ -996,6 +1090,7 @@ export class SkiaShell extends SkiaLayer {
     prev.IsVisible = false; prev.TranslationX = 0; prev.TranslationY = 0;
     this.tabTransition = undefined;
     this.RenderChrome();
+    this.OnLayersChanged();
   }
 
   // ---- popups ----
@@ -1004,6 +1099,8 @@ export class SkiaShell extends SkiaLayer {
     if (p.closing) return false;
     if (!this.CanNavigate(this.Route, "Pop", p.content, p.content)) return false;
     p.closing = true;
+    p.disappearing = true;
+    Send(p.body, "OnDisappearing");
     if (animated && p.animated !== false && p.content) {
       await AnimateWithTimeout(Promise.all([p.ctrl.FadeToAsync(0, ShellDefaults.PopupsAnimationSpeed), p.content.ScaleToAsync(0, 0, ShellDefaults.PopupsAnimationSpeed)]));
     }
@@ -1020,6 +1117,11 @@ export class SkiaShell extends SkiaLayer {
   private RemoveOverlay(list: Overlay[], o: Overlay): void {
     const i = list.indexOf(o);
     if (i >= 0) list.splice(i, 1);
+    if (list !== this.toasts) { // a toast is no layer: it gets OnRemoved only (C#)
+      if (!o.disappearing) { o.disappearing = true; Send(o.body, "OnDisappearing"); } // a modal dragged down
+      this.OnLayersChanged(o.body);
+    }
+    if (i >= 0) Send(o.body, "OnRemoved");
     if (!o.ctrl.IsDisposed) {
       this.RemoveSubView(o.ctrl);
       this.Detach(o.body);
@@ -1051,6 +1153,7 @@ export class SkiaShell extends SkiaLayer {
     });
     if (showOverlay) entry.ctrl.InsertChild(this.Create(SkiaBackdrop, { Blur: ShellDefaults.PopupsBackgroundBlur, BackgroundColor: overlay, InputTransparent: true }));
     entry.content = this.Create(SkiaLayer, { HorizontalOptions: "Center", VerticalOptions: "Center", Scale: animated ? 0.5 : 1 });
+    Send(content, "OnAppearing");
     this.Place(content, entry.content);
     entry.ctrl.InsertChild(entry.content);
     this.popups.push(entry);
@@ -1060,6 +1163,7 @@ export class SkiaShell extends SkiaLayer {
     this.PushHistory("popup", this.NavigationStack);
     await this.Ready(content);
     if (animated && !entry.ctrl.IsDisposed) await AnimateWithTimeout(Promise.all([entry.ctrl.FadeToAsync(1, ShellDefaults.PopupsAnimationSpeed), entry.content.ScaleToAsync(1, 1, ShellDefaults.PopupsAnimationSpeed)]));
+    if (this.popups.includes(entry)) this.OnLayersChanged();
     this.NotifyNavigated(this.Route, "Push", entry.content);
   }
 
@@ -1090,6 +1194,8 @@ export class SkiaShell extends SkiaLayer {
     if (top.closing) return false;
     if (!this.CanNavigate(this.Route, "Pop", top.drawer, top.drawer)) return false;
     top.closing = true;
+    top.disappearing = true;
+    Send(top.body, "OnDisappearing");
     this.LeaveModalStack(top);
     const drawer = top.drawer;
     if (drawer && drawer.IsOpen) {
@@ -1127,6 +1233,7 @@ export class SkiaShell extends SkiaLayer {
       IsOpenChanged: (_: SkiaDrawer, isOpen: boolean) => { if (!isOpen && !animated) userClosed(); },
     });
     entry.drawer = drawer;
+    Send(content, "OnAppearing");
     this.Place(content, drawer);
     entry.ctrl.InsertChild(drawer);
     this.modals.push(entry);
@@ -1138,6 +1245,8 @@ export class SkiaShell extends SkiaLayer {
     await WaitFor(() => drawer.DrawingRect.Height > 0 || drawer.IsDisposed); // first draw: the drawer measured its travel
     if (!drawer.IsDisposed) { drawer.IsOpen = true; if (!animated) opened(); }
     await AnimateWithTimeout(openedPromise);
+    // the React SkiaDrawer does not forward OnAppeared to its content (C#'s does): the shell sends it, once
+    if (this.modals.includes(entry)) this.OnLayersChanged();
     this.NotifyNavigated(this.Route, "Push", drawer);
   }
 

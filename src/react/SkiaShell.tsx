@@ -2,11 +2,11 @@ import { createContext, forwardRef, useContext, useImperativeHandle, useLayoutEf
 import type { Thickness } from "../core/Types";
 import type { SkiaControl } from "../core/SkiaControl";
 import type { SkiaLayout } from "../controls/SkiaLayout";
-import { SkiaShell as SkiaShellControl, SplitRoute, type ModalOptions, type PageMeta, type PopupOptions, type ShellArguments, type ShellContent, type ShellContentHost, type ShellNavBarInfo, type ShellRouteFactory, type ShellTab, type ShellTabBarInfo, type SkiaShellNavigatedArgs, type SkiaShellNavigatingArgs } from "../controls/SkiaShell";
+import { SkiaShell as SkiaShellControl, SplitRoute, type ModalOptions, type PageMeta, type PopupOptions, type ShellArguments, type ShellContent, type ShellContentHost, type IVisibilityAware, type ShellNavBarInfo, type ShellRouteFactory, type ShellTab, type ShellTabBarInfo, type SkiaShellNavigatedArgs, type SkiaShellNavigatingArgs } from "../controls/SkiaShell";
 import { Registry, createDrawnPortal, type DrawnContainer } from "./reconciler";
 
 // the shell itself lives in the engine ("drawnui-react/core" SkiaShell); these are its types and helpers
-export { BuildRoute, ShellDefaults, SplitRoute, type ModalOptions, type NavigationSource, type PopupOptions, type ShellArguments, type ShellNavBarInfo, type ShellTab, type ShellTabBarInfo, type SkiaShellNavigatedArgs, type SkiaShellNavigatingArgs } from "../controls/SkiaShell";
+export { BuildRoute, ShellDefaults, SplitRoute, type IVisibilityAware, type ModalOptions, type NavigationSource, type PopupOptions, type ShellArguments, type ShellNavBarInfo, type ShellTab, type ShellTabBarInfo, type SkiaShellNavigatedArgs, type SkiaShellNavigatingArgs } from "../controls/SkiaShell";
 
 /** Route name -> page factory receiving the navigation arguments. Pages are plain JSX, rendered inside the shell when navigated to. */
 const NO_PAGE_META: Record<string, PageMeta> = {};
@@ -121,7 +121,41 @@ let nextPortalKey = 1;
  * modal's drawer, a toast, a tab container). Its top-level controls go straight into that control, as JSX children of
  * it would, so the content keeps the contexts of the tree around `<SkiaShell>` and lays out exactly as before.
  */
-class PortalHost implements ShellContentHost, DrawnContainer {
+/** The lifecycle handlers of the JSX inside one shell room (useShellLifecycle). */
+const LifecycleContext = createContext<PortalHost | null>(null);
+
+/**
+ * Navigation lifecycle of the shell page, popup, modal or toast this JSX is shown in (C# IVisibilityAware): the same
+ * calls and order as engine controls get. Handlers are read at call time, so they can close over the latest state.
+ * Outside shell content it does nothing.
+ */
+export function useShellLifecycle(handlers: IVisibilityAware): void {
+  const host = useContext(LifecycleContext);
+  const latest = useRef(handlers);
+  latest.current = handlers;
+  useLayoutEffect(() => {
+    if (!host) return;
+    const sink = { get current() { return latest.current; } };
+    host.lifecycle.add(sink);
+    // shown before its content mounted (a root, a page appeared in the same frame): told now
+    if (host.appeared) sink.current.OnAppeared?.();
+    return () => { host.lifecycle.delete(sink); };
+  }, [host]);
+}
+
+class PortalHost implements ShellContentHost, DrawnContainer, IVisibilityAware {
+  /** useShellLifecycle handlers of the content. */
+  readonly lifecycle = new Set<{ readonly current: IVisibilityAware }>();
+  private Tell(what: keyof IVisibilityAware): void {
+    for (const s of [...this.lifecycle]) s.current[what]?.();
+  }
+  OnAppearing(): void { this.Tell("OnAppearing"); }
+  /** On top now (between OnAppeared and OnDisappeared). */
+  appeared = false;
+  OnAppeared(): void { this.appeared = true; this.Tell("OnAppeared"); }
+  OnDisappearing(): void { this.Tell("OnDisappearing"); }
+  OnDisappeared(): void { this.appeared = false; this.Tell("OnDisappeared"); }
+  OnRemoved(): void { this.Tell("OnRemoved"); }
   readonly key = `p${nextPortalKey++}`;
   private parent?: SkiaLayout;
   private readonly children: SkiaControl[] = [];
@@ -272,7 +306,7 @@ export const SkiaShell = forwardRef<ShellNavigation, SkiaShellProps>(function Sk
   const content = (h: PortalHost): ReactNode => {
     try { return h.render(); } catch (e) { queueMicrotask(() => bridge.core?.PageFailed(h, e)); return null; }
   };
-  const portal = (h: PortalHost) => createDrawnPortal(<>{content(h)}<Committed host={h} /></>, h, h.key);
+  const portal = (h: PortalHost) => createDrawnPortal(<LifecycleContext.Provider value={h}>{content(h)}<Committed host={h} /></LifecycleContext.Provider>, h, h.key);
   return (
     <ShellContext.Provider value={nav}>
       <ShellHostTag Bridge={bridge} VerticalOptions="Fill" Routes={engineRoutes} Titles={Titles} PageMeta={PageMeta} AppTitle={AppTitle} NavBarHeight={NavBarHeight} NavBarColor={NavBarColor}
