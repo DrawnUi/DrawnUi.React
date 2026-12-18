@@ -157,6 +157,30 @@ const count = (s: string, what: string) => s.split(" ").filter((x) => x === what
   s = take();
   check("factory modal: gets the calls, removed once", s === "fm:Appearing home:Disappeared fm:Appeared fm:Disappearing fm:Disappeared home:Appeared fm:Removed" && !!fm?.IsDisposed, s);
 
+  // Navigated for a popup: one Push and one Pop, animated or not; later layouts add nothing
+  for (const animated of [false, true]) {
+    const nav: string[] = [];
+    shell.Navigated = (e) => nav.push(e.Source);
+    await settle(shell.OpenPopupAsync(new Rec("np"), { animated }));
+    await frames(5);
+    await settle(shell.ClosePopupAsync(animated));
+    await frames(5);
+    shell.Navigated = undefined;
+    take();
+    check(`popup (animated ${animated}): Navigated Push once, Pop once`, nav.join(" ") === "Push Pop", nav.join(" "));
+  }
+
+  // quick tab changes: serialized, the last wins, every promise settles
+  shell.AnimateTabs = true;
+  const settled: boolean[] = [false, false, false];
+  const quick = [shell.SelectTabAsync(1), shell.SelectTabAsync(0), shell.SelectTabAsync(1)].map((p, i) => p.then(() => { settled[i] = true; }));
+  await settle(Promise.all(quick));
+  await frames(5);
+  check("quick tab changes 1, 0, 1: all settle, tab 1 on top", settled.every(Boolean) && shell.SelectedTab === 1 && shell.GetTopmostView() === made.search && !!made.search.Parent?.IsVisible && made.search.Parent?.TranslationX === 0 && !made.home.Parent?.IsVisible, `visible ${made.search.Parent?.IsVisible} x ${made.search.Parent?.TranslationX} home visible ${made.home.Parent?.IsVisible} settled ${settled} tab ${shell.SelectedTab} top ${(shell.GetTopmostView() as Rec | undefined)?.Name}`);
+  await settle(shell.SelectTabAsync(0));
+  shell.AnimateTabs = false;
+  take();
+
   // a handler that throws is logged and the navigation goes on
   const bad = new Rec("bad");
   bad.OnRemoved = () => { throw new Error("handler"); };

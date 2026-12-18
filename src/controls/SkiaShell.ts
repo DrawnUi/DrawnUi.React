@@ -1060,7 +1060,14 @@ export class SkiaShell extends SkiaLayer {
   }
 
   /** Tabs (C# SkiaViewSwitcher.SelectedIndex): each tab keeps its own page stack. */
-  async SelectTabAsync(index: number): Promise<void> {
+  SelectTabAsync(index: number): Promise<void> {
+    // one change at a time: overlapping slides of the same containers hid the selected tab; queued, the last call wins
+    const run = this.tabQueue.then(() => this.SelectTabNow(index));
+    this.tabQueue = run.catch(() => {});
+    return run;
+  }
+  private tabQueue: Promise<void> = Promise.resolve();
+  private async SelectTabNow(index: number): Promise<void> {
     if (!this.HasTabs) return;
     this.EnsureContainers();
     const to = Math.max(0, Math.min(this.tabs!.length - 1, index));
