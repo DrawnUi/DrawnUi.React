@@ -103,11 +103,39 @@ export class SkiaImage extends SkiaControl {
   /** Cancels the load of the source shown before: a recycled cell's old picture leaves the queue or stops downloading. */
   private loadCancel?: AbortController;
 
+  /**
+   * Retries after a failed load (DrawnUI for Rust `retry_loading`): 0 = none, N = up to N tries after the first
+   * failure, -1 = until the source changes. Waits from each failure: 1 s, 4 s, 15 s, then 15 s. Every control showing
+   * the same source shares one timer and one request. The browser's `online` event reloads every failed image whatever
+   * this value. Error is raised once per failed try.
+   */
+  RetryLoading = 1;
+  /** The last try of the current source failed. */
+  HasError = false;
+
   /** URL of the image; setting it starts loading, the control redraws when the image arrives. */
   get Source(): string { return this.source; }
   set Source(value: string) {
     if (this.source === value) return;
+    if (this.source) ImageRetries.Leave(this.source, this);
     this.source = value;
+    this.Load();
+  }
+
+  /** @internal Loads the current source again (a retry, the network back). */
+  Reload(): void { if (this.source && !this.IsDisposed) this.Load(); }
+
+  private Failed(value: string, generation: number, error: Error): void {
+    if (generation !== this.loadGeneration || this.IsDisposed) return;
+    this.IsLoading = false;
+    this.HasError = true;
+    this.Error?.(this, error);
+    ImageRetries.Failed(value, this);
+  }
+
+  private Load(): void {
+    const value = this.source;
+    this.HasError = false;
     const generation = ++this.loadGeneration;
     this.loadCancel?.abort(); this.loadCancel = undefined;
     this.Show(undefined);
@@ -120,14 +148,15 @@ export class SkiaImage extends SkiaControl {
         SkiaImageManager.Instance.Hold(image); SkiaImageManager.Instance.Free(image);
         return;
       }
+      if (!image) { this.Failed(value, generation, new Error(`DrawnUi: cannot load image '${value}'`)); return; }
       this.IsLoading = false;
-      if (!image) { this.Error?.(this, new Error(`DrawnUi: cannot load image '${value}'`)); return; }
+      ImageRetries.Loaded(value, this);
       this.Show(image);
       this.Update();
       this.Success?.(this, value);
     }, (e) => {
       if (cancel.signal.aborted) return; // this control let the load go (another source, disposed)
-      if (generation === this.loadGeneration && !this.IsDisposed) { this.IsLoading = false; this.Error?.(this, e instanceof Error ? e : new Error(String(e))); }
+      this.Failed(value, generation, e instanceof Error ? e : new Error(String(e)));
     });
   }
 
@@ -262,7 +291,75 @@ export class SkiaImage extends SkiaControl {
     this.tileShader?.delete(); this.tileShader = undefined; this.tileShaderKey = undefined;
     this.loadGeneration++;
     this.loadCancel?.abort(); this.loadCancel = undefined;
+    if (this.source) ImageRetries.Leave(this.source, this);
     this.Show(undefined);
     super.OnDisposing();
   }
 }
+
+/** The wait before try `done + 1`: 1 s, 4 s, 15 s, then 15 s. */
+const retryDelayMs = (done: number): number => [1000, 4000][done] ?? 15000;
+
+/**
+ * Retries of failed image loads (DrawnUI for Rust `Images::retries`): one timer per source, shared by the controls
+ * that show it with an error; plus every failed control, reloaded when the browser is back online.
+ */
+export const ImageRetries = {
+  /** Source to { tries made, pending timer, controls waiting for it, controls whose retry is out }. */
+  entries: new Map<string, { done: number; timer?: ReturnType<typeof setTimeout>; controls: Set<SkiaImage>; out: Set<SkiaImage> }>(),
+  /** Controls whose current source failed: reloaded on `online`. */
+  failed: new Set<SkiaImage>(),
+  listening: false,
+
+  Failed(source: string, control: SkiaImage): void {
+    this.failed.add(control);
+    if (!this.listening && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      this.listening = true;
+      window.addEventListener("online", () => this.Online());
+    }
+    let r = this.entries.get(source);
+    if (!r) this.entries.set(source, r = { done: 0, controls: new Set(), out: new Set() });
+    r.out.delete(control);
+    const n = control.RetryLoading;
+    if (n < 0 || r.done < n) r.controls.add(control);
+    if (r.controls.size === 0) { if (r.out.size === 0) this.Drop(source); return; }
+    if (r.timer === undefined) r.timer = setTimeout(() => this.Due(source), retryDelayMs(r.done));
+  },
+
+  Due(source: string): void {
+    const r = this.entries.get(source);
+    if (!r) return;
+    r.timer = undefined;
+    r.done++;
+    const controls = [...r.controls];
+    r.controls.clear();
+    for (const c of controls) {
+      if (c.HasError && c.Source === source && !c.IsDisposed) { r.out.add(c); c.Reload(); }
+    }
+    if (r.out.size === 0 && r.controls.size === 0) this.Drop(source);
+  },
+
+  /** The control moved on from `source` or went: out of its retries at once; the timer goes with its last control. */
+  Leave(source: string, control: SkiaImage): void {
+    this.failed.delete(control);
+    const r = this.entries.get(source);
+    if (!r) return;
+    r.controls.delete(control); r.out.delete(control);
+    if (r.controls.size === 0 && r.out.size === 0) this.Drop(source);
+  },
+
+  Loaded(source: string, control: SkiaImage): void { this.failed.delete(control); this.Drop(source); },
+
+  Drop(source: string): void {
+    const r = this.entries.get(source);
+    if (r?.timer !== undefined) clearTimeout(r.timer);
+    this.entries.delete(source);
+  },
+
+  /** The network is back: every image whose load failed asks for its source again. */
+  Online(): void {
+    const controls = [...this.failed];
+    this.failed.clear();
+    for (const c of controls) if (c.HasError && !c.IsDisposed) c.Reload();
+  },
+};
