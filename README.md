@@ -49,6 +49,13 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.6.0
+
+- Pages, popups and modals of SkiaShell get OnAppearing, OnAppeared, OnDisappearing, OnDisappeared and OnRemoved; JSX content gets them with useShellLifecycle.
+- Fiddle: widgets embedded in other sites exchange parameters and events with their page (Query, Emit, Open, Load, Ready, OnMessage).
+- Quick tab changes always end on the tab you picked.
+- A long press on the canvas never selects page text or opens the browser callout.
+
 ## What's new in 1.5.0
 
 - Static search-engine pages: each screen gets its own page with its own title, description and share picture (PageMeta, drawnUiPrerender Vite plugin).

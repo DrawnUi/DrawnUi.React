@@ -2,8 +2,6 @@
 name: drawnui-react
 description: "Build web UIs with DrawnUi.React (npm `drawnui-react`) — the DrawnUi (.NET) drawn-UI engine in TypeScript on CanvasKit (Skia WASM), composed with React through a custom react-reconciler. Use for any app using `drawnui-react` / `drawnui-react/core`, and for porting DrawnUi XAML / C# screens to React. Demo: https://helloreact.drawnui.net, source: https://github.com/DrawnUi/DrawnUi.React"
 ---
-<!-- Copy of skills/drawnui-react in https://github.com/DrawnUi/DrawnUi.Skills: edit it there, this file is overwritten. -->
-
 
 # DrawnUi.React
 
@@ -149,6 +147,12 @@ createRoot(document.getElementById("root")!).render(
   page): a component that mounts later and needs the route reads `useShell().Route` or keeps the last value it got.
   The built-in bar speaks the app's language: `BackText="‹  Retour"` and `HomeText="Accueil"` (screen readers get
   Back without the arrow); `SkiaLabel.CopyButtonText` names the Copy button of a touch selection.
+  Lifecycle (1.6.0): pages, popups, modals and toasts get `OnAppearing` / `OnAppeared` / `OnDisappearing` /
+  `OnDisappeared` / `OnRemoved` (`IVisibilityAware`, same calls as .NET). JSX content:
+  `useShellLifecycle({ OnAppeared, OnDisappeared, OnRemoved })`; an engine control implements the methods. Pause on
+  `OnDisappeared`, resume on `OnAppeared`, release what the view holds outside itself (streams, timers,
+  subscriptions) in `OnRemoved`: it comes once when the view leaves its stack for good, never for a covered page or a
+  tab switch.
   Own bars: `NavBarTemplate={(info) => <MyBar />}` (info: `Route`, `Title`, `CanGoBack`, `IsRoot`) replaces Back /
   title / Home on every pushed page, NavBarHeight tall at the top; its buttons call `useShell().GoBackAsync()` /
   `PopToRootAsync()`. `TabBarTemplate={(info) => <MyTabs />}` (info: `Tabs`, `SelectedTab`, re-rendered on every tab
@@ -455,6 +459,13 @@ createRoot(document.getElementById("root")!).render(
   engine loader (images, sprites, fonts, SVG, GIF, Lottie, shaders) fetches through `Super.ResolveAssetUrl`, which
   adds `?v=<hash>`, so browsers and CDNs can cache those files for long without serving an old copy after a change.
   Bundled files already have hashed names. Replace `Super.ResolveAssetUrl` to map sources yourself (a CDN prefix).
+- Embedded widgets (1.6.0), `import { Fiddle } from "drawnui-react"`, same API as DrawnUI Fiddle for .NET and Rust:
+  `Fiddle.Query.Int("count", 5)` (URL parameters, case-insensitive; `Text`, `Double`, `Bool`, `Csv`, `List`),
+  `Fiddle.Emit("buy", { plan: "premium" })` (to the embedding page as `{ fiddle, app, data }`, JSON up to 4 KB),
+  `Fiddle.Open(url)` (the page decides when embedded), `Fiddle.Load(httpsUrl, json => ..., err => ...)` (256 KB),
+  `Fiddle.HoldReady()` / `Fiddle.Ready()` (the `ready` message follows the first complete frame), and events from
+  the page: `Fiddle.OnMessage((name, data) => ...)` for `iframe.contentWindow.postMessage({ fiddle: name, data }, "*")`,
+  no reload. The page listens with `addEventListener("message", e => e.data.fiddle)`.
 - SEO Pre-render, a page per screen (1.5.0): `SkiaShell` `PageMeta={{ "": {...}, route: { Address, Title,
   Description, Image, ImageAlt, Export } }}` (all optional; Address default from the nav title, `Export: false` for
   routes that need arguments). Put startup and the content inside `<Canvas>` in a module without DOM code
