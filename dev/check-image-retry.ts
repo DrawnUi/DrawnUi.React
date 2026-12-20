@@ -4,7 +4,9 @@
 // - Error once per failed try; a source that loads on a retry shows its picture;
 // - a source change cancels the retry, and a later failure of the old source never reaches the control;
 // - 10 controls on one source make one request per try;
-// - recycled cells rebound 200 times leave no growing lists; the `online` event reloads every failed image.
+// - recycled cells rebound 200 times leave no growing lists; the `online` event reloads every failed image;
+// - stress: random rebinds while sources fail and come back mid-retry, random latency: every picture shown is its
+//   cell's current source; Dispose stops the retry (no request for its source afterwards).
 import { Super, SkiaImageManager, SkiaImage, ImageRetries } from "../src/index.ts";
 
 declare const CanvasKitInit: (o: { locateFile: () => string }) => Promise<any>;
@@ -114,6 +116,55 @@ async function advance(ms: number): Promise<number[]> {
   ImageRetries.Online(); await settle();
   check("online: reloaded and shown", !!off.c.LoadedSource && !off.c.HasError && req("net.png") === 2);
   off.c.Dispose();
+
+  // stress: 30 cells rebind at random over 12 sources whose loads take random time, fail and come back mid-retry;
+  // each source's picture has its own color, so a picture that lands in the wrong cell is seen
+  {
+    let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const colorOf = (i: number) => CK.Color((i * 53) % 256, (i * 97) % 256, (i * 151) % 256, 1);
+    const pics = Array.from({ length: 12 }, (_, i) => {
+      const s = CK.MakeSurface(4, 4); s.getCanvas().clear(colorOf(i));
+      const sn = s.makeImageSnapshot(); const b: Uint8Array = sn.encodeToBytes(); sn.delete(); s.delete(); return b;
+    });
+    const up = new Set<number>();
+    (globalThis as { fetch: unknown }).fetch = async (url: string) => {
+      const i = Number(String(url).match(/s(\d+)\.png/)![1]);
+      await new Promise((r) => realTimeout(r, 1 + Math.floor(rnd() * 40)));
+      return up.has(i) && rnd() > 0.3 ? new Response(pics[i], { status: 200 }) : new Response("no", { status: 503 });
+    };
+    SkiaImageManager.Instance.ClearCache();
+    const cells = Array.from({ length: 30 }, () => { const c = new SkiaImage(); c.RetryLoading = -1; return c; });
+    for (let step = 0; step < 400; step++) {
+      const c = cells[Math.floor(rnd() * cells.length)];
+      c.Source = `https://x.test/s${Math.floor(rnd() * 12)}.png?stress`;
+      if (rnd() < 0.15) { const i = Math.floor(rnd() * 12); if (up.has(i)) up.delete(i); else up.add(i); }
+      if (step % 10 === 0) await advance(1000 + Math.floor(rnd() * 15000)); else await new Promise((r) => realTimeout(r, Math.floor(rnd() * 6)));
+    }
+    for (let i = 0; i < 12; i++) up.add(i);
+    for (let k = 0; k < 12; k++) await advance(16000);
+    await new Promise((r) => realTimeout(r, 300));
+    let wrong = 0, shown = 0, missing = 0;
+    for (const c of cells) {
+      const i = Number(c.Source.match(/s(\d+)\.png/)![1]);
+      const img = c.LoadedSource;
+      if (!img) { missing++; continue; }
+      shown++;
+      const px = img.readPixels(0, 0, { width: 1, height: 1, colorType: CK.ColorType.RGBA_8888, alphaType: CK.AlphaType.Unpremul, colorSpace: CK.ColorSpace.SRGB }) as Uint8Array;
+      const want = colorOf(i);
+      if (Math.abs(px[0] - want[0] * 255) > 1 || Math.abs(px[1] - want[1] * 255) > 1 || Math.abs(px[2] - want[2] * 255) > 1) wrong++;
+    }
+    check("stress, 400 random rebinds while sources fail and come back: every picture shown is its cell's current source", wrong === 0, `${shown} shown, ${missing} nothing, ${wrong} wrong`);
+    check("stress: with every source back, every cell shows its picture", missing === 0, `${missing} empty`);
+
+    // dispose stops the retry: no request for its source afterwards
+    let after = 0;
+    (globalThis as { fetch: unknown }).fetch = async (url: string) => { if (String(url).includes("gone.png")) after++; return new Response("no", { status: 503 }); };
+    const gone = new SkiaImage(); gone.RetryLoading = -1; gone.Source = "https://x.test/gone.png"; await settle();
+    const first = after; gone.Dispose(); after = 0;
+    await advance(120000);
+    check("dispose stops the retry: no request for its source afterwards", first === 1 && after === 0 && !ImageRetries.entries.has("https://x.test/gone.png"), `first ${first}, after ${after}`);
+    for (const c of cells) c.Dispose();
+  }
 
   console.log(failures ? `FAIL: ${failures} checks` : "OK: failed images retry as DrawnUI for Rust's retry_loading");
   process.exit(failures ? 1 : 0);
