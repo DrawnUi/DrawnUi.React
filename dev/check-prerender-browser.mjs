@@ -67,8 +67,8 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
     await shows("Shapes"); await sleep(300);
     const shapesTitle = await tab();
     check(`${name}: a tap gives the screen's title`, shapesTitle.endsWith(` - ${app}`) && shapesTitle !== home, shapesTitle);
-    await page.goBack(); await shows("DrawnUI for React"); await sleep(300);
-    check(`${name}: Back gives the home title again`, (await tab()) === home, await tab());
+    await page.goBack(); await shows("DrawnUI for React");
+    check(`${name}: Back gives the home title again`, await until(async () => (await tab()) === home, 3000), await tab());
     await page.goto(`${base}/react-pong-game/`); await shows("Pong"); await sleep(1200);
     const pongTitle = await tab();
     check(`${name}: a deep link has its page title`, pongTitle === `Pong game in React - ${app}`, pongTitle);
