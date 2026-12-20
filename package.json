@@ -63,6 +63,8 @@
     "sync:skills": "node dev/sync-skills.mjs",
     "check:prerender": "node dev/check.mjs dev/check-prerender.tsx",
     "browser:prerender": "node dev/check-prerender-browser.mjs",
+    "check:fiddle": "node dev/check.mjs dev/check-fiddle.ts",
+    "browser:fiddle": "node dev/check-fiddle-browser.mjs",
     "check:recycling": "node dev/check.mjs dev/check-recycling.ts",
     "check:keyboard": "node dev/check.mjs dev/check-keyboard.ts",
     "check:wheel": "node dev/check.mjs dev/check-wheel.ts",

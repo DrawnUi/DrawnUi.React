@@ -1,4 +1,5 @@
 export * from "./core/Types";
+export * from "./core/Fiddle";
 export * from "./core/Gestures";
 export * from "./core/Styles";
 export * from "./core/Easing";
