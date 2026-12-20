@@ -1,5 +1,5 @@
 import type { ColorFilter, Image, ImageFilter, Shader } from "canvaskit-wasm";
-import { type DrawingContext, SkiaControl } from "../core/SkiaControl";
+import { CanvasLeaveWatchers, type DrawingContext, SkiaControl } from "../core/SkiaControl";
 import { type LoadPriority, SkiaImageManager } from "../core/SkiaImageManager";
 import { Super } from "../core/Super";
 import { type Color, Colors, type DrawImageAlignment, SKRect, ScaledSize, type TransformAspect } from "../core/Types";
@@ -122,6 +122,14 @@ export class SkiaImage extends SkiaControl {
     this.Load();
   }
 
+  /** Left its canvas with a failed load: out of the retries; drawn again, it tries once more. */
+  private retryParked = false;
+  override OnLeftCanvas(): void {
+    if (!this.source) return;
+    ImageRetries.Leave(this.source, this);
+    this.retryParked = this.HasError;
+  }
+
   /** @internal Loads the current source again (a retry, the network back). */
   Reload(): void { if (this.source && !this.IsDisposed) this.Load(); }
 
@@ -227,6 +235,7 @@ export class SkiaImage extends SkiaControl {
   }
 
   protected override Paint(ctx: DrawingContext): void {
+    if (this.retryParked) { this.retryParked = false; if (this.HasError) this.Reload(); }
     const img = this.LoadedSource;
     if (!img) return;
     const dest = ctx.Destination;
@@ -313,6 +322,7 @@ export const ImageRetries = {
 
   Failed(source: string, control: SkiaImage): void {
     this.failed.add(control);
+    CanvasLeaveWatchers.add(control); // removed from the tree without Dispose: OnLeftCanvas takes it out
     if (!this.listening && typeof window !== "undefined" && typeof window.addEventListener === "function") {
       this.listening = true;
       window.addEventListener("online", () => this.Online());
@@ -342,6 +352,7 @@ export const ImageRetries = {
   /** The control moved on from `source` or went: out of its retries at once; the timer goes with its last control. */
   Leave(source: string, control: SkiaImage): void {
     this.failed.delete(control);
+    CanvasLeaveWatchers.delete(control);
     const r = this.entries.get(source);
     if (!r) return;
     r.controls.delete(control); r.out.delete(control);
@@ -351,6 +362,7 @@ export const ImageRetries = {
   /** The source loaded: its timer goes, and controls still waiting on it with an error take the picture now. */
   Loaded(source: string, control: SkiaImage): void {
     this.failed.delete(control);
+    CanvasLeaveWatchers.delete(control);
     const waiting = [...(this.entries.get(source)?.controls ?? [])];
     this.Drop(source);
     for (const c of waiting) if (c !== control && c.HasError && c.Source === source && !c.IsDisposed) c.Reload();

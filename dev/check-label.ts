@@ -143,6 +143,24 @@ const WORDS = "The quick brown fox jumps over the lazy dog again and again";
   const para = tail("Studio\nHeadphones", 120);
   check("MaxLines 1: the next paragraph does not join the cut line", para === "Studio…", para);
 
+  // a NoWrap line wider than the label starts at the left edge and is cut at the right, whatever the alignment (C#)
+  {
+    const draw = (align: "Start" | "Center" | "End") => {
+      const l = measure((x) => { x.Text = WORDS; x.LineBreakMode = "NoWrap"; x.WidthRequest = 120; x.HorizontalTextAlignment = align; x.TextColor = "#FFFFFF"; }, 120, 40);
+      const surface = CK.MakeSurface(120, 40); const canvas = surface.getCanvas(); canvas.clear(CK.BLACK);
+      l.Render({ Context: { Canvas: canvas, Surface: surface }, Destination: new SKRect(0, 0, 120, 40), Scale: 1 } as never);
+      surface.flush();
+      const px = surface.makeImageSnapshot().readPixels(0, 0, { width: 120, height: 40, colorType: CK.ColorType.RGBA_8888, alphaType: CK.AlphaType.Unpremul, colorSpace: CK.ColorSpace.SRGB }) as Uint8Array;
+      surface.delete();
+      return px;
+    };
+    const start = draw("Start"), center = draw("Center"), end = draw("End");
+    const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+    const ink = (a: Uint8Array) => a.some((v, i) => i % 4 === 0 && v > 0);
+    check("NoWrap wider than the label: Center draws as Start (left edge, cut right)", ink(start) && same(start, center));
+    check("NoWrap wider than the label: End draws as Start", same(start, end));
+  }
+
   console.log(failures ? `FAIL: ${failures} checks` : "OK: label rules");
   process.exit(failures ? 1 : 0);
 })();

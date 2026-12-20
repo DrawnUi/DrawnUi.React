@@ -7,7 +7,7 @@
 // - recycled cells rebound 200 times leave no growing lists; the `online` event reloads every failed image;
 // - stress: random rebinds while sources fail and come back mid-retry, random latency: every picture shown is its
 //   cell's current source; Dispose stops the retry (no request for its source afterwards).
-import { Super, SkiaImageManager, SkiaImage, ImageRetries } from "../src/index.ts";
+import { Super, SkiaImageManager, SkiaImage, ImageRetries, Canvas, CanvasLeaveWatchers, SKRect } from "../src/index.ts";
 
 declare const CanvasKitInit: (o: { locateFile: () => string }) => Promise<any>;
 const ROOT = process.cwd();
@@ -95,6 +95,20 @@ async function advance(ms: number): Promise<number[]> {
   const late = image("late.png", -1); await settle();
   check("a waiting control takes the picture another control loaded, its timer gone", !!early.c.LoadedSource && !early.c.HasError && !!late.c.LoadedSource && !ImageRetries.entries.has("https://x.test/late.png") && timers.size === 0, `early ${!!early.c.LoadedSource}, timers ${timers.size}`);
   early.c.Dispose(); late.c.Dispose();
+
+  // removed from the tree without Dispose (canvas ControlLeft, as SkiaLayout.RemoveSubView): out of the retries, no
+  // request, nothing kept; drawn again it tries once
+  now = 0;
+  const removed = image("removed.png", -1); await settle();
+  (Canvas.prototype.ControlLeft as Function).call({ AnimatingControls: new Map() }, removed.c, false);
+  const r0 = req("removed.png");
+  await advance(120000);
+  check("removed without Dispose: no request, out of every list", req("removed.png") === r0 && !ImageRetries.entries.has("https://x.test/removed.png") && !ImageRetries.failed.has(removed.c) && !CanvasLeaveWatchers.has(removed.c) && timers.size === 0, `requests ${req("removed.png") - r0}, timers ${timers.size}`);
+  okAfter.set("removed.png", r0);
+  (removed.c as any).Paint({ Context: { Canvas: { save() {}, restore() {}, clipRect() {}, drawImageRectOptions() {}, drawImageRect() {} } }, Destination: new SKRect(0, 0, 10, 10), Scale: 1 });
+  await settle();
+  check("drawn again: one new try, shown", req("removed.png") === r0 + 1 && !!removed.c.LoadedSource, `requests ${req("removed.png") - r0}`);
+  removed.c.Dispose();
 
   // 10 controls on one source: one request per try
   now = 0;
