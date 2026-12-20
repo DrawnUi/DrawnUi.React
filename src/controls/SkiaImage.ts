@@ -348,7 +348,13 @@ export const ImageRetries = {
     if (r.controls.size === 0 && r.out.size === 0) this.Drop(source);
   },
 
-  Loaded(source: string, control: SkiaImage): void { this.failed.delete(control); this.Drop(source); },
+  /** The source loaded: its timer goes, and controls still waiting on it with an error take the picture now. */
+  Loaded(source: string, control: SkiaImage): void {
+    this.failed.delete(control);
+    const waiting = [...(this.entries.get(source)?.controls ?? [])];
+    this.Drop(source);
+    for (const c of waiting) if (c !== control && c.HasError && c.Source === source && !c.IsDisposed) c.Reload();
+  },
 
   Drop(source: string): void {
     const r = this.entries.get(source);

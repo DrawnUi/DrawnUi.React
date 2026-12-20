@@ -49,6 +49,10 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.7.1
+
+- An image waiting for its next try shows its picture as soon as another image loads the same source.
+
 ## What's new in 1.7.0
 
 - Images whose load fails are tried again: `RetryLoading` on SkiaImage (default 1; 0 turns it off; -1 keeps trying until the source changes), waiting 1 s, 4 s, then 15 s; failed images load again when the network comes back.

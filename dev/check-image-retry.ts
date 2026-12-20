@@ -89,6 +89,13 @@ async function advance(ms: number): Promise<number[]> {
   check("the next retry loads it: picture shown, no error, timer gone", !!back.c.LoadedSource && !back.c.HasError && !ImageRetries.entries.has("https://x.test/back.png") && back.errors.length === 2, `errors ${back.errors.length}`);
   back.c.Dispose();
 
+  // a control waiting for its retry while another control loads the same source: it takes the picture at once
+  now = 0; okAfter.set("late.png", 1);
+  const early = image("late.png", -1); await settle();
+  const late = image("late.png", -1); await settle();
+  check("a waiting control takes the picture another control loaded, its timer gone", !!early.c.LoadedSource && !early.c.HasError && !!late.c.LoadedSource && !ImageRetries.entries.has("https://x.test/late.png") && timers.size === 0, `early ${!!early.c.LoadedSource}, timers ${timers.size}`);
+  early.c.Dispose(); late.c.Dispose();
+
   // 10 controls on one source: one request per try
   now = 0;
   const ten = Array.from({ length: 10 }, () => image("shared.png", 2)); await settle();
@@ -141,8 +148,10 @@ async function advance(ms: number): Promise<number[]> {
       if (step % 10 === 0) await advance(1000 + Math.floor(rnd() * 15000)); else await new Promise((r) => realTimeout(r, Math.floor(rnd() * 6)));
     }
     for (let i = 0; i < 12; i++) up.add(i);
-    for (let k = 0; k < 12; k++) await advance(16000);
-    await new Promise((r) => realTimeout(r, 300));
+    // until every cell shows its picture (a try fails 30% of the time): each pass waits for the answers, then lets the
+    // timers armed by the failures fire
+    for (let k = 0; k < 40 && cells.some((c) => !c.LoadedSource); k++) { await new Promise((r) => realTimeout(r, 60)); await advance(16000); }
+    await new Promise((r) => realTimeout(r, 100));
     let wrong = 0, shown = 0, missing = 0;
     for (const c of cells) {
       const i = Number(c.Source.match(/s(\d+)\.png/)![1]);
