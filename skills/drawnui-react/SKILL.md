@@ -191,6 +191,10 @@ createRoot(document.getElementById("root")!).render(
   first; images on screen never go. `RemoveFromCache(uri)` drops an entry, never an image a control still shows.
   `LoadImageManagedAsync` (queued, cached) and `PreloadImages` warm it; `LoadImageAsync` is a direct load outside the
   cache whose image the caller owns. Failed loads resolve to `undefined` after `EnableHttpRetry` retries.
+- A picture that failed loads again by itself: `<SkiaImage RetryLoading={3} />` tries up to 3 more times, 1 s, 4 s,
+  then 15 s after each failure (default 1, 0 = never, -1 = until the source changes). Every control showing the same
+  source shares one timer and one request; `Error` runs once per failed try, `HasError` tells the state. When the
+  browser comes back online, every failed picture loads again, whatever the value.
 - Image effects (`SkiaImage` / `SkiaImageTiles`, as DrawnUi.Net): `AddEffect="Recolor"` with `ColorTint` (and
   `Contrast`, 1 = as is) paints the picture's brightness in the tint, stretched around its middle by Contrast: one gray
   picture or texture becomes any color (themes, rooms, teams); a transparent tint = no effect. On `SkiaImageTiles` the

@@ -49,6 +49,10 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.7.0
+
+- Pictures that fail to load try again by themselves: `RetryLoading` on SkiaImage (1 s, 4 s, then every 15 s), one request for every control showing the same picture, and every failed picture loads again when the browser is back online.
+
 ## What's new in 1.6.0
 
 - Pages, popups and modals of SkiaShell get OnAppearing, OnAppeared, OnDisappearing, OnDisappeared and OnRemoved; JSX content gets them with useShellLifecycle.
