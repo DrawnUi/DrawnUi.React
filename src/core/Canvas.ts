@@ -239,6 +239,9 @@ export class Canvas {
   /** `init` runs before the first frame is drawn: the place to attach `WillFirstTimeDraw` / `WasDrawn` for that frame. */
   constructor(readonly Element: HTMLCanvasElement, init?: (canvas: Canvas) => void) {
     if (!Super.CK) throw new Error("DrawnUi: call Super.UseDrawnUi()...BuildAsync() before creating a Canvas");
+    // a long press never starts the browser's text selection or callout on the canvas, in every gesture mode
+    const st = Element.style as CSSStyleDeclaration & { webkitUserSelect: string; webkitTouchCallout: string };
+    st.userSelect = "none"; st.webkitUserSelect = "none"; st.webkitTouchCallout = "none";
     init?.(this);
     if (typeof window.matchMedia === "function") {
       this.themeQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -1137,7 +1140,6 @@ export class Canvas {
     this.pageObserver = new ResizeObserver(this.UpdateTouchAction);
     this.pageObserver.observe(document.documentElement);
     this.pageObserver.observe(document.body);
-    el.style.userSelect = "none";
     for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) el.addEventListener(t, this.onPointer as EventListener);
     el.addEventListener("pointerleave", this.onPointerLeave);
     el.addEventListener("contextmenu", this.onContextMenu);
@@ -1148,10 +1150,8 @@ export class Canvas {
     window.addEventListener("blur", this.onWindowBlur);
     if (this.gestures === "Lock") {
       el.addEventListener("touchmove", this.preventTouch, { passive: false });
-      // the canvas owns every touch (DrawnUi.Web applyGestureStyle, DrawnUi.Rust host): no iOS callout or text
-      // selection on a long press, and no rubber band / pull-down of the page starting on it
-      const st = el.style as CSSStyleDeclaration & { webkitUserSelect: string; webkitTouchCallout: string };
-      st.webkitUserSelect = "none"; st.webkitTouchCallout = "none";
+      // the canvas owns every touch (DrawnUi.Web applyGestureStyle, DrawnUi.Rust host): no rubber band / pull-down
+      // of the page starting on it
       this.pageOverscroll = [document.documentElement.style.overscrollBehavior, document.body.style.overscrollBehavior];
       document.documentElement.style.overscrollBehavior = "none";
       document.body.style.overscrollBehavior = "none";
@@ -1166,7 +1166,6 @@ export class Canvas {
     window.removeEventListener("resize", this.UpdateTouchAction);
     this.pageObserver?.disconnect();
     this.pageObserver = undefined;
-    el.style.userSelect = "";
     for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) el.removeEventListener(t, this.onPointer as EventListener);
     el.removeEventListener("pointerleave", this.onPointerLeave);
     el.removeEventListener("contextmenu", this.onContextMenu);
@@ -1179,8 +1178,6 @@ export class Canvas {
     el.removeEventListener("touchmove", this.preventTouch);
     el.removeEventListener("touchmove", this.preventClaimedTouch);
     if (this.pageOverscroll) {
-      const st = el.style as CSSStyleDeclaration & { webkitUserSelect: string; webkitTouchCallout: string };
-      st.webkitUserSelect = ""; st.webkitTouchCallout = "";
       [document.documentElement.style.overscrollBehavior, document.body.style.overscrollBehavior] = this.pageOverscroll;
       this.pageOverscroll = undefined;
     }
