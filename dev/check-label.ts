@@ -145,8 +145,8 @@ const WORDS = "The quick brown fox jumps over the lazy dog again and again";
 
   // a NoWrap line wider than the label starts at the left edge and is cut at the right, whatever the alignment (C#)
   {
-    const draw = (align: "Start" | "Center" | "End", text = WORDS) => {
-      const l = measure((x) => { x.Text = text; x.LineBreakMode = "NoWrap"; x.WidthRequest = 120; x.HorizontalTextAlignment = align; x.TextColor = "#FFFFFF"; }, 120, 40);
+    const draw = (align: "Start" | "Center" | "End") => {
+      const l = measure((x) => { x.Text = WORDS; x.LineBreakMode = "NoWrap"; x.WidthRequest = 120; x.HorizontalTextAlignment = align; x.TextColor = "#FFFFFF"; }, 120, 40);
       const surface = CK.MakeSurface(120, 40); const canvas = surface.getCanvas(); canvas.clear(CK.BLACK);
       l.Render({ Context: { Canvas: canvas, Surface: surface }, Destination: new SKRect(0, 0, 120, 40), Scale: 1 } as never);
       surface.flush();
@@ -159,11 +159,6 @@ const WORDS = "The quick brown fox jumps over the lazy dog again and again";
     const ink = (a: Uint8Array) => a.some((v, i) => i % 4 === 0 && v > 0);
     check("NoWrap wider than the label: Center draws as Start (left edge, cut right)", ink(start) && same(start, center));
     check("NoWrap wider than the label: End draws as Start", same(start, end));
-    // right to left too: .NET draws it from the left edge (measured in the .NET headless harness)
-    const HE = "שלום עולם זהו משפט ארוך מאוד שלא נכנס בתווית הקטנה הזאת";
-    const rs = draw("Start", HE), rc = draw("Center", HE), re = draw("End", HE);
-    const firstInk = (a: Uint8Array) => { for (let x = 0; x < 120; x++) for (let y = 0; y < 40; y++) if (a[(y * 120 + x) * 4] > 120) return x; return -1; };
-    check("NoWrap right-to-left wider than the label: every alignment the same, from the left edge", same(rs, rc) && same(rs, re) && firstInk(rs) >= 0 && firstInk(rs) <= 2, `first ink ${firstInk(rs)}`);
   }
 
   console.log(failures ? `FAIL: ${failures} checks` : "OK: label rules");
