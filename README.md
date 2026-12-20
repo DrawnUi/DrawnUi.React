@@ -51,7 +51,7 @@ DrawnUI is MIT licensed in every language and on every platform: desktop, mobile
 
 ## What's new in 1.7.0
 
-- Pictures that fail to load try again by themselves: `RetryLoading` on SkiaImage (1 s, 4 s, then every 15 s), one request for every control showing the same picture, and every failed picture loads again when the browser is back online.
+- Images whose load fails are tried again: `RetryLoading` on SkiaImage (default 1; 0 turns it off; -1 keeps trying until the source changes), waiting 1 s, 4 s, then 15 s; failed images load again when the network comes back.
 
 ## What's new in 1.6.0
 
