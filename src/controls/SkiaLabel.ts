@@ -702,12 +702,12 @@ export class SkiaLabel extends SkiaControl {
   /**
    * Where a line starts inside [left, right] (drawnui-cross 6am): Start and End follow the paragraph's direction (in a
    * right-to-left paragraph Start is the right edge); Center is centered; Fill* lines are not stretched here and sit
-   * at the paragraph's start. A line wider than the label starts at the paragraph's start.
+   * at the paragraph's start. A line wider than the label starts at the left edge.
    */
   private LineX(line: TextLine, left: number, right: number, lineW: number): number {
-    // a line wider than the label (NoWrap) starts at the paragraph's start and is cut at its end, whatever the
-    // alignment (DrawnUi.Net)
-    if (lineW > right - left) return line.Rtl ? right - lineW : left;
+    // a line wider than the label (NoWrap) starts at the left edge and is cut on the right, whatever the alignment and
+    // direction (DrawnUi.Net, measured: a right-to-left line too)
+    if (lineW > right - left) return left;
     const a = this.horizontalTextAlignment;
     if (a === "Center") return left + (right - left - lineW) / 2;
     const atEnd = a === "End" ? !line.Rtl : !!line.Rtl;
