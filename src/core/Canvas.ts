@@ -1,4 +1,5 @@
 import type { GrDirectContext, Surface, WebGLContextHandle } from "canvaskit-wasm";
+import { Fiddle } from "./Fiddle";
 import { type CachedObject, CanvasLeaveWatchers, type DrawingContext, SkiaControl } from "./SkiaControl";
 import type { AnimatorBase } from "./Animators";
 import { Super } from "./Super";
@@ -429,8 +430,11 @@ export class Canvas {
     if (this.WasDrawn) Canvas.Guard("WasDrawn", this.WasDrawn, () => this.WasDrawn!(this));
     const listeners = this.wasDrawnListeners;
     if (listeners !== undefined && listeners.size > 0) listeners.forEach(this.raiseWasDrawn);
+    // the first complete frame (the engine draws one before the app's content): Fiddle's "ready" for an embedding page
+    if (this.WasRendered && canRender) Fiddle.FrameDrawn(this.fiddleWake);
     if (!this.WasRendered && canRender) this.WasRendered = true;
   }
+  private readonly fiddleWake = (): void => this.Update();
 
   // ---- deferred disposal (DrawnUi DisposeObject: never delete Skia objects mid-frame) ----
 
