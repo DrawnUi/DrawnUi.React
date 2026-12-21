@@ -60,7 +60,8 @@ createRoot(document.getElementById("root")!).render(
   glyph when the font has them; other text keeps the fast glyph-by-glyph path. A line with right-to-left text is drawn
   in bidirectional order, the paragraph direction taken from its first strong letter. `HorizontalTextAlignment`
   Start / End follow that direction per paragraph: an Arabic paragraph starts at the right edge with the default Start,
-  End puts it at the left; Center is centered; a paragraph without letters is left to right. Register a font for the script as a fallback,
+  End puts it at the left; Center is centered; a paragraph without letters is left to right. A `NoWrap` line wider than
+  the label starts where its text starts (left edge, right edge for right-to-left) and is cut at its end, whatever the alignment. Register a font for the script as a fallback,
   e.g. `.AddFont("fonts/NotoSansArabic-Subset.ttf", "FontArabic")` + `FontFamilyFallback="FontArabic"`. A joiner, skin
   tone or variation selector keeps the font of the emoji before it. Fonts must come through `ConfigureFonts` (or
   `Super.LoadFace`) to be shaped. `SkiaEditor` edits right-to-left and mixed text like a native field: the caret, taps, Left / Right and the selection
@@ -304,10 +305,11 @@ createRoot(document.getElementById("root")!).render(
 - Right click / long press / Menu key: `ContextMenu={(sender, e) => { …; return true; }}` on any control (routed like
   a tap: deepest child first, then parents, then `<Canvas ContextMenu>`); `true` suppresses the browser's canvas menu,
   no handler = browser menu as usual. `e.Location` points, `e.Local` pixels in the control, `e.Source`
-  mouse / touch / keyboard, `e.Native` the DOM event. Every mouse button still taps (`e.Parameters.Event.Pointer.Button`
-  "Left" / "Right" / "Middle" / "XButton1"…, `DeviceType`, `PressedButtons`): a handler meant for the primary button only checks it.
-  Tap and press ripples (`AnimationTapped`, `SkiaButton`, tappable spans) play for a finger, a pen or the left button
-  only; `SkiaControl.IsPrimaryPointer(args)` gives custom controls the same test.
+  mouse / touch / keyboard, `e.Native` the DOM event. Taps (`Tapped`, button presses, toggles) come from a finger, a pen
+  and the left mouse button (1.7.2); a right or middle click keeps its `Down` / `Up` (`e.Parameters.Event.Pointer.Button`
+  "Right" / "Middle", `DeviceType`, `PressedButtons`), the context menu, Copy and selection, and presses nothing.
+  Tap and press ripples (`AnimationTapped`, `SkiaButton`, tappable spans) play for the same pointers;
+  `SkiaControl.IsPrimaryPointer(args)` gives custom controls the same test.
   The Menu key / Shift+F10 on the control in keyboard focus open its context menu at its center (`e.Source` "keyboard"),
   from it or the first control above it with `ContextMenu`, then the `Canvas` one.
 - `Canvas.IsWindowActive` / `WindowActiveChanged`: the browser window has the keyboard. A focused `SkiaEditor` keeps its

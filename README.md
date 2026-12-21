@@ -49,6 +49,12 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.7.2
+
+- Taps react to the left mouse button, a finger and a pen; a right click opens the context menu without pressing buttons.
+- Images that leave the screen with a failed load stop trying until they are shown again.
+- A single-line label wider than its box starts where its text starts (the right edge for right-to-left text) and is cut at its end, for every alignment.
+
 ## What's new in 1.7.1
 
 - An image waiting for its next try shows its picture as soon as another image loads the same source.
