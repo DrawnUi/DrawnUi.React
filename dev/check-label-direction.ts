@@ -110,12 +110,12 @@ g.document = { createElement: () => field, body: { appendChild() {} }, activeEle
     check("a paragraph with no strong letter is left to right", Math.abs(digits[0] - PAD) <= 2, `ink ${digits}`);
   }
   {
-    // a right-to-left NoWrap line wider than the label: from the left edge, cut on the right, whatever the alignment
-    // (DrawnUi.Net, measured in its headless harness)
+    // a right-to-left NoWrap line wider than the label: from the right edge, cut on the left, whatever the alignment
+    // (DrawnUi.Net d8f8ad11b, LabelBidiTests.OverflowingLine_StartsWhereItsParagraphStarts)
     const long = "مرحبا بكم مرحبا بكم مرحبا بكم مرحبا بكم";
     const nowrap = (align: "Start" | "End" | "Center") => { const l = label(long, align); l.LineBreakMode = "NoWrap"; l.HorizontalOptions = "Start"; l.WidthRequest = 120; return draw(l, 120, 80).ink(); };
     const [s0, c0, e0] = [nowrap("Start"), nowrap("Center"), nowrap("End")];
-    check("right-to-left NoWrap wider than the label: starts at the left padding for Start, Center and End", [s0, c0, e0].every((k) => Math.abs(k[0] - PAD) <= 2), `Start ${s0}, Center ${c0}, End ${e0}`);
+    check("right-to-left NoWrap wider than the label: starts at the right padding for Start, Center and End", [s0, c0, e0].every((k) => Math.abs(k[1] - (120 - PAD)) <= 2 && k[0] <= 2), `Start ${s0}, Center ${c0}, End ${e0}`);
   }
   {
     // one Arabic and one Latin paragraph: each aligned by its own direction

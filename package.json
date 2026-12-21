@@ -67,6 +67,7 @@
     "check:image-retry": "node dev/check.mjs dev/check-image-retry.ts",
     "check:fiddle": "node dev/check.mjs dev/check-fiddle.ts",
     "browser:pointer-focus": "node dev/check-pointer-focus-browser.mjs",
+    "browser:primary-tap": "node dev/check-primary-tap-browser.mjs",
     "browser:fiddle": "node dev/check-fiddle-browser.mjs",
     "check:recycling": "node dev/check.mjs dev/check-recycling.ts",
     "check:keyboard": "node dev/check.mjs dev/check-keyboard.ts",

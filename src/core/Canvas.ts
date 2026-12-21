@@ -826,7 +826,7 @@ export class Canvas {
     args.Type = type;
     args.Scale = this.RenderingScale;
     args.Location = new SKPoint((e.clientX - rect.left) * this.RenderingScale, (e.clientY - rect.top) * this.RenderingScale);
-    // every mouse button is delivered with its PointerData (AppoMobi.Gestures): a right click is a Down / Up / Tapped
+    // every mouse button is delivered with its PointerData (AppoMobi.Gestures): a right click is a Down / Up (no Tapped)
     // with Button "Right" for games and custom controls, and a ContextMenu on top
     const pd = new PointerData();
     pd.Button = e.button === 0 ? "Left" : e.button === 1 ? "Middle" : e.button === 2 ? "Right" : e.button === 3 ? "XButton1" : e.button === 4 ? "XButton2" : "Extended";
@@ -1320,6 +1320,9 @@ export class Canvas {
   }
 
   private OnGestureEvent(args: TouchActionEventArgs, result: TouchActionResult): void {
+    // taps come from a finger, a pen and the LEFT mouse button (DrawnUi.Net 6ee716d25): a right or middle click keeps
+    // its Down / Up, the context menu, Copy and selection, but presses nothing
+    if (result === "Tapped" && args.Pointer?.DeviceType === "Mouse" && args.Pointer.Button !== "Left") return;
     this.pendingGestures.push(SkiaGesturesParameters.Create(result, args));
     this.Update();
   }
