@@ -1,6 +1,6 @@
 // A glTF 2.0 scene (.glb) drawn in real 3D inside a DrawnUI screen. Port of DrawnUi.Add3d SkiaModel3D (.NET) and
 // drawnui-add3d (Rust): same names, same rules.
-import type { Light3D } from "./lights";
+import { ShaftsOf, type Light3D } from "./lights";
 import { EnvLook, type Environment3D } from "./environment";
 import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, SkiaScroll, Super, VelocityAccumulator, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
 import { Euler, Invert, Mul, TransformDir, type Mat4, type Quat, type Vec3 } from "./math";
@@ -9,7 +9,7 @@ import { Player3D } from "./player";
 import { Slot, type PostChain3D } from "./sksl";
 import { Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { Finish3D, LOCAL, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
-import { Look, LoadState3D, type ModelHit, type PointOnScreen, type Texture3D, ToneMapping, type Bloom, type Fog, type AmbientOcclusion, type DepthOfField } from "./types";
+import { Look, LoadState3D, type ModelHit, type PointOnScreen, type Texture3D, ToneMapping, type Bloom, type Fog, type AmbientOcclusion, type LightShafts, type DepthOfField } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
 import { ColorLinear, ColorSrgb } from "./colors";
@@ -91,6 +91,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   private bloom?: Bloom;
   private fog?: Fog;
   private ao?: AmbientOcclusion;
+  private shafts?: LightShafts;
   private environment?: Environment3D;
   private lights?: readonly Light3D[];
   private shadowsOn = false;
@@ -356,6 +357,10 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   /** An HDR panorama that lights it from all around and that its polished parts mirror (none by default); Background also draws it behind. */
   get Environment(): Environment3D | undefined { return this.environment; }
   set Environment(value: Environment3D | undefined) { this.environment = value; this.Redraw(); }
+
+  /** Light shafts (none by default): the sun's light through the gaps between objects; the sun is the first Directional light of Lights. */
+  get LightShafts(): LightShafts | undefined { return this.shafts; }
+  set LightShafts(value: LightShafts | undefined) { this.shafts = value; this.Redraw(); }
 
   /** Ambient occlusion (none by default): surfaces close to others get less of the sky's light. */
   get AmbientOcclusion(): AmbientOcclusion | undefined { return this.ao; }
@@ -1035,7 +1040,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
       Invert(this.groundToWorld, field);
       shadows = ShadowsOf(this.lights, TransformDir(field, OWN_LIGHT), lo, hi, this.shadowSoftness, this.groundShadow, this.groundToWorld, w, h, this.shadowReach > 0 ? [viewProj, this.shadowReach] : undefined);
     }
-    return renderer.Draw(this.target, this.items, 1, { Shadows: shadows, Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(this.scene!.BoundsMax[0] - this.scene!.BoundsMin[0], this.scene!.BoundsMax[1] - this.scene!.BoundsMin[1], this.scene!.BoundsMax[2] - this.scene!.BoundsMin[2]) } : undefined }, viewProj, w, h);
+    return renderer.Draw(this.target, this.items, 1, { Shadows: shadows, Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, LightShafts: this.shafts ? { On: true, Sun: ShaftsOf(this.shafts, this.lights, Invert(this.groundToWorld, field) ? this.groundToWorld : field, viewProj) } : undefined, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(this.scene!.BoundsMax[0] - this.scene!.BoundsMin[0], this.scene!.BoundsMax[1] - this.scene!.BoundsMin[1], this.scene!.BoundsMax[2] - this.scene!.BoundsMin[2]) } : undefined }, viewProj, w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }

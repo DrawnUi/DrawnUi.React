@@ -144,6 +144,14 @@ export const Add3dSettings = {
  */
 export interface AmbientOcclusion { Radius?: number; Intensity?: number }
 
+/**
+ * Light shafts (three.js god rays): the sun's light streaming through the gaps between objects and across the air in front
+ * of them. The sun is the first Directional light of Lights, seen where nothing is drawn; while it is behind the camera there
+ * are none. Strength: times the sun's own light (0.6); Length: how far the shafts reach from the sun, a part of the way to
+ * each pixel (0.8); SunSize: the sun's size as a part of the control's height (0.06). As DrawnUi.Net and DrawnUI for Rust.
+ */
+export interface LightShafts { Strength?: number; Length?: number; SunSize?: number }
+
 /** The kinds of Fog. */
 export const enum FogKind { None = 0, Linear = 1, Exp2 = 2 }
 

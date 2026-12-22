@@ -2,7 +2,7 @@
 // It draws on CanvasKit's own WebGL2 context: each control's objects in one pass into its own texture (an FBO), which
 // CanvasKit then shows as an image; CanvasKit's GL state is reset after the GL calls, as CanvasKit does after its own
 // texture uploads. The shaders are those of DrawnUI for Rust and .NET, so every engine draws the same.
-import { LIGHTS_SKSL, LIGHT_SHADOW_SKSL, LightUniforms, type Light3D } from "./lights";
+import { LIGHTS_SKSL, LIGHT_SHADOW_SKSL, LightUniforms, type Light3D, type Shafts3D } from "./lights";
 import { BAND_H, BAND_SAMPLES, BAND_W, BandRough, LevelRough, LevelSamples, ROUGH_BANDS, type EnvData } from "./environment";
 import { EnvBackgroundFs, EnvPrefilterFs, PostVs } from "./shaders.g";
 import type { Image, Surface } from "canvaskit-wasm";
@@ -149,6 +149,8 @@ export interface RenderStyle {
   Environment?: { Data: EnvData; Look: [number, number, number, number]; Background: boolean };
   /** Ambient occlusion and its radius in world units. */
   AmbientOcclusion?: { Intensity: number; Radius: number };
+  /** Light shafts: whether the control has them (their images stay while the sun is not seen), and this frame's sun. */
+  LightShafts?: { On: boolean; Sun?: Shafts3D };
   /** Blob shadows: discs on the ground (shadows.ts BlobStrip), the ground's height, ground to world. */
   Blobs?: { Strip: Float32Array; Z: number; GroundToWorld: Mat4 };
   /** SkSL per surface slot (glow, color, normal, movement, alpha), and the slots' virtual size (fragCoord = uv * size). */
@@ -752,7 +754,8 @@ export class Renderer3D {
     const dof = !!style.DepthOfField;
     this.post ??= new PostPrograms(gl);
     const ao = !!style.AmbientOcclusion;
-    const post = target.Post = this.post.Ensure(target.Post, !!style.Bloom || dof || !!style.PostChain || ao, dof, style.PostChain, ao, w, h, target.Samples);
+    const shafts = !!style.LightShafts?.On;
+    const post = target.Post = this.post.Ensure(target.Post, !!style.Bloom || dof || !!style.PostChain || ao || shafts, dof, style.PostChain, ao, shafts, w, h, target.Samples);
     const fb = post ? post.Msaa ?? post.Frame : target.MsaaFrame ?? target.Frame;
     // a new panorama's levels are drawn first: that pass sets its own frame, viewport and state
     const env = style.Environment ? this.EnvTextures(style.Environment.Data) : undefined;
@@ -821,7 +824,7 @@ export class Renderer3D {
       const inputs = { Time: style.ShaderTime ?? 0, Uniforms: style.ShaderUniforms ?? EMPTY_UNIFORMS,
         Image: (name: string) => { const i = style.ShaderImages?.get(name); return i ? this.ImageTexture(i) : null; } };
       this.post.Run(post, style.Bloom, dof ? { Lens: style.DepthOfField!, Inverse: inverse } : undefined, style.PostChain, inputs, inverse, style.Tone ?? ToneMapping.None, style.Exposure ?? 1,
-        target.Frame!, !post.Msaa && style.Samples > 1, style.AmbientOcclusion);
+        target.Frame!, !post.Msaa && style.Samples > 1, style.AmbientOcclusion, style.LightShafts?.Sun);
       this.stateTexture = undefined;
       this.current = undefined;
     } else if (target.MsaaFrame) {

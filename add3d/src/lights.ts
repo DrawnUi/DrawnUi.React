@@ -1,5 +1,6 @@
 import { ColorSrgb } from "./colors";
-import type { Vec3 } from "./math";
+import { Transform4, TransformDir, type Mat4, type Vec3 } from "./math";
+import type { LightShafts } from "./types";
 
 /** The kinds of Light3D. */
 export const enum LightKind {
@@ -83,4 +84,29 @@ export function LightUniforms(lights: readonly Light3D[]): [string, number[]][] 
 export function ShadowMapCount(lights: readonly Light3D[] | undefined): number {
   if (!lights?.length) return 1;
   return (lights.some((l) => l.Kind === LightKind.Directional) ? 1 : 0) + (lights.some((l) => l.Kind === LightKind.Spot) ? 1 : 0);
+}
+
+/** Light shafts as a frame draws them: the sun on screen (uv, 0 at the bottom left as GL draws), its light (linear), the length, the disc. */
+export interface Shafts3D { Sun: [number, number]; Color: [number, number, number]; Length: number; Disc: number }
+
+/**
+ * The light shafts of a frame (DrawnUI for Rust shafts_of): the first directional light of `lights` (field space, `toWorld`
+ * turns its direction into what `viewProj` takes) is the sun, seen where its rays come from. Undefined while it is behind
+ * the camera or far off screen, or without a sun: the pass is left out, its images stay.
+ */
+export function ShaftsOf(s: LightShafts, lights: readonly Light3D[] | undefined, toWorld: Mat4, viewProj: Mat4): Shafts3D | undefined {
+  const sun = lights?.find((l) => l.Kind === LightKind.Directional);
+  const strength = s.Strength ?? 0.6;
+  if (!sun || strength <= 0) return undefined;
+  // the rays shine toward its direction: the sun is the other way, at the end of the view
+  const d = TransformDir(toWorld, sun.Direction ?? [0, 0, -1]), l = Math.hypot(d[0], d[1], d[2]);
+  if (l <= 0) return undefined;
+  const clip = Transform4(viewProj, -d[0] / l, -d[1] / l, -d[2] / l, 0);
+  if (clip[3] <= 1e-4) return undefined;
+  const nx = clip[0] / clip[3], ny = clip[1] / clip[3];
+  // full while the sun is within half a screen of the edge, none from two screens out
+  const near = 1 - Math.min(Math.max(Math.max(Math.abs(nx), Math.abs(ny)) - 1.5, 0) / 2.5, 1);
+  if (near <= 0) return undefined;
+  const c = linear(sun.Color, Math.max(sun.Intensity ?? 1, 0) * strength * near);
+  return { Sun: [nx * 0.5 + 0.5, ny * 0.5 + 0.5], Color: [c[0], c[1], c[2]], Length: Math.min(Math.max(s.Length ?? 0.8, 0), 1), Disc: Math.max(s.SunSize ?? 0.06, 1e-3) };
 }
