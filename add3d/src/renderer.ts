@@ -55,8 +55,9 @@ const WithInstancePan = (vs: string) => vs.replace("mat4 m = model * skin;", `#i
  * own variants (`DUI_SKINNED`, `DUI_CUT`), so the others never pay for them. No mirror floor here: its clip is compiled
  * out, as DrawnUi.Net does for scenes without one.
  */
-export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[], shadows = 0, lights = false, mirror = false): { Vs: string; Fs: string; Decls: Decl[] } {
-  const header = `#version 300 es\n#define DUI_INSTANCING\n#define DUI_MAX_JOINTS ${maxJoints}\n#define DUI_MORPH\n`;
+export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[], shadows = 0, lights = false, mirror = false, colored = false): { Vs: string; Fs: string; Decls: Decl[] } {
+  // surfaces with vertex colors: the program for one surface at a time (the instanced one uses all 16 inputs; DrawnUI for Rust 7c872f9)
+  const header = `#version 300 es\n${colored ? "" : "#define DUI_INSTANCING\n"}#define DUI_MAX_JOINTS ${maxJoints}\n#define DUI_MORPH\n`;
   const decls: Decl[] = [];
   // DrawnUI for Rust with_slots: the slots' defines, the SkSL prelude, their uniforms declared once, each slot's code
   const slots = (text: string, list: Slot[], define: string, library = "") => {
@@ -373,11 +374,11 @@ export class Renderer3D {
   }
 
   /** Starts compiling and linking one program variant without asking for its status (drawnui-cross 6bn). */
-  private StartVariant(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[]): Program3D {
-    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${SlotKey(slots)}${this.shadowCount ? `#${this.shadowCount}` : ""}${this.lightValues ? "L" : ""}${this.mirroring ? "M" : ""}`;
+  private StartVariant(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[], colored = false): Program3D {
+    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${colored ? "C" : ""}${SlotKey(slots)}${this.shadowCount ? `#${this.shadowCount}` : ""}${this.lightValues ? "L" : ""}${this.mirroring ? "M" : ""}`;
     let v = this.programs.get(key);
     if (v) return v;
-    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots, this.shadowCount, !!this.lightValues, this.mirroring);
+    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots, this.shadowCount, !!this.lightValues, this.mirroring, colored);
     v = { Vs: this.Shader(gl.VERTEX_SHADER, texts.Vs), Fs: this.Shader(gl.FRAGMENT_SHADER, texts.Fs), Program: gl.createProgram(), Decls: texts.Decls };
     if (v.Program && v.Vs && v.Fs) { gl.attachShader(v.Program, v.Vs); gl.attachShader(v.Program, v.Fs); gl.linkProgram(v.Program); }
     this.programs.set(key, v);
@@ -430,10 +431,10 @@ export class Renderer3D {
   }
 
   /** The variant `key`, in use, its status read and its fixed uniforms set the first time; undefined when it did not link. */
-  private Use(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[]): Uniforms | undefined {
-    const v = this.StartVariant(skinned, cut, slots), gl = this.gl;
+  private Use(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[], colored = false): Uniforms | undefined {
+    const v = this.StartVariant(skinned, cut, slots, colored), gl = this.gl;
     // slots that did not compile: the surfaces draw plain (DrawnUI for Rust)
-    if (!v.Program) return SlotKey(slots) ? this.Use(skinned, cut) : undefined;
+    if (!v.Program) return SlotKey(slots) ? this.Use(skinned, cut, undefined, colored) : undefined;
     if (!v.U) {
       // a slot program still compiling in the GPU process: its surfaces wait, as in DrawnUI for Rust (no frame waits)
       if (v.Decls.length + SlotKey(slots).length > 0 && this.parallel && gl.getProgramParameter(v.Program, this.parallel.COMPLETION_STATUS_KHR) !== true) {
@@ -446,7 +447,7 @@ export class Renderer3D {
         v.Program = null;
         if (!SlotKey(slots)) return undefined;
         this.ShaderErrors.push(why);
-        return this.Use(skinned, cut);
+        return this.Use(skinned, cut, undefined, colored);
       }
       const u = {} as Uniforms;
       for (const [k, name] of Object.entries(UNIFORMS)) u[k as keyof Uniforms] = gl.getUniformLocation(v.Program, name);
@@ -586,8 +587,10 @@ export class Renderer3D {
         const index = gl.createBuffer();
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, index);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, p.Indices, gl.STATIC_DRAW);
+        // vertex colors on input 7 (only the program for one surface reads it); kept after the index buffer
+        const colors = this.Attribute(7, p.Colors, 4);
         gl.bindVertexArray(null);
-        own.push(index);
+        own.push(index, colors);
         vaos.push(vao); counts.push(p.Indices.length); buffers.push(own);
       }
       model.Vaos.push(vaos); model.Counts.push(counts); model.Buffers.push(buffers);
@@ -1169,8 +1172,8 @@ export class Renderer3D {
   private readonly passSet = new Set<Program3D>();
 
   /** The program for this surface, with this frame's and this pass's uniforms set the first time it is used in them. */
-  private Program(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[]): Uniforms | undefined {
-    const u = this.Use(skinned, cut, slots);
+  private Program(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[], colored = false): Uniforms | undefined {
+    const u = this.Use(skinned, cut, slots, colored);
     if (!u) return undefined;
     const gl = this.gl, v = this.current!, f = this.frame;
     if (!this.frameSet.has(v)) {
@@ -1372,7 +1375,7 @@ export class Renderer3D {
         // an alpha slot blends its surfaces
         if (changed?.Hidden || ((material?.Blend ?? false) || !!slots?.[Slot.Alpha]) !== blendPass) continue;
         const skin = skinned && p.Skinned;
-        const u = this.Program(skin, material?.Mask !== undefined, slots);
+        const u = this.Program(skin, material?.Mask !== undefined, slots, p.Colors.length > 0);
         if (!u) continue;
         // a skinned mesh is placed by its joints only (glTF ignores its node's transform); the object's place is in the
         // joints' world matrices

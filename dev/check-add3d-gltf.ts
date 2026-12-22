@@ -98,6 +98,26 @@ const error = (f: () => unknown) => { try { f(); return ""; } catch (e) { return
   const rest = hitAt(0.42), flexed = hitAt(0.96);
   check("a ray meets the morphed surface", Math.abs(rest - flexed) > 1e-3, `rest ${rest.toFixed(4)}, flexed ${flexed.toFixed(4)}`);
 
+  // ---- COLOR_0 (DrawnUI for Rust 7c872f9): bytes as parts of their range, RGB with alpha 1; a program without instancing draws them ----
+  {
+    const colored = (type: string, count: number, componentType: number, data: Uint8Array, normalized = true) => {
+      const body = new Uint8Array(36 + data.length);
+      body.set(floats([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+      body.set(data, 36);
+      const doc = DOC.replace(`"byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}]`, `"byteLength":${body.length}}],"bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":${data.length}}]`)
+        .replace(`"max":[2,1,0]}]`, `"max":[2,1,0]},{"bufferView":1,"componentType":${componentType},"count":${count},"type":"${type}"${normalized ? `,"normalized":true` : ""}}]`)
+        .replace(`{"POSITION":0}`, `{"POSITION":0,"COLOR_0":1}`);
+      return Scene3D.Load(text(doc), () => body).Meshes[0][0].Colors;
+    };
+    const rgb = colored("VEC3", 3, 5121, new Uint8Array([255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0]));
+    check("COLOR_0 bytes read as parts of their range, RGB with alpha 1", Array.from(rgb).join(",") === "1,0,0,1,0,1,0,1,0,0,1,1", Array.from(rgb).join(","));
+    const rgba = colored("VEC4", 3, 5126, floats([0.5, 0.5, 0.5, 0.25, 1, 1, 1, 1, 0, 0, 0, 1]));
+    check("COLOR_0 floats kept with their alpha", Math.abs(rgba[3] - 0.25) < 1e-6 && rgba[4] === 1);
+    check("a wrong COLOR_0 count is refused", error(() => colored("VEC3", 2, 5121, new Uint8Array(8))).includes("COLOR_0"));
+    const one = ProgramTexts(64, false, false, undefined, 0, false, false, true).Vs;
+    check("vertex colors draw with the program for one surface", !one.includes("#define DUI_INSTANCING") && one.includes("v_color = a_color") && ProgramTexts(64, false, false).Vs.includes("#define DUI_INSTANCING"));
+  }
+
   console.log(failures ? `FAIL: ${failures} checks` : "OK: glTF resources, finishes and shape keys as DrawnUI for Rust");
   process.exit(failures ? 1 : 0);
 })();

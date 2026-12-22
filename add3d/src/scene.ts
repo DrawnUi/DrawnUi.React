@@ -19,6 +19,8 @@ export class Primitive3D {
   Weights: Float32Array = new Float32Array(0);
   /** glTF TANGENT (xyz, w = the bitangent's sign), empty when the file has none. */
   Tangents: Float32Array = new Float32Array(0);
+  /** glTF COLOR_0 as linear RGBA, multiplied into the base color; empty when the file has none. */
+  Colors: Float32Array = new Float32Array(0);
   Indices: Uint32Array = new Uint32Array(0);
   Material = -1;
   /** The triangles' box tree for rays, made at the first ray; rigid primitives only. */
@@ -1031,6 +1033,7 @@ class GltfReader {
       const n = primitive.VertexCount;
       primitive.Normals = typeof a.NORMAL === "number" ? this.Accessor(a.NORMAL, 3) : new Float32Array(0);
       if (typeof a.TANGENT === "number") { const t = this.Accessor(a.TANGENT, 4); if (t.length === n * 4) primitive.Tangents = t; }
+      if (typeof a.COLOR_0 === "number") primitive.Colors = this.VertexColors(a.COLOR_0, n);
       if (primitive.Normals.length !== n * 3) { primitive.Normals = new Float32Array(n * 3); for (let i = 0; i < n; i++) primitive.Normals[i * 3 + 1] = 1; }
       const material = this.finish[meshIndex]?.[k] ?? (typeof p.material === "number" ? p.material : -1);
       const uv = BaseColorUv(this.root.materials?.[material]);
@@ -1229,6 +1232,17 @@ class GltfReader {
   }
 
   /** An accessor as floats, `width` per element (normalized integers mapped to 0..1 / -1..1). */
+  /** COLOR_0: float, or byte / short as parts of their range (glTF requires them normalized), RGB with alpha 1 or RGBA (DrawnUI for Rust 7c872f9). */
+  private VertexColors(index: number, n: number): Float32Array {
+    const a = this.accessors[index];
+    const rgb = a?.type === "VEC3";
+    if (!a || (!rgb && a.type !== "VEC4") || a.count !== n || ![5121, 5123, 5126].includes(a.componentType ?? 5126)) throw new Error("Invalid COLOR_0");
+    const c = this.Accessor(index, 4);
+    const scale = a.normalized === true ? 1 : a.componentType === 5121 ? 1 / 255 : a.componentType === 5123 ? 1 / 65535 : 1;
+    for (let i = 0; i < c.length; i++) c[i] = rgb && i % 4 === 3 ? 1 : c[i] * scale;
+    return c;
+  }
+
   private Accessor(index: number, width: number): Float32Array {
     const a = this.accessors[index];
     if (!a) throw new Error(`no accessor ${index}`);
