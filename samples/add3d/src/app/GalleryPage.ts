@@ -28,6 +28,8 @@ const WideWidth = 1000;
 const MobCounts = [10, 40, 100];
 /** Two-column cards stay side by side while their content is at least this wide; narrower, the 3D view goes on top. */
 const TwoColumnsMin = 720;
+/** The narrowest side column beside a 3D view: its city chips and captions fit on their lines. */
+const SideMin = 180;
 /** A list row keeps its button beside the text while the card's content is at least this wide. */
 const RowBesideMin = 420;
 /** The mascot's view height when the form and the mascot stack. */
@@ -690,7 +692,8 @@ export class GalleryPage extends DrawnGame {
    */
   private TwoColumnCard(row: SkiaLayout, viewWidth: number, viewHeight: number): SkiaLayout {
     this._adapt.push((width) => {
-      const wide = TwoColumns(width);
+      // beside the view only while the side column keeps room for its chips and text
+      const wide = TwoColumns(width) && (width <= 0 || CardInner(width) - viewWidth - 24 >= SideMin);
       row.Type = wide ? "Row" : "Column";
       row.HorizontalOptions = "Fill";
       const [view, side] = row.Children;
