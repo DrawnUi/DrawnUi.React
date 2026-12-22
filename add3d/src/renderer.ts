@@ -32,6 +32,15 @@ layout(location=2) in vec2 a_uv;
 layout(location=3) in vec4 a_joints;
 layout(location=4) in vec4 a_weights;
 layout(location=5) in vec3 a_outline_nrm;
+// one copy of an instanced batch: its matrix's 3 rows, its color (a < 0: the material's), its foot x in points
+layout(location=6) in vec4 a_i0;
+layout(location=7) in vec4 a_i1;
+layout(location=8) in vec4 a_i2;
+layout(location=9) in vec4 a_icolor;
+layout(location=10) in float a_foot;
+uniform bool u_instanced;
+// a field batch's horizontal pan: offset, wrap left, wrap width (0 = no wrap)
+uniform vec3 u_pan;
 uniform mat4 u_model;
 uniform mat4 u_view_proj;
 uniform mat4 u_joints[DUI_MAX_JOINTS];
@@ -41,6 +50,7 @@ uniform vec2 u_viewport;
 out vec3 v_nrm;
 out vec2 v_uv;
 out vec3 v_wpos;
+out vec4 v_icolor;
 void main() {
     mat4 skin = mat4(1.0);
     if (u_skinned) {
@@ -48,6 +58,14 @@ void main() {
              + a_weights.z * u_joints[int(a_joints.z)] + a_weights.w * u_joints[int(a_joints.w)];
     }
     mat4 m = u_model * skin;
+    v_icolor = vec4(-1.0);
+    if (u_instanced) {
+        m = transpose(mat4(a_i0, a_i1, a_i2, vec4(0.0, 0.0, 0.0, 1.0)));
+        float x = a_foot + u_pan.x;
+        if (u_pan.z > 0.0) x = u_pan.y + mod(x - u_pan.y, u_pan.z);
+        m[3].x += x - a_foot;
+        v_icolor = a_icolor;
+    }
     v_nrm = mat3(m) * a_nrm;
     v_uv = a_uv;
     vec4 world = m * vec4(a_pos, 1.0);
@@ -70,6 +88,7 @@ precision highp float;
 in vec3 v_nrm;
 in vec2 v_uv;
 in vec3 v_wpos;
+in vec4 v_icolor;
 uniform vec4 u_color;
 uniform float u_roughness;
 uniform vec4 u_eye;
@@ -83,7 +102,7 @@ uniform bool u_unlit;
 out vec4 o_color;
 void main() {
     if (u_outline_pass) { o_color = vec4(u_outline_color.rgb * u_outline_color.a, u_outline_color.a); return; }
-    vec4 c = u_color;
+    vec4 c = v_icolor.a >= 0.0 ? v_icolor : u_color;
     // glTF colors are linear; textures are sRGB: light in linear, show in sRGB.
     if (u_textured) { vec4 t = texture(u_texture, v_uv); c *= vec4(pow(t.rgb, vec3(2.2)), t.a); }
     if (c.a < 0.02) discard;
@@ -115,7 +134,14 @@ void main() {
 const LIGHT: Vec3 = Normalize([0.4, 0.8, 0.6]);
 
 /** One object to draw: its scene, every node's world matrix (16 floats each, the object's place included), the nodes hidden and the materials changed. */
-export interface RenderItem { Scene: Scene3D; Pose: Float32Array; Hidden: ArrayLike<boolean>; Materials: ArrayLike<MaterialOverride | undefined> }
+export interface RenderItem { Scene: Scene3D; Pose: Float32Array; Hidden: ArrayLike<boolean>; Materials: ArrayLike<MaterialOverride | undefined>; Instances?: InstanceStream3D }
+
+/**
+ * The copies of an instanced batch for the GPU: INSTANCE_FLOATS per copy (its matrix's 3 rows, its linear color, alpha
+ * < 0 = the material's, its foot x), drawn in one call; Revision says when to upload again. Pan moves a field batch.
+ */
+export interface InstanceStream3D { Rows: Float32Array; Count: number; Revision: number; Pan: [number, number, number] }
+export const INSTANCE_FLOATS = 20;
 
 /** How a control draws its objects: the look, and an outline around every shape. */
 export interface RenderStyle {
@@ -159,9 +185,12 @@ export function Eye(viewProj: Mat4): [number, number, number, number] {
   return t[0] === 0 && t[1] === 0 && t[2] === 0 ? [0, 0, 1, 0] : [t[0], t[1], t[2], 0];
 }
 
-interface GpuModel { Vaos: WebGLVertexArrayObject[][]; Counts: number[][]; Textures: WebGLTexture[] }
+interface GpuModel { Vaos: WebGLVertexArrayObject[][]; Counts: number[][]; Textures: WebGLTexture[]; Buffers: (WebGLBuffer | null)[][][] }
 
-type Uniforms = Record<"Model" | "ViewProj" | "Joints" | "Skinned" | "Color" | "Textured" | "Texture" | "Light" | "Look" | "Outline" | "Viewport" | "OutlinePass" | "OutlineColor" | "Roughness" | "Eye" | "Unlit", WebGLUniformLocation | null>;
+/** A batch's own vertex array: its model's buffers plus its copies' buffer. */
+interface GpuInstances { Vao: WebGLVertexArrayObject; Buffer: WebGLBuffer; Revision: number; Size: number }
+
+type Uniforms = Record<"Model" | "ViewProj" | "Joints" | "Skinned" | "Color" | "Textured" | "Texture" | "Light" | "Look" | "Outline" | "Viewport" | "OutlinePass" | "OutlineColor" | "Roughness" | "Eye" | "Unlit" | "Instanced" | "Pan", WebGLUniformLocation | null>;
 
 export class Renderer3D {
   private static readonly renderers = new WeakMap<Canvas, Renderer3D>();
@@ -261,7 +290,7 @@ export class Renderer3D {
       Model: at("u_model"), ViewProj: at("u_view_proj"), Joints: at("u_joints"), Skinned: at("u_skinned"), Color: at("u_color"),
       Textured: at("u_textured"), Texture: at("u_texture"), Light: at("u_light"), Look: at("u_look"), Outline: at("u_outline"),
       Viewport: at("u_viewport"), OutlinePass: at("u_outline_pass"), OutlineColor: at("u_outline_color"), Roughness: at("u_roughness"), Eye: at("u_eye"),
-      Unlit: at("u_unlit"),
+      Unlit: at("u_unlit"), Instanced: at("u_instanced"), Pan: at("u_pan"),
     };
   }
 
@@ -296,13 +325,57 @@ export class Renderer3D {
     return t;
   }
 
-  private Attribute(index: number, data: Float32Array, size: number): void {
-    if (data.length === 0) return;
+  private Attribute(index: number, data: Float32Array, size: number): WebGLBuffer | null {
+    if (data.length === 0) return null;
     const gl = this.gl;
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     gl.enableVertexAttribArray(index);
     gl.vertexAttribPointer(index, size, gl.FLOAT, false, 0, 0);
+    return buffer;
+  }
+
+  private static readonly AttributeSizes = [3, 3, 2, 4, 4, 3];
+  private readonly instances = new WeakMap<InstanceStream3D, GpuInstances>();
+
+  /** A batch's vertex array (its model's first primitive and the copies), its copies uploaded when they changed. */
+  private Instances(stream: InstanceStream3D, gpu: GpuModel, mesh: number): GpuInstances {
+    const gl = this.gl;
+    let g = this.instances.get(stream);
+    if (!g) {
+      const vao = gl.createVertexArray()!, buffer = gl.createBuffer()!;
+      gl.bindVertexArray(vao);
+      const buffers = gpu.Buffers[mesh][0];
+      for (let a = 0; a < Renderer3D.AttributeSizes.length; a++) {
+        if (!buffers[a]) continue;
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffers[a]);
+        gl.enableVertexAttribArray(a);
+        gl.vertexAttribPointer(a, Renderer3D.AttributeSizes[a], gl.FLOAT, false, 0, 0);
+      }
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers[6]);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      const stride = INSTANCE_FLOATS * 4;
+      for (let a = 0; a < 4; a++) {
+        gl.enableVertexAttribArray(6 + a);
+        gl.vertexAttribPointer(6 + a, 4, gl.FLOAT, false, stride, a * 16);
+        gl.vertexAttribDivisor(6 + a, 1);
+      }
+      gl.enableVertexAttribArray(10);
+      gl.vertexAttribPointer(10, 1, gl.FLOAT, false, stride, 64);
+      gl.vertexAttribDivisor(10, 1);
+      gl.bindVertexArray(null);
+      g = { Vao: vao, Buffer: buffer, Revision: -1, Size: 0 };
+      this.instances.set(stream, g);
+    }
+    if (g.Revision !== stream.Revision) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.Buffer);
+      const bytes = stream.Count * INSTANCE_FLOATS;
+      if (g.Size !== bytes) { gl.bufferData(gl.ARRAY_BUFFER, stream.Rows.subarray(0, bytes), gl.DYNAMIC_DRAW); g.Size = bytes; }
+      else gl.bufferSubData(gl.ARRAY_BUFFER, 0, stream.Rows.subarray(0, bytes));
+      g.Revision = stream.Revision;
+    }
+    return g;
   }
 
   // ponytail: a model whose scene is gone keeps its GL buffers until the context goes; delete them when apps load and
@@ -311,24 +384,21 @@ export class Renderer3D {
     let model = this.models.get(scene);
     if (model) return model;
     const gl = this.gl;
-    model = { Textures: scene.Images.map((i) => this.Texture(i)), Vaos: [], Counts: [] };
+    model = { Textures: scene.Images.map((i) => this.Texture(i)), Vaos: [], Counts: [], Buffers: [] };
     for (const primitives of scene.Meshes) {
-      const vaos: WebGLVertexArrayObject[] = [], counts: number[] = [];
+      const vaos: WebGLVertexArrayObject[] = [], counts: number[] = [], buffers: (WebGLBuffer | null)[][] = [];
       for (const p of primitives) {
         const vao = gl.createVertexArray()!;
         gl.bindVertexArray(vao);
-        this.Attribute(0, p.Positions, 3);
-        this.Attribute(1, p.Normals, 3);
-        this.Attribute(2, p.Uvs, 2);
-        this.Attribute(3, p.Joints, 4);
-        this.Attribute(4, p.Weights, 4);
-        this.Attribute(5, p.OutlineDirections(), 3);
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+        const own = [p.Positions, p.Normals, p.Uvs, p.Joints, p.Weights, p.OutlineDirections()].map((data, a) => this.Attribute(a, data, Renderer3D.AttributeSizes[a]));
+        const index = gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, index);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, p.Indices, gl.STATIC_DRAW);
         gl.bindVertexArray(null);
-        vaos.push(vao); counts.push(p.Indices.length);
+        own.push(index);
+        vaos.push(vao); counts.push(p.Indices.length); buffers.push(own);
       }
-      model.Vaos.push(vaos); model.Counts.push(counts);
+      model.Vaos.push(vaos); model.Counts.push(counts); model.Buffers.push(buffers);
     }
     this.models.set(scene, model);
     this.stateTexture = undefined;
@@ -514,6 +584,7 @@ export class Renderer3D {
     gl.vertexAttrib4f(3, 0, 0, 0, 0);
     gl.vertexAttrib4f(4, 1, 0, 0, 0);
     this.stateCull = 0; this.stateTexture = undefined; this.stateSkinned = 0;
+    gl.uniform1i(u.Instanced, 0);
 
     // the outline first (back faces pushed out), then opaque, then blended, each in tree order
     for (let pass = style.Outline > 0 ? 0 : 1; pass < 3; pass++) {
@@ -537,6 +608,7 @@ export class Renderer3D {
   private DrawItem(item: RenderItem, outlinePass: boolean, blendPass: boolean): void {
     const gl = this.gl, u = this.u;
     const scene = item.Scene, gpu = this.Model(scene), nodes = scene.Nodes;
+    if (item.Instances) { this.DrawInstances(item, item.Instances, gpu, outlinePass, blendPass); return; }
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
       if (node.Mesh < 0 || node.Mesh >= gpu.Vaos.length || item.Hidden[i]) continue;
@@ -577,5 +649,31 @@ export class Renderer3D {
         gl.drawElements(gl.TRIANGLES, counts[k], gl.UNSIGNED_INT, 0);
       }
     }
+  }
+
+  /** Every copy of a batch (one rigid node, one opaque primitive) in one instanced draw. */
+  private DrawInstances(item: RenderItem, stream: InstanceStream3D, gpu: GpuModel, outlinePass: boolean, blendPass: boolean): void {
+    const gl = this.gl, u = this.u, scene = item.Scene, node = scene.Nodes[0];
+    if (blendPass || stream.Count === 0 || node.Mesh < 0 || item.Hidden[0]) return;
+    const p = scene.Meshes[node.Mesh][0], mi = p.Material;
+    const material = mi >= 0 && mi < scene.Materials.length ? scene.Materials[mi] : undefined;
+    const changed = mi >= 0 ? item.Materials[mi] : undefined;
+    if (changed?.Hidden) return;
+    const g = this.Instances(stream, gpu, node.Mesh);
+    const color = changed?.Color ?? material?.Color ?? [0.8, 0.8, 0.8, 1];
+    const texture = changed?.Image ? this.ImageTexture(changed.Image)
+      : material && material.Texture >= 0 && material.Texture < gpu.Textures.length ? gpu.Textures[material.Texture] : null;
+    const cull = !((material?.DoubleSided ?? false) && !outlinePass);
+    if (this.stateCull !== (cull ? 1 : 2)) { if (cull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE); this.stateCull = cull ? 1 : 2; }
+    gl.uniform4f(u.Color, color[0], color[1], color[2], color[3]);
+    gl.uniform1f(u.Roughness, changed?.Roughness ?? material?.Roughness ?? 1);
+    gl.uniform1i(u.Unlit, material?.Unlit ? 1 : 0);
+    if (this.stateTexture !== texture) { gl.uniform1i(u.Textured, texture ? 1 : 0); gl.bindTexture(gl.TEXTURE_2D, texture); this.stateTexture = texture; }
+    if (this.stateSkinned !== 2) { gl.uniform1i(u.Skinned, 0); this.stateSkinned = 2; }
+    gl.uniform1i(u.Instanced, 1);
+    gl.uniform3fv(u.Pan, stream.Pan);
+    gl.bindVertexArray(g.Vao);
+    gl.drawElementsInstanced(gl.TRIANGLES, gpu.Counts[node.Mesh][0], gl.UNSIGNED_INT, 0, stream.Count);
+    gl.uniform1i(u.Instanced, 0);
   }
 }

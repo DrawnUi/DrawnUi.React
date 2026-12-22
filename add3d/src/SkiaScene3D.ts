@@ -2,7 +2,8 @@
 import { ActionOnTickAnimator, SkiaControl, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
 import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, type Mat4, type Quat, type Vec3 } from "./math";
 import { Player3D } from "./player";
-import { Renderer3D, RenderTarget, type RenderItem } from "./renderer";
+import { INSTANCE_FLOATS, Renderer3D, RenderTarget, type RenderItem } from "./renderer";
+import { InstancedMesh3D, type MeshInstance3D } from "./instances";
 import { LOCAL, Scene3D, type MaterialOverride } from "./scene";
 import { CameraViewProj, Look, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D } from "./types";
 import type { Model3D } from "./shapes";
@@ -26,6 +27,8 @@ interface Object3D {
   Spatial?: Spatial3D;
   /** Nodes posed over the animation (SetNodePose): translation and / or rotation. */
   Offsets?: { Node: number; T?: Vec3; R?: Quat }[];
+  /** Copies drawn in one call (AddInstances); such an object is moved through its batch only. */
+  Batch?: InstancedMesh3D;
 }
 
 interface Spatial3D {
@@ -183,7 +186,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   /** Moves an object: where it stands, in the layer's points. */
   SetPosition(name: string, x: number, y: number): boolean {
     const o = this.byName.get(name);
-    if (!o) return false;
+    if (!o || o.Batch) return false;
     o.X = x; o.Y = y; this.Redraw();
     return true;
   }
@@ -191,7 +194,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   /** Turns an object around its vertical axis, degrees (0 = facing the player, 90 = to the right). */
   SetFacing(name: string, degrees: number): boolean {
     const o = this.byName.get(name);
-    if (!o) return false;
+    if (!o || o.Batch) return false;
     o.Facing = degrees; this.Redraw();
     return true;
   }
@@ -199,7 +202,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   /** An object's height in points. */
   SetSize(name: string, size: number): boolean {
     const o = this.byName.get(name);
-    if (!o) return false;
+    if (!o || o.Batch) return false;
     o.Size = size; this.Redraw();
     return true;
   }
@@ -231,7 +234,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   SetMaterialColor(name: string, material: string, color: string | undefined): boolean {
     const o = this.byName.get(name);
     const i = o?.Model.Scene.MaterialNamed(material) ?? -1;
-    if (!o || i < 0) return false;
+    if (!o || o.Batch || i < 0) return false;
     (o.Materials[i] ??= {}).Color = color ? ColorLinear(color) : undefined;
     this.Redraw();
     return true;
@@ -259,6 +262,50 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     return true;
   }
 
+  /**
+   * Places a named batch of copies of a registered rigid model (one node, one primitive, no skin, no animation, an
+   * opaque material), drawn in one call. Replacing, hiding and removing it use its name, as for objects. Throws for an
+   * unknown model or one that cannot be instanced.
+   */
+  AddInstances(name: string, model: string, instances: readonly MeshInstance3D[]): InstancedMesh3D {
+    const scene = this.models.find((m) => m.Name === model)?.Scene;
+    if (!scene) throw new RangeError("Register the model first.");
+    const node = scene.Nodes[0];
+    if (scene.Nodes.length !== 1 || !node || node.Mesh < 0 || node.Skin >= 0 || scene.Animations.length !== 0 || scene.Meshes[node.Mesh].length !== 1)
+      throw new RangeError("InstancedMesh3D requires one rigid node and one primitive.");
+    const material = scene.Meshes[node.Mesh][0].Material;
+    if (material >= 0 && scene.Materials[material].Blend) throw new RangeError("InstancedMesh3D requires an opaque or masked material.");
+    const batch = new InstancedMesh3D(() => this.Redraw(), instances);
+    this.Add(name, model, 0, 0, instances[0].Size);
+    this.byName.get(name)!.Batch = batch;
+    return batch;
+  }
+
+  /** The batch's copies for the GPU, made again only when they, the tilt or the camera changed. */
+  private PrepareInstances(o: Object3D): void {
+    const batch = o.Batch!, key = `${this.tilt}|${!!this.freeCamera}`;
+    const old = batch.Stream as (typeof batch.Stream & { Key?: string; Made?: number }) | undefined;
+    if (old && old.Key === key && old.Made === batch.Revision) { old.Pan[0] = batch.Offset; old.Pan[1] = batch.Left; old.Pan[2] = batch.Width; return; }
+    const scene = o.Model.Scene, rest = scene.Nodes[0].Rest;
+    const own = FromTRS(scratchC, [rest[0], rest[1], rest[2]], [rest[3], rest[4], rest[5], rest[6]], [rest[7], rest[8], rest[9]]);
+    const rows = old && old.Rows.length >= batch.Count * INSTANCE_FLOATS ? old.Rows : new Float32Array(batch.Count * INSTANCE_FLOATS);
+    const copy = { Model: o.Model, X: 0, Y: 0, Size: 1, Facing: 0 } as Object3D;
+    for (let i = 0; i < batch.Count; i++) {
+      const c = batch.Items[i];
+      let m: Mat4;
+      if (c.World) m = Mul(scratchA, c.World, own);
+      else { copy.X = c.X; copy.Y = c.Y; copy.Size = c.Size; copy.Facing = c.Facing ?? 0; m = Mul(scratchA, this.Placement(copy, placement), own); }
+      const at = i * INSTANCE_FLOATS;
+      for (let r = 0; r < 3; r++) for (let k = 0; k < 4; k++) rows[at + r * 4 + k] = m[k * 4 + r];
+      const color = c.Color ? ColorLinear(c.Color) : [0, 0, 0, -1];
+      rows.set(color, at + 12);
+      rows[at + 16] = c.World ? 0 : c.X; // foot x, what panning moves and wraps
+    }
+    const stream = Object.assign(old ?? { Pan: [0, 0, 0] as [number, number, number] }, { Rows: rows, Count: batch.Count, Revision: (old?.Revision ?? 0) + 1, Key: key, Made: batch.Revision });
+    stream.Pan[0] = batch.Offset; stream.Pan[1] = batch.Left; stream.Pan[2] = batch.Width;
+    batch.Stream = stream;
+  }
+
   // ---- objects in 3D (DrawnUi.Add3d SkiaScene3D.Spatial, drawnui-add3d layer) ----
 
   /** Places an object made of `model` in world units at `position`, with its authored origin. False when there is no such model. */
@@ -274,7 +321,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
    */
   SetTransform(name: string, position: Vec3, degrees: Vec3, scale: Vec3): boolean {
     const o = this.byName.get(name);
-    if (!o || !Finite(position) || !Finite(degrees) || !Finite(scale) || Math.min(Math.abs(scale[0]), Math.abs(scale[1]), Math.abs(scale[2])) < 1e-8) return false;
+    if (!o || o.Batch || !Finite(position) || !Finite(degrees) || !Finite(scale) || Math.min(Math.abs(scale[0]), Math.abs(scale[1]), Math.abs(scale[2])) < 1e-8) return false;
     const local = FromTRS(new Float32Array(16), position, Euler(degrees[0], degrees[1], degrees[2]), scale);
     if (o.Spatial) o.Spatial.Local = local; else o.Spatial = { Local: local, ParentNode: -1 };
     this.Redraw();
@@ -288,7 +335,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
    */
   Attach(child: string, parent: string, node?: string): boolean {
     const c = this.byName.get(child), p = this.byName.get(parent);
-    if (!c || !p || !c.Spatial || !p.Spatial) return false;
+    if (!c || !p || !c.Spatial || !p.Spatial || c.Batch || p.Batch) return false;
     for (let cursor: Object3D | undefined = p; ;) {
       if (cursor === c) return false;
       const up: string | undefined = cursor.Spatial?.Parent;
@@ -495,7 +542,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     const { From: from, Dir: dir } = Scene3D.Ray(this.ViewProjection(w, h), x / w, y / h);
     let best: SceneHit | undefined, bestDistance = Number.MAX_VALUE;
     for (const o of this.objects) {
-      if (!this.Shown(o)) continue;
+      if (o.Batch || !this.Shown(o)) continue;
       this.Pose(o);
       const scene = o.Model.Scene;
       const hit = scene.RayHit(o.Pose, o.Hidden, o.Materials, from, dir);
@@ -537,9 +584,9 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     let count = 0;
     for (const o of this.objects) {
       if (!this.Shown(o)) continue;
-      this.Pose(o);
+      if (o.Batch) this.PrepareInstances(o); else this.Pose(o);
       const item = (this.items[count++] ??= { Scene: o.Model.Scene, Pose: o.Pose, Hidden: o.Hidden, Materials: o.Materials });
-      item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials;
+      item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials; item.Instances = o.Batch?.Stream;
     }
     scale = Math.max(scale, 0.1);
     return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1 }, this.ViewProjection(w / scale, h / scale), w, h);
@@ -572,6 +619,6 @@ function QuatMulAxis(tilt: number, facing: number): [number, number, number, num
   const a = QuatAxisAngle([1, 0, 0], tilt), b = QuatAxisAngle([0, 1, 0], facing);
   return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
 }
-const placement = new Float32Array(16), scratchA = new Float32Array(16), scratchB = new Float32Array(16);
+const placement = new Float32Array(16), scratchA = new Float32Array(16), scratchB = new Float32Array(16), scratchC = new Float32Array(16);
 const identity = (() => { const m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; })();
 const Finite = (v: Vec3) => Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]);

@@ -5,6 +5,7 @@
 import { Super } from "../src/index.ts";
 import { SkiaScene3D } from "../add3d/src/SkiaScene3D.ts";
 import { Mesh3D, Model3D } from "../add3d/src/shapes.ts";
+import { WorldInstance } from "../add3d/src/instances.ts";
 
 declare const CanvasKitInit: (o: { locateFile: () => string }) => Promise<any>;
 const ROOT = process.cwd();
@@ -44,6 +45,23 @@ const near = (a: number | undefined, b: number) => a !== undefined && Math.abs(a
   m.AddXyz("watch", "strap", [0, 0, 0]);
   check("replacing the parent detaches the child", !m.Detach("band") && m.WorldTransform("band") !== undefined);
   check("SetNodePose(undefined, undefined) clears", m.SetNodePose("watch", "link", [1, 0, 0]) && m.SetNodePose("watch", "link"));
+
+
+  // instanced batches (DrawnUi.Net InstancedMesh3D): rules for what can be instanced and how a batch is moved
+  const throws = (f: () => unknown) => { try { f(); return false; } catch { return true; } };
+  check("a model with two nodes cannot be instanced", throws(() => m.AddInstances("x", "base", [{ X: 0, Y: 0, Size: 1 }])));
+  check("an unknown model cannot be instanced", throws(() => m.AddInstances("x", "nope", [{ X: 0, Y: 0, Size: 1 }])));
+  check("no copies is refused", throws(() => m.AddInstances("x", "strap", [])));
+  check("a height of 0 is refused", throws(() => m.AddInstances("x", "strap", [{ X: 0, Y: 0, Size: 0 }])));
+  const id = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1]);
+  check("field and world copies are not mixed", throws(() => m.AddInstances("x", "strap", [{ X: 0, Y: 0, Size: 1 }, WorldInstance(id)])));
+  check("a mirrored matrix is refused", throws(() => WorldInstance(new Float32Array([-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]))));
+  const batch = m.AddInstances("crowd", "strap", [{ X: 10, Y: 20, Size: 30 }, { X: 40, Y: 20, Size: 30, Color: "#ff0000" }]);
+  check("a batch is an object by its name", batch.Count === 2 && m.ObjectNames.includes("crowd"));
+  check("a batch moves through its copies only", !m.SetPosition("crowd", 1, 1) && !m.SetTransform("crowd", [0, 0, 0], [0, 0, 0], [1, 1, 1]) && !m.Attach("crowd", "band"));
+  check("a field copy cannot become a world copy", throws(() => batch.Set(0, WorldInstance(id))));
+  check("a negative wrap width is refused", throws(() => batch.PanX(1, 0, -1)));
+  check("a batch is removed by its name", m.Remove("crowd"));
 
   console.log(failures ? `FAIL: ${failures} checks` : "OK: objects placed, attached and posed in 3D as DrawnUI for Rust and .NET");
   process.exit(failures ? 1 : 0);
