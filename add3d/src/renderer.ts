@@ -11,7 +11,8 @@ import { Look, type Bloom, type DepthOfField, ToneMapping, FogKind, type Fog } f
 import { PostPrograms, type Post3D } from "./post";
 import { GlslDeclarations, Kind, Slot, SkslPrelude, SlotCode, type Decl, type PostChain3D } from "./sksl";
 import { GlState } from "./glstate";
-import { MainFs, MainVs } from "./shaders.g";
+import { MainFs, MainVs, Shadow } from "./shaders.g";
+import type { Shadows3D } from "./shadows";
 
 interface Saved {
   active: number; texture: WebGLTexture | null; sampler: WebGLSampler | null; drawFb: WebGLFramebuffer | null; readFb: WebGLFramebuffer | null; rb: WebGLRenderbuffer | null;
@@ -50,7 +51,7 @@ const WithInstancePan = (vs: string) => vs.replace("mat4 m = model * skin;", `#i
  * own variants (`DUI_SKINNED`, `DUI_CUT`), so the others never pay for them. No mirror floor here: its clip is compiled
  * out, as DrawnUi.Net does for scenes without one.
  */
-export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[]): { Vs: string; Fs: string; Decls: Decl[] } {
+export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[], shadows = 0): { Vs: string; Fs: string; Decls: Decl[] } {
   const header = `#version 300 es\n#define DUI_INSTANCING\n#define DUI_MAX_JOINTS ${maxJoints}\n#define DUI_MORPH\n`;
   const decls: Decl[] = [];
   // DrawnUI for Rust with_slots: the slots' defines, the SkSL prelude, their uniforms declared once, each slot's code
@@ -66,7 +67,8 @@ export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, 
   };
   const vs = slots(WithInstancePan(MainVs), [Slot.Movement], skinned ? "#define DUI_SKINNED\n" : "").replace("#version 300 es\n", header);
   const fs = slots(MainFs.replace("if (u_mirror_fade.x > 0.0)", "if (false)"), [Slot.Color, Slot.Alpha, Slot.Normal, Slot.Glow], cut ? "#define DUI_CUT\n" : "")
-    .replace("#version 300 es\n", header);
+    // the shadow maps it reads, before the shadow code (DrawnUI for Rust slot_texts)
+    .replace("#version 300 es\n", shadows > 0 ? `${header}#define DUI_SHADOWS ${shadows}\n` : header);
   return { Vs: vs, Fs: fs, Decls: decls };
 }
 
@@ -96,7 +98,11 @@ const CHILD_UNITS = [1, 2, 3, 4, 5, 6];
 const LIGHT: Vec3 = Normalize([0.4, 0.8, 0.6]);
 
 /** One object to draw: its scene, every node's world matrix (16 floats each, the object's place included), the nodes hidden and the materials changed. */
-export interface RenderItem { Scene: Scene3D; Pose: Float32Array; Hidden: ArrayLike<boolean>; Materials: ArrayLike<MaterialOverride | undefined>; Instances?: InstanceStream3D; Morphs?: MorphWeights }
+export interface RenderItem {
+  Scene: Scene3D; Pose: Float32Array; Hidden: ArrayLike<boolean>; Materials: ArrayLike<MaterialOverride | undefined>; Instances?: InstanceStream3D; Morphs?: MorphWeights;
+  /** World to field space, the lights' space (shadows, slot positions); undefined = the world itself. */
+  Field?: Mat4;
+}
 
 /**
  * The copies of an instanced batch for the GPU: INSTANCE_FLOATS per copy (its matrix's 3 rows, its linear color, alpha
@@ -128,12 +134,69 @@ export interface RenderStyle {
   ShaderUniforms?: Map<string, number[]>;
   ShaderImages?: Map<string, Image3D>;
   Fog?: Fog;
+  /** Shadow maps of the look's own light, and the floor showing them (shadows.ts ShadowsOf). */
+  Shadows?: Shadows3D;
   /** SkSL per surface slot (glow, color, normal, movement, alpha), and the slots' virtual size (fragCoord = uv * size). */
   Slots?: readonly (string | undefined)[];
   ShaderSize?: [number, number];
 }
 
 /** A control's frame: the texture it draws into with its depth buffer, and the image CanvasKit shows of it. */
+/** The shadow floor (DrawnUI for Rust GROUND_VS): field-space corners in. */
+const GROUND_VS = `#version 300 es
+layout(location=0) in vec3 a_pos;
+uniform mat4 u_view_proj;
+uniform mat4 u_ground_to_world;
+out vec3 v_field;
+void main() {
+    v_field = a_pos;
+    gl_Position = u_view_proj * (u_ground_to_world * vec4(a_pos, 1.0));
+}`;
+
+/** Black out as dark as the shadow there (DrawnUI for Rust GROUND_FS). */
+const GROUND_FS = `#version 300 es
+precision highp float;
+in vec3 v_field;
+uniform float u_ground;
+layout(location=0) out vec4 o_color;
+// with a second target: nothing (alpha 0 under its blending), the floor keeps what is under it
+layout(location=1) out vec4 o_velocity;
+#define DUI_SHADOW_COUNT_UNIFORM
+${Shadow}
+void main() {
+    o_velocity = vec4(0.0);
+    float k = 1.0;
+    for (int s = 0; s < 2; s++) {
+        if (s >= u_shadow_count) break;
+        k = min(k, dui_shadow_map(s, v_field, vec3(0.0, 0.0, 1.0)));
+    }
+    o_color = vec4(0.0, 0.0, 0.0, (1.0 - k) * u_ground);
+}`;
+
+/** What the shadow maps show (DrawnUI for Rust shadow_key): the lights, each object's scene, places, hidden parts. */
+const sceneIds = new WeakMap<object, number>();
+let lastSceneId = 0;
+const bits = new Uint32Array(1), floatBits = new Float32Array(bits.buffer);
+function ShadowKey(s: Shadows3D, items: RenderItem[], count: number): number {
+  let h = 2166136261;
+  const mix = (v: number) => { h = Math.imul(h ^ v, 16777619) >>> 0; };
+  const floats = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++) { floatBits[0] = a[i]; mix(bits[0]); } };
+  for (const c of s.Casters) floats(c.ViewProj);
+  for (let o = 0; o < count; o++) {
+    const it = items[o];
+    let id = sceneIds.get(it.Scene);
+    if (id === undefined) sceneIds.set(it.Scene, (id = ++lastSceneId));
+    mix(id);
+    floats(it.Pose);
+    if (it.Field) floats(it.Field);
+    for (let i = 0; i < it.Hidden.length; i++) mix(it.Hidden[i] ? 1 : 0);
+    for (let i = 0; i < it.Materials.length; i++) mix(it.Materials[i]?.Hidden ? 1 : 0);
+    if (it.Instances) mix(it.Instances.Revision);
+    if (it.Morphs) for (const [node, w] of it.Morphs) { mix(node); floats(w); }
+  }
+  return h;
+}
+
 export class RenderTarget {
   /** The renderer its objects belong to; another one (a new canvas, a restored context) means they are gone. */
   Owner?: Renderer3D;
@@ -151,6 +214,11 @@ export class RenderTarget {
   /** What seen-through surfaces show behind them: a copy of the frame drawn so far, with mipmaps for rough glass. */
   Behind: WebGLTexture | null = null;
   BehindFrame: WebGLFramebuffer | null = null;
+  /** The shadow maps (depth textures) and their frames, their side, and what they show (redrawn when it changes). */
+  ShadowFrames: WebGLFramebuffer[] = [];
+  ShadowDepths: WebGLTexture[] = [];
+  ShadowMapSize = 0;
+  ShadowKey = -1;
   BehindWidth = 0;
   BehindHeight = 0;
   BehindHalf = false;
@@ -188,7 +256,7 @@ const UNIFORMS = {
   Cut: "u_cut", Eye: "u_eye", Instanced: "u_instanced", MorphData: "u_morph_data", MorphCount: "u_morph_count", MorphWeights: "u_morph_weights[0]",
   Maps: "u_maps", NormalMap: "u_normal_map", NormalScale: "u_normal_scale", MrMap: "u_mr_map", Metal: "u_metal", Clearcoat: "u_clearcoat",
   Anisotropy: "u_anisotropy", Transmission: "u_transmission", TransmitMap: "u_transmit_map", TransmitVp: "u_transmit_vp", Emissive: "u_emissive",
-  EmissiveMap: "u_emissive_map", OcclusionMap: "u_occlusion_map", OcclusionStrength: "u_occlusion_strength", Tone: "u_tone", Exposure: "u_exposure", Fog: "u_fog", FogColor: "u_fog_color", FogRange: "u_fog_range", Hdr: "u_hdr", Velocity: "u_velocity",
+  EmissiveMap: "u_emissive_map", OcclusionMap: "u_occlusion_map", OcclusionStrength: "u_occlusion_strength", Pick: "u_pick", ShadowVp: "u_shadow_vp[0]", ShadowLight: "u_shadow_light[0]", ShadowBias: "u_shadow_bias[0]", ShadowSoft: "u_shadow_soft", Tone: "u_tone", Exposure: "u_exposure", Fog: "u_fog", FogColor: "u_fog_color", FogRange: "u_fog_range", Hdr: "u_hdr", Velocity: "u_velocity",
   Before: "u_before", Field: "u_field_one", Env: "u_env", EnvRough: "u_env_rough", Shadow0: "u_shadow0", Shadow1: "u_shadow1", JointRows: "u_joint_rows",
 } as const;
 type Uniforms = Record<keyof typeof UNIFORMS, WebGLUniformLocation | null>;
@@ -252,10 +320,10 @@ export class Renderer3D {
 
   /** Starts compiling and linking one program variant without asking for its status (drawnui-cross 6bn). */
   private StartVariant(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[]): Program3D {
-    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${SlotKey(slots)}`;
+    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${SlotKey(slots)}${this.shadowCount ? `#${this.shadowCount}` : ""}`;
     let v = this.programs.get(key);
     if (v) return v;
-    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots);
+    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots, this.shadowCount);
     v = { Vs: this.Shader(gl.VERTEX_SHADER, texts.Vs), Fs: this.Shader(gl.FRAGMENT_SHADER, texts.Fs), Program: gl.createProgram(), Decls: texts.Decls };
     if (v.Program && v.Vs && v.Fs) { gl.attachShader(v.Program, v.Vs); gl.attachShader(v.Program, v.Fs); gl.linkProgram(v.Program); }
     this.programs.set(key, v);
@@ -549,8 +617,11 @@ export class Renderer3D {
       gl.deleteFramebuffer(target.Frame); gl.deleteRenderbuffer(target.Depth);
       if (target.MsaaFrame) { gl.deleteFramebuffer(target.MsaaFrame); gl.deleteRenderbuffer(target.MsaaColor); }
       if (target.Behind) { gl.deleteTexture(target.Behind); gl.deleteFramebuffer(target.BehindFrame); }
+      for (const f of target.ShadowFrames) gl.deleteFramebuffer(f);
+      for (const t of target.ShadowDepths) gl.deleteTexture(t);
       PostPrograms.Free(gl, target.Post);
     }
+    target.ShadowFrames = []; target.ShadowDepths = []; target.ShadowMapSize = 0; target.ShadowKey = -1;
     target.Post = undefined;
     target.Behind = target.BehindFrame = null;
     target.BehindWidth = target.BehindHeight = 0;
@@ -669,7 +740,10 @@ export class Renderer3D {
       gl.bindTexture(gl.TEXTURE_2D, this.noShadow);
     }
     gl.activeTexture(gl.TEXTURE0);
-    this.frame = { ViewProj: viewProj, Eye: Eye(viewProj), Style: style, W: w, H: h, Target: target, Copied: false, Fb: fb!, Post: post };
+    this.frame = { ViewProj: viewProj, Eye: Eye(viewProj), Style: style, W: w, H: h, Target: target, Copied: false, Fb: fb!, Post: post, Pick: 0 };
+    const shadows = style.Shadows?.Casters.length ? style.Shadows : undefined;
+    this.shadowCount = shadows ? Math.min(shadows.Casters.length, 2) : 0;
+    if (shadows) this.ShadowMaps(target, shadows, items, count, fb!, w, h);
     this.frameSet.clear();
     this.current = undefined;
     this.Waiting = false;
@@ -684,6 +758,8 @@ export class Renderer3D {
       const target = outlinePass ? style.OutlineTarget : undefined;
       for (let o = 0; o < count; o++) if (!target || target[0] === o) this.DrawItem(items[o], outlinePass, blendPass, target?.[1]);
     }
+    // the floor showing the shadows, over what is drawn, under nothing that stands on it
+    if (shadows && shadows.Ground > 0) this.Ground(shadows, viewProj);
 
     if (post) {
       gl.depthMask(true);
@@ -706,11 +782,124 @@ export class Renderer3D {
 
   private noShadow?: WebGLTexture;
 
+  /** The shadow uniforms of a program (DrawnUI for Rust shadow_uniforms). */
+  private ShadowUniforms(vp: WebGLUniformLocation | null, light: WebGLUniformLocation | null, bias: WebGLUniformLocation | null, soft: WebGLUniformLocation | null, s: Shadows3D): void {
+    const gl = this.gl, n = Math.min(s.Casters.length, 2);
+    const m = new Float32Array(16 * n);
+    for (let k = 0; k < n; k++) m.set(s.Casters[k].ViewProj, k * 16);
+    gl.uniformMatrix4fv(vp, false, m);
+    gl.uniform1iv(light, s.Casters.slice(0, n).map((c) => c.Light));
+    gl.uniform1fv(bias, s.Casters.slice(0, n).map((c) => c.Bias));
+    gl.uniform1f(soft, s.Soft);
+  }
+
+  /**
+   * Each casting light's depth map, the objects seen from the light, drawn again only when what it shows changed (the
+   * lights, the objects' places, what is hidden); then the maps bound for the surfaces (DrawnUI for Rust, shadows first).
+   */
+  private ShadowMaps(t: RenderTarget, s: Shadows3D, items: RenderItem[], count: number, fb: WebGLFramebuffer, w: number, h: number): void {
+    const gl = this.gl, n = this.shadowCount;
+    if (t.ShadowMapSize !== s.Map) {
+      for (const f of t.ShadowFrames) gl.deleteFramebuffer(f);
+      for (const d of t.ShadowDepths) gl.deleteTexture(d);
+      t.ShadowFrames = []; t.ShadowDepths = []; t.ShadowMapSize = s.Map; t.ShadowKey = -1;
+    }
+    while (t.ShadowFrames.length < n) {
+      const depth = this.DepthTexture(s.Map), frame = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
+      // depth only: no color to draw into
+      gl.drawBuffers([gl.NONE]);
+      gl.readBuffer(gl.NONE);
+      t.ShadowFrames.push(frame); t.ShadowDepths.push(depth); t.ShadowKey = -1;
+    }
+    // slots that move vertices or cut surfaces away can change the maps every frame
+    const style = this.frame.Style;
+    const moving = (l?: readonly (string | undefined)[]) => !!l && (!!l[Slot.Movement] || !!l[Slot.Alpha]);
+    let still = !moving(style.Slots);
+    for (let o = 0; o < count && still; o++) for (const m of Array.from(items[o].Materials)) if (moving(m?.Slots)) { still = false; break; }
+    const key = still ? ShadowKey(s, items, count) : -1;
+    if (key < 0 || key !== t.ShadowKey) {
+      t.ShadowKey = key;
+      const main = this.frame;
+      gl.colorMask(false, false, false, false);
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(1.5, 4);
+      gl.cullFace(gl.BACK);
+      this.pass = { Outline: false, Blend: false };
+      for (let k = 0; k < n; k++) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, t.ShadowFrames[k]);
+        gl.viewport(0, 0, s.Map, s.Map);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        const vp = s.Casters[k].ViewProj;
+        this.frame = { ...main, ViewProj: vp, Eye: Eye(vp), Pick: 3 };
+        this.frameSet.clear(); this.passSet.clear(); this.current = undefined;
+        for (let o = 0; o < count; o++) this.DrawItem(items[o], false, false);
+      }
+      this.frame = main;
+      this.frameSet.clear(); this.passSet.clear(); this.current = undefined;
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.colorMask(true, true, true, true);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.viewport(0, 0, w, h);
+    }
+    for (let k = 0; k < n; k++) {
+      gl.activeTexture(gl.TEXTURE0 + SHADOW_UNIT + k);
+      gl.bindTexture(gl.TEXTURE_2D, t.ShadowDepths[k]);
+    }
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  private ground?: { Program: WebGLProgram | null; Vao: WebGLVertexArrayObject; Vbo: WebGLBuffer; U: Record<string, WebGLUniformLocation | null> };
+
+  /** The floor under the objects that shows only their shadows (DrawnUI for Rust GROUND_VS / GROUND_FS). */
+  private Ground(s: Shadows3D, viewProj: Mat4): void {
+    const gl = this.gl;
+    if (!this.ground) {
+      const vs = this.Shader(gl.VERTEX_SHADER, GROUND_VS), fs = this.Shader(gl.FRAGMENT_SHADER, GROUND_FS), p = gl.createProgram();
+      if (p && vs && fs) { gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p); }
+      const ok = !!p && gl.getProgramParameter(p, gl.LINK_STATUS);
+      if (!ok) console.warn(`[SkiaModel3D] the shadow floor did not link: ${p ? gl.getProgramInfoLog(p) : ""} ${fs ? gl.getShaderInfoLog(fs) : ""}`);
+      const vao = gl.createVertexArray()!, vbo = gl.createBuffer()!;
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+      const U: Record<string, WebGLUniformLocation | null> = {};
+      if (ok) for (const name of ["u_view_proj", "u_ground_to_world", "u_ground", "u_shadow_count", "u_shadow_vp[0]", "u_shadow_light[0]", "u_shadow_bias[0]", "u_shadow_soft", "u_shadow0", "u_shadow1"]) U[name] = gl.getUniformLocation(p!, name);
+      this.ground = { Program: ok ? p : null, Vao: vao, Vbo: vbo, U };
+    }
+    const g = this.ground;
+    if (!g.Program) return;
+    gl.useProgram(g.Program);
+    this.current = undefined;
+    gl.uniformMatrix4fv(g.U["u_view_proj"], false, viewProj);
+    gl.uniformMatrix4fv(g.U["u_ground_to_world"], false, s.GroundToWorld);
+    gl.uniform1f(g.U["u_ground"], s.Ground);
+    gl.uniform1i(g.U["u_shadow_count"], this.shadowCount);
+    gl.uniform1i(g.U["u_shadow0"], SHADOW_UNIT);
+    gl.uniform1i(g.U["u_shadow1"], SHADOW_UNIT + 1);
+    this.ShadowUniforms(g.U["u_shadow_vp[0]"], g.U["u_shadow_light[0]"], g.U["u_shadow_bias[0]"], g.U["u_shadow_soft"], s);
+    gl.bindVertexArray(g.Vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.Vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, s.GroundQuad, gl.DYNAMIC_DRAW);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.enable(gl.CULL_FACE);
+    this.stateCull = 0;
+  }
+
   /** A 1 x 1 depth texture in compare mode, for shadow samplers with no shadow to read. */
-  private DepthTexture(): WebGLTexture {
+  private DepthTexture(size = 1): WebGLTexture {
     const gl = this.gl, t = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, 1, 1, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, size, size, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -721,7 +910,9 @@ export class Renderer3D {
     return t;
   }
 
-  private frame!: { ViewProj: Mat4; Eye: [number, number, number, number]; Style: RenderStyle; W: number; H: number; Target: RenderTarget; Copied: boolean; Fb: WebGLFramebuffer; Post?: Post3D };
+  private frame!: { ViewProj: Mat4; Eye: [number, number, number, number]; Style: RenderStyle; W: number; H: number; Target: RenderTarget; Copied: boolean; Fb: WebGLFramebuffer; Post?: Post3D; Pick: number };
+  /** How many shadow maps this frame's surfaces read: part of the program (DUI_SHADOWS). */
+  private shadowCount = 0;
   private post?: PostPrograms;
   private readonly inverse = new Float32Array(16);
   private Inverse(m: Mat4): Mat4 { Invert(this.inverse, m); return this.inverse; }
@@ -754,6 +945,10 @@ export class Renderer3D {
       }
       gl.uniform1i(u.Instanced, 0);
       gl.uniform1i(u.MorphCount, 0);
+      // 3 = a shadow map: depth only (DrawnUI for Rust pick 3)
+      gl.uniform1i(u.Pick, f.Pick);
+      const shadows = f.Style.Shadows;
+      if (shadows && this.shadowCount > 0) this.ShadowUniforms(u.ShadowVp, u.ShadowLight, u.ShadowBias, u.ShadowSoft, shadows);
       gl.uniform1i(u.Hdr, f.Post ? 1 : 0);
       gl.uniform1i(u.Tone, f.Style.Tone ?? ToneMapping.None);
       gl.uniform1f(u.Exposure, f.Style.Exposure ?? 1);
@@ -912,6 +1107,7 @@ export class Renderer3D {
           joints = scene.JointMatrices(node.Skin, item.Pose, this.joints);
           if (joints < scene.Skins[node.Skin].Joints.length) scene.NoteJointCap(node.Skin, joints);
         }
+        gl.uniformMatrix4fv(u.Field, false, item.Field ?? this.identity);
         if (skin) gl.uniformMatrix4fv(u.Joints, false, this.joints, 0, joints * 16);
         if (skinned) gl.uniformMatrix4fv(u.Model, false, this.identity);
         else gl.uniformMatrix4fv(u.Model, false, item.Pose, i * 16, 16);
@@ -947,6 +1143,7 @@ export class Renderer3D {
     const slots = MergeSlots(this.frame.Style.Slots, changed?.Slots);
     if (slots?.[Slot.Alpha]) return;
     const u = this.Program(false, material?.Mask !== undefined, slots);
+    if (u) gl.uniformMatrix4fv(u.Field, false, item.Field ?? this.identity);
     if (!u) return;
     const g = this.Instances(stream, gpu, node.Mesh);
     const m = this.batchModel;

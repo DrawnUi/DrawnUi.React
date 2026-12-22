@@ -1,7 +1,8 @@
 // A glTF 2.0 scene (.glb) drawn in real 3D inside a DrawnUI screen. Port of DrawnUi.Add3d SkiaModel3D (.NET) and
 // drawnui-add3d (Rust): same names, same rules.
 import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, SkiaScroll, Super, VelocityAccumulator, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
-import { Euler, type Mat4, type Quat, type Vec3 } from "./math";
+import { Euler, Invert, Mul, TransformDir, type Mat4, type Quat, type Vec3 } from "./math";
+import { MovedBounds, OWN_LIGHT, ShadowsOf } from "./shadows";
 import { Player3D } from "./player";
 import { Slot, type PostChain3D } from "./sksl";
 import { Renderer3D, RenderTarget, type RenderItem } from "./renderer";
@@ -87,6 +88,10 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   private exposure = 1;
   private bloom?: Bloom;
   private fog?: Fog;
+  private shadowsOn = false;
+  private groundShadow = 0.35;
+  private shadowSoftness = 0.5;
+  private shadowReach = 0;
   private dof?: DepthOfField;
   private chain?: PostChain3D;
   private slots: readonly (string | undefined)[] = [];
@@ -336,6 +341,18 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   set Exposure(value: number) { value = Math.max(0, value); if (this.exposure === value) return; this.exposure = value; this.Redraw(); }
 
   /** A glow around the bright parts (undefined = none): brighter than white parts glow, as fire, lamps or emissive materials. */
+  /** Objects cast shadows from the key light onto themselves and onto a floor under them (off by default). */
+  get Shadows(): boolean { return this.shadowsOn; }
+  set Shadows(value: boolean) { this.shadowsOn = value; this.Redraw(); }
+  /** How dark the floor under the objects gets where their shadows fall, 0 (no floor) to 1 (0.35 by default). */
+  get GroundShadow(): number { return this.groundShadow; }
+  set GroundShadow(value: number) { this.groundShadow = Math.min(Math.max(value, 0), 1); this.Redraw(); }
+  /** The shadows' edges, 0 hard to 1 soft (0.5 by default). */
+  get ShadowSoftness(): number { return this.shadowSoftness; }
+  set ShadowSoftness(value: number) { this.shadowSoftness = Math.min(Math.max(value, 0), 1); this.Redraw(); }
+  /** How far from the camera the shadows reach, scene units (0 = the whole scene): sharper shadows near a free camera. */
+  get ShadowReach(): number { return this.shadowReach; }
+  set ShadowReach(value: number) { this.shadowReach = Math.max(value, 0); this.Redraw(); }
   /** Far surfaces fade into the air's color, after tone mapping (none by default). */
   get Fog(): Fog | undefined { return this.fog; }
   set Fog(value: Fog | undefined) { this.fog = value?.Kind ? value : undefined; this.Redraw(); }
@@ -785,6 +802,27 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   /** The box the view keeps in frame: the model at rest and through FrameAnimations. */
   private FrameBox(): [[number, number, number], [number, number, number]] { this.Frame(); return this.frameBox; }
 
+  private readonly lightSpace = new Float32Array(16);
+  private readonly groundToWorld = new Float32Array(16);
+  private lightBox?: [[number, number, number], [number, number, number]];
+  /**
+   * The lights' space of the model (DrawnUI for Rust light_space): its framing box centered and scaled to radius 1, z up
+   * (y and z swapped), so the key light and the shadows fall the same way on every model.
+   */
+  private LightSpace(): Mat4 {
+    const box = this.FrameBox();
+    if (this.lightBox === box) return this.lightSpace;
+    this.lightBox = box;
+    const [min, max] = box, r = Math.max(Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) * 0.5, 1e-6), k = 1 / r;
+    const c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+    // swap(y, z) * scale(1 / r) * translate(-center), column major
+    const m = this.lightSpace;
+    m.fill(0);
+    m[0] = k; m[6] = k; m[9] = k; m[15] = 1;
+    m[12] = -c[0] * k; m[13] = -c[2] * k; m[14] = -c[1] * k;
+    return m;
+  }
+
   /** The outline the view keeps in frame (reach from the vertical axis, height), worked out once. */
   private FrameOutline(): number[] {
     this.Frame();
@@ -970,8 +1008,15 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     this.stale = false;
     this.gpuReady = true;
     this.ComputePose();
-    this.items[0] = { Scene: this.scene!, Pose: this.pose, Hidden: this.hidden, Materials: this.materials, Morphs: this.morphs };
-    return renderer.Draw(this.target, this.items, 1, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog }, this.Camera(w, h), w, h);
+    const viewProj = this.Camera(w, h), field = this.LightSpace();
+    this.items[0] = { Scene: this.scene!, Pose: this.pose, Hidden: this.hidden, Materials: this.materials, Morphs: this.morphs, Field: field };
+    let shadows;
+    if (this.shadowsOn) {
+      const scene = this.scene!, [lo, hi] = MovedBounds(field, scene.BoundsMin, scene.BoundsMax);
+      Invert(this.groundToWorld, field);
+      shadows = ShadowsOf(TransformDir(field, OWN_LIGHT), lo, hi, this.shadowSoftness, this.groundShadow, this.groundToWorld, w, h, this.shadowReach > 0 ? [viewProj, this.shadowReach] : undefined);
+    }
+    return renderer.Draw(this.target, this.items, 1, { Shadows: shadows, Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog }, viewProj, w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }

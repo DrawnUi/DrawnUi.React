@@ -1,6 +1,7 @@
 // A 3D layer over a 2D game field: many objects, one pass. Port of DrawnUi.Add3d SkiaScene3D (.NET) and drawnui-add3d.
 import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
-import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, type Mat4, type Quat, type Vec3 } from "./math";
+import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, TransformDir, type Mat4, type Quat, type Vec3 } from "./math";
+import { MovedBounds, OWN_LIGHT, ShadowsOf } from "./shadows";
 import { Player3D } from "./player";
 import { Slot, type PostChain3D } from "./sksl";
 import { INSTANCE_FLOATS, Renderer3D, RenderTarget, type RenderItem } from "./renderer";
@@ -17,6 +18,8 @@ interface ModelEntry { Name: string; Scene: Scene3D; Anchor: Vec3; Height: numbe
 
 interface Object3D {
   Name: string;
+  /** World to its field space (FieldSpace), made per frame. */
+  Field?: Mat4;
   Model: ModelEntry;
   X: number; Y: number; Size: number; Facing: number;
   Visible: boolean;
@@ -71,6 +74,10 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private exposure = 1;
   private bloom?: Bloom;
   private fog?: Fog;
+  private shadowsOn = false;
+  private groundShadow = 0.35;
+  private shadowSoftness = 0.5;
+  private shadowReach = 0;
   private dof?: DepthOfField;
   private chain?: PostChain3D;
   private slots: readonly (string | undefined)[] = [];
@@ -116,6 +123,18 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   set Exposure(value: number) { value = Math.max(0, value); if (this.exposure === value) return; this.exposure = value; this.Redraw(); }
 
   /** A glow around the bright parts (undefined = none): brighter than white parts glow, as fire, lamps or emissive materials. */
+  /** Objects cast shadows from the key light onto themselves and onto a floor under them (off by default). */
+  get Shadows(): boolean { return this.shadowsOn; }
+  set Shadows(value: boolean) { this.shadowsOn = value; this.Redraw(); }
+  /** How dark the floor under the objects gets where their shadows fall, 0 (no floor) to 1 (0.35 by default). */
+  get GroundShadow(): number { return this.groundShadow; }
+  set GroundShadow(value: number) { this.groundShadow = Math.min(Math.max(value, 0), 1); this.Redraw(); }
+  /** The shadows' edges, 0 hard to 1 soft (0.5 by default). */
+  get ShadowSoftness(): number { return this.shadowSoftness; }
+  set ShadowSoftness(value: number) { this.shadowSoftness = Math.min(Math.max(value, 0), 1); this.Redraw(); }
+  /** How far from the camera the shadows reach, scene units (0 = the whole scene): sharper shadows near a free camera. */
+  get ShadowReach(): number { return this.shadowReach; }
+  set ShadowReach(value: number) { this.shadowReach = Math.max(value, 0); this.Redraw(); }
   /** Far surfaces fade into the air's color, after tone mapping (none by default). */
   get Fog(): Fog | undefined { return this.fog; }
   set Fog(value: Fog | undefined) { this.fog = value?.Kind ? value : undefined; this.Redraw(); }
@@ -716,6 +735,34 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     o.Morphs = o.Player.Morphs(scene);
   }
 
+  /**
+   * An object's field space, the lights' space where every object stands on the layer's one ground (DrawnUI for Rust
+   * field_space): ground x across, y down the field, z height. With a free camera: the world with y and z swapped.
+   */
+  private FieldSpace(o: Object3D, out: Mat4): Mat4 {
+    out.fill(0);
+    if (this.freeCamera) { out[0] = 1; out[6] = 1; out[9] = 1; out[15] = 1; return out; }
+    // swap(y, z) * Rx(-tilt), then the two translations folded in
+    const t = Radians(this.tilt), c = Math.cos(t), s = Math.sin(t);
+    out[0] = 1; out[5] = -s; out[6] = c; out[9] = c; out[10] = s; out[15] = 1;
+    const x = o.Batch ? 0 : o.X, y = o.Batch ? 0 : o.Y;
+    const p = TransformDir(out, [-x, y, -y]);
+    out[12] = p[0] + x; out[13] = p[1] + y; out[14] = p[2];
+    return out;
+  }
+
+  private readonly groundToWorld = new Float32Array(16);
+  /** Ground (x across, y down, z height) to the world the camera sees (DrawnUI for Rust ground_to_world). */
+  private GroundToWorld(): Mat4 {
+    const m = this.groundToWorld;
+    m.fill(0);
+    m[15] = 1;
+    if (this.freeCamera) { m[0] = 1; m[6] = 1; m[9] = 1; return m; }
+    const t = Radians(this.tilt);
+    m[0] = 1; m[5] = -1; m[6] = 1; m[9] = Math.cos(t); m[10] = Math.sin(t);
+    return m;
+  }
+
   /** A straight-on view of the layer in points, deep enough for any object. */
   private ViewProjection(w: number, h: number): Mat4 {
     if (this.freeCamera) return CameraViewProj(this.camera, this.freeCamera, w / Math.max(h, 0.001));
@@ -786,11 +833,25 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       if (o.Batch) this.PrepareInstances(o); else this.Pose(o);
       const item = (this.items[count++] ??= { Scene: o.Model.Scene, Pose: o.Pose, Hidden: o.Hidden, Materials: o.Materials });
       item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials; item.Instances = o.Batch?.Stream; item.Morphs = o.Morphs;
+      item.Field = this.FieldSpace(o, (o.Field ??= new Float32Array(16)));
     }
     scale = Math.max(scale, 0.1);
+    const viewProj = this.ViewProjection(w / scale, h / scale);
+    let shadows;
+    if (this.shadowsOn && count > 0) {
+      // every object stands on the layer's one ground: the box around them there (DrawnUI for Rust ground_bounds)
+      const lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+      for (const o of this.objects) {
+        if (!this.Shown(o)) continue;
+        const [a, b] = MovedBounds(Mul(scratchB, o.Field!, this.Placement(o, placement)), o.Model.Scene.BoundsMin, o.Model.Scene.BoundsMax);
+        for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], a[k]); hi[k] = Math.max(hi[k], b[k]); }
+      }
+      const first = this.items[0].Field!;
+      shadows = ShadowsOf(TransformDir(first, OWN_LIGHT), lo, hi, this.shadowSoftness, this.groundShadow, this.GroundToWorld(), w, h, this.shadowReach > 0 ? [viewProj, this.shadowReach] : undefined);
+    }
     // a selection outlines its object only (none when it is hidden)
     const outline = sel ? (target ? sel.Width : 0) : this.outlineWidth;
-    return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog }, this.ViewProjection(w / scale, h / scale), w, h);
+    return renderer.Draw(this.target, this.items, count, { Shadows: shadows, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog }, viewProj, w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }
