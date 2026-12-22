@@ -108,6 +108,35 @@ export enum ToneMapping {
  */
 export interface Bloom { Strength: number; Radius: number; Threshold: number }
 
+/**
+ * The kind of shadows a SkiaScene3D with Shadows on draws: Add3dSettings.Shadows for every layer that does not set its
+ * own ShadowQuality. A player setting too, as in a game's graphics menu. As DrawnUi.Net and DrawnUI for Rust.
+ */
+export const enum ShadowQuality3D {
+  /** No shadows. */
+  Off = 0,
+  /** A soft dark disc on the ground under each object: about as fast as no shadows. */
+  Blob = 1,
+  /** Each object casts its real shape from the light (shadow maps). */
+  Maps = 2,
+}
+
+const layers = new Set<WeakRef<{ Redraw(): void }>>();
+let shadowLevel = ShadowQuality3D.Maps;
+
+/** Settings shared by every 3D control of the app. */
+export const Add3dSettings = {
+  /** The kind of shadows of every SkiaScene3D that does not set its own ShadowQuality (Maps in the browser); every layer redraws. */
+  get Shadows(): ShadowQuality3D { return shadowLevel; },
+  set Shadows(value: ShadowQuality3D) {
+    if (shadowLevel === value) return;
+    shadowLevel = value;
+    for (const r of layers) { const l = r.deref(); if (l) l.Redraw(); else layers.delete(r); }
+  },
+  /** A layer that follows Shadows (SkiaScene3D registers itself). */
+  Follow(layer: { Redraw(): void }): void { layers.add(new WeakRef(layer)); },
+};
+
 /** The kinds of Fog. */
 export const enum FogKind { None = 0, Linear = 1, Exp2 = 2 }
 

@@ -12,6 +12,26 @@ export interface Shadows3D { Casters: Caster3D[]; Map: number; Soft: number; Gro
 /** The look's own key light, toward it, in world space (the shader's u_light before normalizing). */
 export const OWN_LIGHT: Vec3 = [0.4, 0.8, 0.6];
 
+/** Adds a blob's disc to a triangle strip: 4 corners (x, y, corner index + darkness), joined by repeats (DrawnUI for Rust push_blob). */
+export function PushBlob(strip: number[], x: number, y: number, radius: number, darkness: number): void {
+  const dark = Math.min(Math.max(darkness, 0), 1) * 0.999;
+  const corner = (c: number) => [x + (c % 2 === 1 ? radius : -radius), y + (c >= 2 ? radius : -radius), c + dark];
+  if (strip.length >= 3) { strip.push(strip[strip.length - 3], strip[strip.length - 2], strip[strip.length - 1]); strip.push(...corner(0)); }
+  for (let c = 0; c < 4; c++) strip.push(...corner(c));
+}
+
+/** The 6 planes of a view-projection, normalized: inside where dot(xyz, p) + w >= 0 (DrawnUI for Rust frustum). */
+export function Frustum(vp: Mat4): number[][] {
+  const row = (i: number) => [vp[i], vp[4 + i], vp[8 + i], vp[12 + i]];
+  const [x, y, z, w] = [row(0), row(1), row(2), row(3)];
+  return [0, 1, 2, 3, 4, 5].map((k) => {
+    const o = [x, x, y, y, z, z][k], s = k % 2 === 0 ? 1 : -1;
+    const p = w.map((v, i) => v + s * o[i]);
+    const l = Math.max(Math.hypot(p[0], p[1], p[2]), 1e-12);
+    return p.map((v) => v / l);
+  });
+}
+
 /** The box around `lo`..`hi` moved by `m` (DrawnUI for Rust moved_bounds). */
 export function MovedBounds(m: Mat4, lo: Vec3, hi: Vec3): [Vec3, Vec3] {
   const a: Vec3 = [Infinity, Infinity, Infinity], b: Vec3 = [-Infinity, -Infinity, -Infinity];

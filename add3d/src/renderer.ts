@@ -102,6 +102,8 @@ export interface RenderItem {
   Scene: Scene3D; Pose: Float32Array; Hidden: ArrayLike<boolean>; Materials: ArrayLike<MaterialOverride | undefined>; Instances?: InstanceStream3D; Morphs?: MorphWeights;
   /** World to field space, the lights' space (shadows, slot positions); undefined = the world itself. */
   Field?: Mat4;
+  /** False: left out of the shadow maps (a blob shadow stands in). */
+  Casts?: boolean;
 }
 
 /**
@@ -136,6 +138,8 @@ export interface RenderStyle {
   Fog?: Fog;
   /** Shadow maps of the look's own light, and the floor showing them (shadows.ts ShadowsOf). */
   Shadows?: Shadows3D;
+  /** Blob shadows: discs on the ground (shadows.ts BlobStrip), the ground's height, ground to world. */
+  Blobs?: { Strip: Float32Array; Z: number; GroundToWorld: Mat4 };
   /** SkSL per surface slot (glow, color, normal, movement, alpha), and the slots' virtual size (fragCoord = uv * size). */
   Slots?: readonly (string | undefined)[];
   ShaderSize?: [number, number];
@@ -173,6 +177,34 @@ void main() {
     o_color = vec4(0.0, 0.0, 0.0, (1.0 - k) * u_ground);
 }`;
 
+/** Blob shadows (DrawnUI for Rust BLOB_VS): each corner places itself on the ground and gives its disc's darkness. */
+const BLOB_VS = `#version 300 es
+layout(location=0) in vec3 a_pos;
+uniform mat4 u_view_proj;
+uniform mat4 u_ground_to_world;
+uniform float u_blob_z;
+out vec2 v_d;
+out float v_dark;
+void main() {
+    float c = floor(a_pos.z);
+    v_d = vec2(mod(c, 2.0) * 2.0 - 1.0, step(1.5, c) * 2.0 - 1.0);
+    v_dark = fract(a_pos.z) / 0.999;
+    gl_Position = u_view_proj * (u_ground_to_world * vec4(a_pos.xy, u_blob_z, 1.0));
+}`;
+
+const BLOB_FS = `#version 300 es
+precision mediump float;
+in vec2 v_d;
+in float v_dark;
+layout(location=0) out vec4 o_color;
+// with a second target: nothing (alpha 0 under its blending), as the shadow floor
+layout(location=1) out vec4 o_velocity;
+void main() {
+    o_velocity = vec4(0.0);
+    float k = 1.0 - smoothstep(0.4, 1.0, length(v_d));
+    o_color = vec4(0.0, 0.0, 0.0, k * v_dark);
+}`;
+
 /** What the shadow maps show (DrawnUI for Rust shadow_key): the lights, each object's scene, places, hidden parts. */
 const sceneIds = new WeakMap<object, number>();
 let lastSceneId = 0;
@@ -192,6 +224,7 @@ function ShadowKey(s: Shadows3D, items: RenderItem[], count: number): number {
     for (let i = 0; i < it.Hidden.length; i++) mix(it.Hidden[i] ? 1 : 0);
     for (let i = 0; i < it.Materials.length; i++) mix(it.Materials[i]?.Hidden ? 1 : 0);
     if (it.Instances) mix(it.Instances.Revision);
+    mix(it.Casts === false ? 0 : 1);
     if (it.Morphs) for (const [node, w] of it.Morphs) { mix(node); floats(w); }
   }
   return h;
@@ -760,6 +793,7 @@ export class Renderer3D {
     }
     // the floor showing the shadows, over what is drawn, under nothing that stands on it
     if (shadows && shadows.Ground > 0) this.Ground(shadows, viewProj);
+    if (style.Blobs?.Strip.length) this.Blobs(style.Blobs, viewProj);
 
     if (post) {
       gl.depthMask(true);
@@ -834,7 +868,7 @@ export class Renderer3D {
         const vp = s.Casters[k].ViewProj;
         this.frame = { ...main, ViewProj: vp, Eye: Eye(vp), Pick: 3 };
         this.frameSet.clear(); this.passSet.clear(); this.current = undefined;
-        for (let o = 0; o < count; o++) this.DrawItem(items[o], false, false);
+        for (let o = 0; o < count; o++) if (items[o].Casts !== false) this.DrawItem(items[o], false, false);
       }
       this.frame = main;
       this.frameSet.clear(); this.passSet.clear(); this.current = undefined;
@@ -850,26 +884,62 @@ export class Renderer3D {
     gl.activeTexture(gl.TEXTURE0);
   }
 
+  private blob?: { Program: WebGLProgram | null; Vao: WebGLVertexArrayObject; Vbo: WebGLBuffer; U: Record<string, WebGLUniformLocation | null> };
+
+  /** Blob shadows, as the floor: over what is drawn, under nothing that stands on them (DrawnUI for Rust BLOB_VS / BLOB_FS). */
+  private Blobs(b: { Strip: Float32Array; Z: number; GroundToWorld: Mat4 }, viewProj: Mat4): void {
+    const gl = this.gl;
+    this.blob ??= this.FloorProgram(BLOB_VS, BLOB_FS, ["u_view_proj", "u_ground_to_world", "u_blob_z"]);
+    const g = this.blob;
+    if (!g.Program) return;
+    gl.useProgram(g.Program);
+    this.current = undefined;
+    gl.uniformMatrix4fv(g.U["u_view_proj"], false, viewProj);
+    gl.uniformMatrix4fv(g.U["u_ground_to_world"], false, b.GroundToWorld);
+    gl.uniform1f(g.U["u_blob_z"], b.Z);
+    this.DrawFloor(g, b.Strip, gl.TRIANGLE_STRIP, b.Strip.length / 3);
+  }
+
+  /** A floor program (shadow floor, blobs): position at attribute 0, its uniforms' places. */
+  private FloorProgram(vsText: string, fsText: string, names: string[]): { Program: WebGLProgram | null; Vao: WebGLVertexArrayObject; Vbo: WebGLBuffer; U: Record<string, WebGLUniformLocation | null> } {
+    const gl = this.gl;
+    const vs = this.Shader(gl.VERTEX_SHADER, vsText), fs = this.Shader(gl.FRAGMENT_SHADER, fsText), p = gl.createProgram();
+    if (p && vs && fs) { gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p); }
+    const ok = !!p && gl.getProgramParameter(p, gl.LINK_STATUS);
+    if (!ok) console.warn(`[SkiaModel3D] a shadow floor did not link: ${p ? gl.getProgramInfoLog(p) : ""} ${fs ? gl.getShaderInfoLog(fs) : ""}`);
+    const vao = gl.createVertexArray()!, vbo = gl.createBuffer()!;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+    const U: Record<string, WebGLUniformLocation | null> = {};
+    if (ok) for (const name of names) U[name] = gl.getUniformLocation(p!, name);
+    return { Program: ok ? p : null, Vao: vao, Vbo: vbo, U };
+  }
+
+  /** Draws a floor's vertices blended over the frame, without writing depth. */
+  private DrawFloor(g: { Vao: WebGLVertexArrayObject; Vbo: WebGLBuffer }, data: Float32Array, mode: number, count: number): void {
+    const gl = this.gl;
+    gl.bindVertexArray(g.Vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.Vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.drawArrays(mode, 0, count);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    this.stateCull = 0;
+  }
+
   private ground?: { Program: WebGLProgram | null; Vao: WebGLVertexArrayObject; Vbo: WebGLBuffer; U: Record<string, WebGLUniformLocation | null> };
 
   /** The floor under the objects that shows only their shadows (DrawnUI for Rust GROUND_VS / GROUND_FS). */
   private Ground(s: Shadows3D, viewProj: Mat4): void {
     const gl = this.gl;
-    if (!this.ground) {
-      const vs = this.Shader(gl.VERTEX_SHADER, GROUND_VS), fs = this.Shader(gl.FRAGMENT_SHADER, GROUND_FS), p = gl.createProgram();
-      if (p && vs && fs) { gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p); }
-      const ok = !!p && gl.getProgramParameter(p, gl.LINK_STATUS);
-      if (!ok) console.warn(`[SkiaModel3D] the shadow floor did not link: ${p ? gl.getProgramInfoLog(p) : ""} ${fs ? gl.getShaderInfoLog(fs) : ""}`);
-      const vao = gl.createVertexArray()!, vbo = gl.createBuffer()!;
-      gl.bindVertexArray(vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-      gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-      gl.bindVertexArray(null);
-      const U: Record<string, WebGLUniformLocation | null> = {};
-      if (ok) for (const name of ["u_view_proj", "u_ground_to_world", "u_ground", "u_shadow_count", "u_shadow_vp[0]", "u_shadow_light[0]", "u_shadow_bias[0]", "u_shadow_soft", "u_shadow0", "u_shadow1"]) U[name] = gl.getUniformLocation(p!, name);
-      this.ground = { Program: ok ? p : null, Vao: vao, Vbo: vbo, U };
-    }
+    this.ground ??= this.FloorProgram(GROUND_VS, GROUND_FS, ["u_view_proj", "u_ground_to_world", "u_ground", "u_shadow_count", "u_shadow_vp[0]", "u_shadow_light[0]", "u_shadow_bias[0]", "u_shadow_soft", "u_shadow0", "u_shadow1"]);
     const g = this.ground;
     if (!g.Program) return;
     gl.useProgram(g.Program);
@@ -881,18 +951,7 @@ export class Renderer3D {
     gl.uniform1i(g.U["u_shadow0"], SHADOW_UNIT);
     gl.uniform1i(g.U["u_shadow1"], SHADOW_UNIT + 1);
     this.ShadowUniforms(g.U["u_shadow_vp[0]"], g.U["u_shadow_light[0]"], g.U["u_shadow_bias[0]"], g.U["u_shadow_soft"], s);
-    gl.bindVertexArray(g.Vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, g.Vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, s.GroundQuad, gl.DYNAMIC_DRAW);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.depthMask(false);
-    gl.disable(gl.CULL_FACE);
-    gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
-    gl.depthMask(true);
-    gl.disable(gl.BLEND);
-    gl.enable(gl.CULL_FACE);
-    this.stateCull = 0;
+    this.DrawFloor(g, s.GroundQuad, gl.TRIANGLE_FAN, 4);
   }
 
   /** A 1 x 1 depth texture in compare mode, for shadow samplers with no shadow to read. */

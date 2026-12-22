@@ -1,13 +1,13 @@
 // A 3D layer over a 2D game field: many objects, one pass. Port of DrawnUi.Add3d SkiaScene3D (.NET) and drawnui-add3d.
 import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
-import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, TransformDir, type Mat4, type Quat, type Vec3 } from "./math";
-import { MovedBounds, OWN_LIGHT, ShadowsOf } from "./shadows";
+import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, TransformDir, TransformPoint, type Mat4, type Quat, type Vec3 } from "./math";
+import { Frustum, MovedBounds, OWN_LIGHT, PushBlob, ShadowsOf } from "./shadows";
 import { Player3D } from "./player";
 import { Slot, type PostChain3D } from "./sksl";
 import { INSTANCE_FLOATS, Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { InstancedMesh3D, type MeshInstance3D } from "./instances";
 import { Finish3D, LOCAL, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
-import { CameraViewProj, Look, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D, ToneMapping, type Bloom, type Fog, type DepthOfField } from "./types";
+import { Add3dSettings, CameraViewProj, Look, ShadowQuality3D, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D, ToneMapping, type Bloom, type Fog, type DepthOfField } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
 import { ColorLinear, ColorSrgb } from "./colors";
@@ -18,6 +18,8 @@ interface ModelEntry { Name: string; Scene: Scene3D; Anchor: Vec3; Height: numbe
 
 interface Object3D {
   Name: string;
+  /** A blob shadow under it in place of its shape in the shadow maps (SetBlobShadow; every object under ShadowQuality Blob). */
+  Blob?: boolean;
   /** World to its field space (FieldSpace), made per frame. */
   Field?: Mat4;
   Model: ModelEntry;
@@ -123,6 +125,25 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   set Exposure(value: number) { value = Math.max(0, value); if (this.exposure === value) return; this.exposure = value; this.Redraw(); }
 
   /** A glow around the bright parts (undefined = none): brighter than white parts glow, as fire, lamps or emissive materials. */
+  private shadowQuality?: ShadowQuality3D;
+  /** Follows Add3dSettings.Shadows: redrawn when the app changes it. */
+  private readonly followsSettings = (Add3dSettings.Follow(this as unknown as { Redraw(): void }), true);
+  /** The kind of shadows it draws with Shadows on; undefined = Add3dSettings.Shadows (Maps in the browser). */
+  get ShadowQuality(): ShadowQuality3D | undefined { return this.shadowQuality; }
+  set ShadowQuality(value: ShadowQuality3D | undefined) { this.shadowQuality = value; this.Redraw(); }
+
+  /** Gives an object a blob shadow in place of its shape in the shadow maps (under ShadowQuality Maps); false when there is none such. */
+  SetBlobShadow(name: string, on: boolean): boolean {
+    const o = this.byName.get(name);
+    if (!o) return false;
+    o.Blob = on;
+    this.Redraw();
+    return true;
+  }
+
+  private Quality(): ShadowQuality3D { return this.shadowsOn ? this.shadowQuality ?? Add3dSettings.Shadows : ShadowQuality3D.Off; }
+  private Blobbed(o: Object3D, q: ShadowQuality3D): boolean { return q === ShadowQuality3D.Blob || (q === ShadowQuality3D.Maps && !!o.Blob); }
+
   /** Objects cast shadows from the key light onto themselves and onto a floor under them (off by default). */
   get Shadows(): boolean { return this.shadowsOn; }
   set Shadows(value: boolean) { this.shadowsOn = value; this.Redraw(); }
@@ -751,6 +772,29 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     return out;
   }
 
+  /**
+   * The blob shadows of the blob casters, on the ground the lowest object stands on: a disc as wide as an object's
+   * footprint, smaller and lighter as it rises above it; discs outside the view left out (DrawnUI for Rust blobs_of).
+   */
+  private BlobsOf(boxes: [Vec3, Vec3, Object3D][], quality: ShadowQuality3D, groundToWorld: Mat4, viewProj: Mat4) {
+    const z = Math.min(...boxes.map((b) => b[0][2]));
+    const planes = Frustum(viewProj), strip: number[] = [];
+    for (const [lo, hi, o] of boxes) {
+      if (!this.Blobbed(o, quality)) continue;
+      // ponytail: x extent only (as Rust); a long model turned sideways gets a round disc of its depth
+      const r = (hi[0] - lo[0]) * 0.5;
+      if (r <= 0) continue;
+      // height over the ground, in disc radii: at two the shadow is gone
+      const up = Math.min(Math.max((lo[2] - z) / (2 * r), 0), 1);
+      const x = o.Spatial || o.Batch ? (lo[0] + hi[0]) * 0.5 : o.X, y = o.Spatial || o.Batch ? (lo[1] + hi[1]) * 0.5 : o.Y;
+      const radius = r * 1.6 * (1 - 0.4 * up);
+      const at = TransformPoint(groundToWorld, [x, y, z]);
+      if (planes.some((p) => p[0] * at[0] + p[1] * at[1] + p[2] * at[2] + p[3] < -radius * 1.5)) continue;
+      PushBlob(strip, x, y, radius, this.groundShadow * 1.6 * (1 - up));
+    }
+    return { Strip: new Float32Array(strip), Z: z, GroundToWorld: groundToWorld };
+  }
+
   private readonly groundToWorld = new Float32Array(16);
   /** Ground (x across, y down, z height) to the world the camera sees (DrawnUI for Rust ground_to_world). */
   private GroundToWorld(): Mat4 {
@@ -826,6 +870,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private Render3D(renderer: Renderer3D, w: number, h: number, scale: number) {
     this.gpuReady = true;
     let count = 0, target: [number, number | undefined] | undefined;
+    const quality = this.Quality();
     const sel = this.selection;
     for (const o of this.objects) {
       if (!this.Shown(o)) continue;
@@ -834,24 +879,30 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       const item = (this.items[count++] ??= { Scene: o.Model.Scene, Pose: o.Pose, Hidden: o.Hidden, Materials: o.Materials });
       item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials; item.Instances = o.Batch?.Stream; item.Morphs = o.Morphs;
       item.Field = this.FieldSpace(o, (o.Field ??= new Float32Array(16)));
+      item.Casts = !this.Blobbed(o, quality);
     }
     scale = Math.max(scale, 0.1);
     const viewProj = this.ViewProjection(w / scale, h / scale);
-    let shadows;
-    if (this.shadowsOn && count > 0) {
+    let shadows, blobs;
+    if (quality !== ShadowQuality3D.Off && count > 0) {
       // every object stands on the layer's one ground: the box around them there (DrawnUI for Rust ground_bounds)
       const lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+      const boxes: [Vec3, Vec3, Object3D][] = [];
       for (const o of this.objects) {
         if (!this.Shown(o)) continue;
         const [a, b] = MovedBounds(Mul(scratchB, o.Field!, this.Placement(o, placement)), o.Model.Scene.BoundsMin, o.Model.Scene.BoundsMax);
+        boxes.push([a, b, o]);
         for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], a[k]); hi[k] = Math.max(hi[k], b[k]); }
       }
-      const first = this.items[0].Field!;
-      shadows = ShadowsOf(TransformDir(first, OWN_LIGHT), lo, hi, this.shadowSoftness, this.groundShadow, this.GroundToWorld(), w, h, this.shadowReach > 0 ? [viewProj, this.shadowReach] : undefined);
+      const groundToWorld = this.GroundToWorld();
+      // blob objects draw nothing into the maps: without any other caster there are none
+      if (quality === ShadowQuality3D.Maps && boxes.some((b) => !this.Blobbed(b[2], quality)))
+        shadows = ShadowsOf(TransformDir(this.items[0].Field!, OWN_LIGHT), lo, hi, this.shadowSoftness, this.groundShadow, groundToWorld, w, h, this.shadowReach > 0 ? [viewProj, this.shadowReach] : undefined);
+      if (this.groundShadow > 0 && boxes.some((b) => this.Blobbed(b[2], quality))) blobs = this.BlobsOf(boxes, quality, groundToWorld, viewProj);
     }
     // a selection outlines its object only (none when it is hidden)
     const outline = sel ? (target ? sel.Width : 0) : this.outlineWidth;
-    return renderer.Draw(this.target, this.items, count, { Shadows: shadows, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog }, viewProj, w, h);
+    return renderer.Draw(this.target, this.items, count, { Shadows: shadows, Blobs: blobs, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog }, viewProj, w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }
