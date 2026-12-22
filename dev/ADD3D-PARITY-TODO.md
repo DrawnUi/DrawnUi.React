@@ -12,7 +12,7 @@ DrawnUi.Net-alpha dev/Add3d-features.md, "Model and Scene".
 5. done: React draws with DrawnUI for Rust's own shader texts (dev/sync-add3d-shaders.mjs, as DrawnUi.Net); metallic, normal / metallic-roughness / emissive / occlusion maps, tangents, alpha mask, clear coat, anisotropy, thin glass (SetMaterialClearcoat / Anisotropy / Transmission)
 6. done: Bloom, ToneMapping (AcesFilmic), Exposure, DepthOfField and PostChain (PostChain3D of SkSL passes, SetShaderUniform, SetShaderImage, iTime frames) on both controls, through DrawnUI for Rust's post shaders and its SkSL text handling (add3d/src/sksl.ts, check-add3d-sksl).
 7. done: SkSL slots (GlowShader, ColorShader, NormalShader, MovementShader, AlphaShader, ShaderWidth / ShaderHeight, ShaderError, SetMaterial*Shader) on both controls, Rust's slot programs (compiled in the GPU process, surfaces wait, a failed slot draws plain). Not ported: the app lights slot (lights are not in React yet).
-8. Meshopt and Basis decoding
+8. done: Meshopt (EXT_ / KHR_meshopt_compression) and KTX2 (KHR_texture_basisu) through decoders the app gives (`Codecs3D.Meshopt` = meshoptimizer's decodeGltfBuffer, `Codecs3D.Ktx2` = a Basis transcoder), as Rust's optional ktx2 / meshopt features; same checks and errors as Rust meshopt.rs / basis.rs. The package ships no decoder.
 9. selection outline (Rust only so far)
 
 ## Found on the way (not chased)

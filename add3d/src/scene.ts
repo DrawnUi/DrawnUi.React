@@ -2,6 +2,7 @@
 // control that shows them. Port of DrawnUi.Add3d Scene3D / GltfReader / RayTree (.NET) and drawnui-add3d (Rust).
 // ponytail: base color factor and texture only (no normal, metallic-roughness or emissive maps), no morph targets, no
 // sparse accessors, vertex colors ignored, CUBICSPLINE samplers read as linear. Add them when a model needs them.
+import { Codecs3D } from "./codecs";
 import { Super } from "drawnui-react/core";
 import { Invert, LookAt, Mat4Identity, Mul, PerspectiveGl, Project, QuatAxisAngle, QuatNormalize, Radians, SlerpInto, Rotate, TransformDir, TransformPoint, Decompose, type Mat4, type Quat, type Vec3 } from "./math";
 
@@ -782,8 +783,15 @@ export function ImagePixels(image: { width(): number; height(): number; readPixe
 
 const WHITE: Image3D = { Rgba: new Uint8Array([255, 255, 255, 255]), Width: 1, Height: 1 };
 
+const MESHOPT_EXT = "EXT_meshopt_compression", MESHOPT_KHR = "KHR_meshopt_compression", BASISU = "KHR_texture_basisu";
+/** Bounds the memory compressed, untrusted files may ask for (DrawnUI for Rust meshopt.rs). */
+const MAX_EXPANSION = 256 * 1024 * 1024;
+
 class GltfReader {
   private readonly buffers: Uint8Array[] = [];
+  /** Images read as KTX2, and fallback images no texture uses any more (never fetched). */
+  private readonly basis = new Set<number>();
+  private readonly unused = new Set<number>();
   private readonly accessors: any[];
   private readonly views: any[];
   private readonly textures: any[];
@@ -795,8 +803,85 @@ class GltfReader {
   constructor(private readonly root: any, private readonly bin: Uint8Array | undefined, private readonly resolve?: (uri: string) => Uint8Array | undefined, variant?: string) {
     this.accessors = root.accessors ?? [];
     this.views = root.bufferViews ?? [];
-    this.textures = root.textures ?? [];
+    this.textures = this.SelectBasis(root);
     this.finish = FinishPlan(root, variant);
+  }
+
+  /** KHR_texture_basisu (DrawnUI for Rust basis.rs select): the KTX2 image with a decoder, else the core fallback. */
+  private SelectBasis(root: any): any[] {
+    const textures: any[] = root.textures ?? [], count = (root.images ?? []).length;
+    const required = (root.extensionsRequired ?? []).includes(BASISU);
+    if (required && !Codecs3D.Ktx2) throw new Error(`${BASISU} needs a KTX2 decoder: set Codecs3D.Ktx2`);
+    const out = textures.map((t, i) => {
+      const ext = t?.extensions?.[BASISU];
+      if (!ext) return t;
+      const index = ext.source;
+      if (!Number.isInteger(index) || index < 0 || index >= count) throw new Error(`${BASISU} texture ${i} has invalid image source`);
+      const core = t.source;
+      if (core !== undefined && (!Number.isInteger(core) || core < 0 || core >= count)) throw new Error(`invalid fallback source for texture ${i}`);
+      if (Codecs3D.Ktx2) {
+        if (core !== undefined && !this.basis.has(core)) this.unused.add(core);
+        this.basis.add(index);
+        this.unused.delete(index);
+        return { ...t, source: index };
+      }
+      if (core === undefined) throw new Error(`${BASISU} texture ${i} has no fallback image: set Codecs3D.Ktx2`);
+      if (!this.basis.has(index)) this.unused.add(index);
+      return t;
+    });
+    // another texture can still use a skipped image; image indices stay as in the file
+    for (const t of out) if (typeof t?.source === "number") this.unused.delete(t.source);
+    return out;
+  }
+
+  /** A buffer with no data of its own whose views all decode from Meshopt (DrawnUI for Rust meshopt.rs placeholder). */
+  private Placeholder(index: number): boolean {
+    let used = false;
+    for (const v of this.views) {
+      const ext = v.extensions?.[MESHOPT_EXT] ?? v.extensions?.[MESHOPT_KHR];
+      if ((v.buffer ?? 0) === index) { if (!ext) return false; used = true; }
+      if (ext && ext.buffer === index) return false;
+    }
+    return used;
+  }
+
+  /** Meshopt views decoded into their buffers before anything reads them (DrawnUI for Rust meshopt.rs expand). */
+  private ExpandMeshopt(): void {
+    let budget = MAX_EXPANSION;
+    const owned = new Set<number>();
+    this.views.forEach((view: any, i: number) => {
+      const khr = view.extensions?.[MESHOPT_KHR], old = view.extensions?.[MESHOPT_EXT];
+      if (khr && old) throw new Error(`ambiguous meshopt view ${i}`);
+      const ext = khr ?? old;
+      if (!ext) return;
+      const name = khr ? MESHOPT_KHR : MESHOPT_EXT;
+      const fail = (why: string) => new Error(`${name} view ${i}: ${why}`);
+      const number = (key: string) => { const v = ext[key]; if (!Number.isInteger(v) || v < 0) throw fail(key); return v as number; };
+      const start = ext.byteOffset === undefined ? 0 : number("byteOffset");
+      const length = number("byteLength"), stride = number("byteStride"), count = number("count");
+      const viewLength = view.byteLength ?? 0;
+      if (count === 0 || stride === 0 || stride > 256 || count * stride !== viewLength || (view.byteStride !== undefined && view.byteStride !== stride)) throw fail("inconsistent stride or count");
+      const src = number("buffer"), dst = view.buffer ?? 0, offset = view.byteOffset ?? 0;
+      const total = this.root.buffers?.[dst]?.byteLength ?? 0;
+      if (offset + viewLength > total) throw fail("decoded range exceeds buffer");
+      budget -= viewLength;
+      if (budget < 0) throw fail("decoded size limit");
+      const input = this.buffers[src]?.subarray(start, start + length);
+      if (!input || input.length < length) throw fail("truncated compressed data");
+      const mode = ext.mode;
+      if (typeof mode !== "string") throw fail("missing mode");
+      const filter = ext.filter ?? "NONE";
+      if (typeof filter !== "string") throw fail("invalid filter");
+      if (mode === "TRIANGLES" && count % 3 !== 0) throw fail("incomplete triangle");
+      if (!["ATTRIBUTES", "TRIANGLES", "INDICES"].includes(mode) || (mode === "ATTRIBUTES" && stride % 4 !== 0) || (mode !== "ATTRIBUTES" && stride !== 2 && stride !== 4)) throw fail("invalid mode");
+      if (!["NONE", "OCTAHEDRAL", "QUATERNION", "EXPONENTIAL", "COLOR"].includes(filter) || (filter === "COLOR" && !khr) || (filter !== "NONE" && mode !== "ATTRIBUTES")) throw fail("invalid filter");
+      if (!Codecs3D.Meshopt) throw fail("needs a Meshopt decoder: set Codecs3D.Meshopt (meshoptimizer's MeshoptDecoder.decodeGltfBuffer)");
+      // the app's own bytes are never written: a buffer is copied before its first decoded view
+      if (!owned.has(dst)) { this.buffers[dst] = this.buffers[dst].slice(); owned.add(dst); }
+      const out = new Uint8Array(viewLength);
+      try { Codecs3D.Meshopt(out, count, stride, input, mode, filter); } catch (e) { throw fail(`could not decode (${(e as Error).message})`); }
+      this.buffers[dst].set(out, offset);
+    });
   }
 
   /** An external file of the asset by its URI: a data: URI, else what the app resolves. */
@@ -809,6 +894,12 @@ class GltfReader {
 
   Read(): Scene3D {
     (this.root.buffers ?? []).forEach((b: any, i: number) => {
+      // a buffer Meshopt fills (no data of its own): zeros of its declared size
+      if (b.uri === undefined && (i > 0 || !this.bin) && this.Placeholder(i)) {
+        if ((b.byteLength ?? 0) > MAX_EXPANSION) throw new Error("placeholder size limit");
+        this.buffers.push(new Uint8Array(b.byteLength ?? 0));
+        return;
+      }
       const data = b.uri === undefined ? this.bin : this.Resource(b.uri);
       if (!data) throw new Error("no binary chunk");
       if (data.length < (b.byteLength ?? 0)) throw new Error(`glTF buffer ${i} needs ${b.byteLength} bytes, got ${data.length}`);
@@ -818,11 +909,12 @@ class GltfReader {
       const buffer = this.root.buffers?.[v.buffer ?? 0];
       if (!buffer || (v.byteOffset ?? 0) + (v.byteLength ?? 0) > (buffer.byteLength ?? 0)) throw new Error(`glTF buffer view ${i} exceeds declared buffer`);
     });
+    this.ExpandMeshopt();
     this.ValidateRanges();
     const scene = new Scene3D();
     const named = this.root.scenes?.[this.root.scene ?? 0]?.name;
     if (typeof named === "string") scene.Name = named;
-    scene.Images = (this.root.images ?? []).map((i: any) => this.ReadImage(i));
+    scene.Images = (this.root.images ?? []).map((i: any, k: number) => (this.unused.has(k) ? WHITE : this.ReadImage(i, this.basis.has(k))));
     scene.Materials = (this.root.materials ?? []).map((m: any) => this.ReadMaterial(m));
     scene.Meshes = (this.root.meshes ?? []).map((m: any, i: number) => this.ReadMesh(m, i));
     scene.Skins = (this.root.skins ?? []).map((s: any) => this.ReadSkin(s));
@@ -837,16 +929,21 @@ class GltfReader {
     return scene;
   }
 
-  private ReadImage(image: any): Image3D {
+  private ReadImage(image: any, ktx2 = false): Image3D {
     let encoded: Uint8Array | undefined;
     if (typeof image.bufferView === "number") { const v = this.View(image.bufferView); encoded = v.Bytes.subarray(v.Offset, v.Offset + v.Length); }
     else if (typeof image.uri === "string") {
-      if (image.uri.startsWith("data:")) encoded = DataUri(image.uri);
+      if (ktx2 || image.uri.startsWith("data:")) encoded = image.uri.startsWith("data:") ? DataUri(image.uri) : this.Resource(image.uri);
       else {
         const decoded = DecodeImage(this.Resource(image.uri));
         if (!decoded) throw new Error(`cannot decode glTF image ${image.uri}`);
         return decoded;
       }
+    }
+    if (ktx2) {
+      const decoded = encoded ? Codecs3D.Ktx2!(encoded) : undefined;
+      if (!decoded || decoded.Width < 1 || decoded.Height < 1 || decoded.Rgba.length !== decoded.Width * decoded.Height * 4) throw new Error(`invalid or unsupported ${BASISU} image ${image.uri ?? ""}`.trim());
+      return decoded;
     }
     return DecodeImage(encoded) ?? WHITE;
   }
