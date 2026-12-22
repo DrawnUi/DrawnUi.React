@@ -1,5 +1,6 @@
 // The 3D add-on's SkSL text handling and post-chain routing: ports of DrawnUI for Rust's shaders.rs and post.rs tests.
 import { Kind, PostChain3D, Slot, SlotCode, type Decl } from "../add3d/src/sksl.ts";
+import { ProgramTexts } from "../add3d/src/renderer.ts";
 
 let failed = 0;
 const check = (name: string, ok: boolean) => { console.log(`${ok ? "ok  " : "FAIL"} ${name}`); if (!ok) failed++; };
@@ -34,6 +35,15 @@ const bad = (passes: { Name: string; Shader: string; Divisor?: number; Input?: s
 check("bad routes refused", bad([]) && bad([p("a"), p("a")]) && bad([{ ...p("a"), Input: "b" }, p("b")]) && bad([{ ...p("a"), Divisor: 2 }])
   && bad([{ ...p("a"), Divisor: 3 }, p("b")]) && bad(Array.from({ length: 17 }, (_, i) => p(String(i)))));
 check("iTime marks the chain animated", new PostChain3D([{ Name: "o", Shader: "uniform float iTime; half4 post(float2 u, half4 c) { return c * iTime; }" }]).Animated);
+
+const slots: (string | undefined)[] = [];
+slots[Slot.Color] = "uniform float3 uTint;\nhalf4 main(float2 p) { return half4(uTint, 1.0); }";
+slots[Slot.Movement] = "uniform float iTime;\nhalf4 main(float2 p) { return half4(0.0, iTime, 0.0, 0.0); }";
+const t = ProgramTexts(64, false, false, slots);
+check("slot programs: color in the fragment text, movement in the vertex text", t.Fs.includes("#define DUI_COLOR") && t.Fs.includes("uniform float3 uTint;")
+  && t.Fs.includes("#define main dui_color") && !t.Fs.includes("DUI_MOVEMENT") && t.Vs.includes("#define DUI_MOVEMENT") && t.Vs.includes("uniform float iTime;"));
+check("slot programs: both stages' uniforms listed once", same(t.Decls.map((d) => d.Name).sort(), ["iTime", "uTint"]));
+check("no slots: the plain texts", !ProgramTexts(64, false, false).Fs.includes("dui_eval"));
 
 if (failed) { console.log(`FAILED: ${failed}`); process.exit(1); }
 console.log("OK: SkSL texts and post routing as DrawnUI for Rust");

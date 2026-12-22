@@ -8,7 +8,7 @@ import { Invert, MsaaSamples, Normalize, Transform4, type Mat4, type Vec3 } from
 import type { Image3D, Material3D, MaterialOverride, MorphWeights, Scene3D } from "./scene";
 import { Look, type Bloom, type DepthOfField, ToneMapping } from "./types";
 import { PostPrograms, type Post3D } from "./post";
-import type { PostChain3D } from "./sksl";
+import { GlslDeclarations, Kind, Slot, SkslPrelude, SlotCode, type Decl, type PostChain3D } from "./sksl";
 import { GlState } from "./glstate";
 import { MainFs, MainVs } from "./shaders.g";
 
@@ -49,16 +49,48 @@ const WithInstancePan = (vs: string) => vs.replace("mat4 m = model * skin;", `#i
  * own variants (`DUI_SKINNED`, `DUI_CUT`), so the others never pay for them. No mirror floor here: its clip is compiled
  * out, as DrawnUi.Net does for scenes without one.
  */
-export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean): { Vs: string; Fs: string } {
+export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[]): { Vs: string; Fs: string; Decls: Decl[] } {
   const header = `#version 300 es\n#define DUI_INSTANCING\n#define DUI_MAX_JOINTS ${maxJoints}\n#define DUI_MORPH\n`;
-  const slots = (text: string, insert: string) => {
-    if (!insert) return text;
+  const decls: Decl[] = [];
+  // DrawnUI for Rust with_slots: the slots' defines, the SkSL prelude, their uniforms declared once, each slot's code
+  const slots = (text: string, list: Slot[], define: string) => {
+    const own: Decl[] = [];
+    const used = list.filter((s) => sksl?.[s]);
+    if (used.length === 0 && !define) return text;
+    const code = used.map((s) => SlotCode(s, sksl![s]!, own)).join("");
+    let insert = used.map((s) => `#define DUI_${Slot[s].toUpperCase()}\n`).join("") + define + SkslPrelude;
+    insert += GlslDeclarations(own.filter((d, i) => own.findIndex((e) => e.Name === d.Name) === i)) + code;
+    for (const d of own) if (!decls.some((e) => e.Name === d.Name)) decls.push(d);
     return text.replace("precision mediump float;", "precision highp float;").replace("//DUI_SLOTS\n", insert);
   };
-  const vs = slots(WithInstancePan(MainVs), skinned ? "#define DUI_SKINNED\n" : "").replace("#version 300 es\n", header);
-  const fs = slots(MainFs.replace("if (u_mirror_fade.x > 0.0)", "if (false)"), cut ? "#define DUI_CUT\n" : "").replace("#version 300 es\n", header);
-  return { Vs: vs, Fs: fs };
+  const vs = slots(WithInstancePan(MainVs), [Slot.Movement], skinned ? "#define DUI_SKINNED\n" : "").replace("#version 300 es\n", header);
+  const fs = slots(MainFs.replace("if (u_mirror_fade.x > 0.0)", "if (false)"), [Slot.Color, Slot.Alpha, Slot.Normal, Slot.Glow], cut ? "#define DUI_CUT\n" : "")
+    .replace("#version 300 es\n", header);
+  return { Vs: vs, Fs: fs, Decls: decls };
 }
+
+/** A slot list's cache key (one per array, the arrays are replaced, never changed). */
+const slotKeys = new WeakMap<readonly (string | undefined)[], string>();
+function SlotKey(slots: readonly (string | undefined)[] | undefined): string {
+  if (!slots || !slots.some((s) => s)) return "";
+  let k = slotKeys.get(slots);
+  if (k === undefined) { k = slots.map((s) => s ?? "").join("\u0001"); slotKeys.set(slots, k); }
+  return k;
+}
+
+/** A material's slots over the control's, cached per pair. */
+const merged = new WeakMap<readonly (string | undefined)[], { Base?: readonly (string | undefined)[]; Slots: (string | undefined)[] }>();
+function MergeSlots(base: readonly (string | undefined)[] | undefined, own: readonly (string | undefined)[] | undefined): readonly (string | undefined)[] | undefined {
+  if (!own) return base;
+  const m = merged.get(own);
+  if (m && m.Base === base) return m.Slots;
+  const slots = own.map((s, i) => s ?? base?.[i]);
+  merged.set(own, { Base: base, Slots: slots });
+  return slots;
+}
+
+/** Texture units of the slots' images (`uniform shader`): the free fragment units after the surface's own. */
+const CHILD_UNITS = [1, 2, 3, 4, 5, 6];
 
 const LIGHT: Vec3 = Normalize([0.4, 0.8, 0.6]);
 
@@ -92,6 +124,9 @@ export interface RenderStyle {
   ShaderTime?: number;
   ShaderUniforms?: Map<string, number[]>;
   ShaderImages?: Map<string, Image3D>;
+  /** SkSL per surface slot (glow, color, normal, movement, alpha), and the slots' virtual size (fragCoord = uv * size). */
+  Slots?: readonly (string | undefined)[];
+  ShaderSize?: [number, number];
 }
 
 /** A control's frame: the texture it draws into with its depth buffer, and the image CanvasKit shows of it. */
@@ -155,7 +190,11 @@ const UNIFORMS = {
 type Uniforms = Record<keyof typeof UNIFORMS, WebGLUniformLocation | null>;
 
 /** One program variant: compiled in the GPU process, its uniform places read at its first draw. */
-interface Program3D { Program: WebGLProgram | null; Vs: WebGLShader | null; Fs: WebGLShader | null; U?: Uniforms }
+interface Program3D {
+  Program: WebGLProgram | null; Vs: WebGLShader | null; Fs: WebGLShader | null; U?: Uniforms;
+  /** The uniforms its slots declare, and their places (read with U). */
+  Decls: Decl[]; Slotted?: { At: WebGLUniformLocation | null; Decl: Decl }[]; Size?: WebGLUniformLocation | null;
+}
 
 export class Renderer3D {
   private static readonly renderers = new WeakMap<Canvas, Renderer3D>();
@@ -173,8 +212,10 @@ export class Renderer3D {
     return r;
   }
 
-  /** Program variants by `skinned | cut` (bits 1, 2). */
-  private readonly programs: (Program3D | undefined)[] = [];
+  /** Program variants by skinned, cut and slot texts. */
+  private readonly programs = new Map<string, Program3D>();
+  /** A program a surface needs is still compiling: its surfaces were left out of this frame, draw again. */
+  Waiting = false;
   private maxJoints = 64;
   private started = false;
   private ready = false;
@@ -206,15 +247,19 @@ export class Renderer3D {
   }
 
   /** Starts compiling and linking one program variant without asking for its status (drawnui-cross 6bn). */
-  private StartVariant(key: number): Program3D {
-    let v = this.programs[key];
+  private StartVariant(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[]): Program3D {
+    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${SlotKey(slots)}`;
+    let v = this.programs.get(key);
     if (v) return v;
-    const gl = this.gl, texts = ProgramTexts(this.maxJoints, (key & 1) !== 0, (key & 2) !== 0);
-    v = { Vs: this.Shader(gl.VERTEX_SHADER, texts.Vs), Fs: this.Shader(gl.FRAGMENT_SHADER, texts.Fs), Program: gl.createProgram() };
+    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots);
+    v = { Vs: this.Shader(gl.VERTEX_SHADER, texts.Vs), Fs: this.Shader(gl.FRAGMENT_SHADER, texts.Fs), Program: gl.createProgram(), Decls: texts.Decls };
     if (v.Program && v.Vs && v.Fs) { gl.attachShader(v.Program, v.Vs); gl.attachShader(v.Program, v.Fs); gl.linkProgram(v.Program); }
-    this.programs[key] = v;
+    this.programs.set(key, v);
     return v;
   }
+
+  /** Why slot programs did not compile, one line each; empty = none. */
+  readonly ShaderErrors: string[] = [];
 
   /**
    * Starts compiling and linking the shader programs every model needs (plain and skinned) without asking for their
@@ -229,8 +274,8 @@ export class Renderer3D {
     this.parallel = gl.getExtension("KHR_parallel_shader_compile");
     this.maxJoints = MaxJoints(gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS) as number);
     this.joints = new Float32Array(this.maxJoints * 16);
-    this.StartVariant(0);
-    this.StartVariant(1);
+    this.StartVariant(false, false);
+    this.StartVariant(true, false);
     return true;
   }
 
@@ -245,7 +290,7 @@ export class Renderer3D {
     this.StartProgram();
     if (this.ready || !this.parallel) return true;
     const done = (v?: Program3D) => !v?.Program || this.gl.getProgramParameter(v.Program, this.parallel!.COMPLETION_STATUS_KHR) === true;
-    return done(this.programs[0]) && done(this.programs[1]);
+    return done(this.programs.get("00")) && done(this.programs.get("10"));
   }
 
   /** Starts the 3D programs on a canvas's context as early as a 3D control is there (they compile while the app loads). */
@@ -259,14 +304,23 @@ export class Renderer3D {
   }
 
   /** The variant `key`, in use, its status read and its fixed uniforms set the first time; undefined when it did not link. */
-  private Use(key: number): Uniforms | undefined {
-    const v = this.StartVariant(key), gl = this.gl;
-    if (!v.Program) return undefined;
+  private Use(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[]): Uniforms | undefined {
+    const v = this.StartVariant(skinned, cut, slots), gl = this.gl;
+    // slots that did not compile: the surfaces draw plain (DrawnUI for Rust)
+    if (!v.Program) return SlotKey(slots) ? this.Use(skinned, cut) : undefined;
     if (!v.U) {
-      if (!gl.getProgramParameter(v.Program, gl.LINK_STATUS)) {
-        console.warn(`[SkiaModel3D] the shader program did not link: ${gl.getProgramInfoLog(v.Program)} ${gl.getShaderInfoLog(v.Vs!)} ${gl.getShaderInfoLog(v.Fs!)}`);
-        v.Program = null;
+      // a slot program still compiling in the GPU process: its surfaces wait, as in DrawnUI for Rust (no frame waits)
+      if (v.Decls.length + SlotKey(slots).length > 0 && this.parallel && gl.getProgramParameter(v.Program, this.parallel.COMPLETION_STATUS_KHR) !== true) {
+        this.Waiting = true;
         return undefined;
+      }
+      if (!gl.getProgramParameter(v.Program, gl.LINK_STATUS)) {
+        const why = `${gl.getShaderInfoLog(v.Fs!) || gl.getShaderInfoLog(v.Vs!) || gl.getProgramInfoLog(v.Program) || "did not link"}`.replace(/\0/g, "").trim();
+        console.warn(`[SkiaModel3D] the shader program did not link: ${why}`);
+        v.Program = null;
+        if (!SlotKey(slots)) return undefined;
+        this.ShaderErrors.push(why);
+        return this.Use(skinned, cut);
       }
       const u = {} as Uniforms;
       for (const [k, name] of Object.entries(UNIFORMS)) u[k as keyof Uniforms] = gl.getUniformLocation(v.Program, name);
@@ -280,6 +334,10 @@ export class Renderer3D {
       gl.uniform1f(u.Exposure, 1);
       gl.uniformMatrix4fv(u.Before, false, this.identity);
       gl.uniformMatrix4fv(u.Field, false, this.identity);
+      if (v.Decls.length) {
+        v.Slotted = v.Decls.map((d) => ({ At: gl.getUniformLocation(v.Program!, d.Name), Decl: d }));
+        v.Size = gl.getUniformLocation(v.Program, "u_shader_size");
+      } else if (SlotKey(slots)) v.Size = gl.getUniformLocation(v.Program, "u_shader_size");
       this.current = undefined;
     }
     if (this.current !== v) {
@@ -610,12 +668,13 @@ export class Renderer3D {
     this.frame = { ViewProj: viewProj, Eye: Eye(viewProj), Style: style, W: w, H: h, Target: target, Copied: false, Fb: fb!, Post: post };
     this.frameSet.clear();
     this.current = undefined;
+    this.Waiting = false;
 
     // the outline first (back faces pushed out), then opaque, then blended, each in tree order
     for (let pass = style.Outline > 0 ? 0 : 1; pass < 3; pass++) {
       const outlinePass = pass === 0, blendPass = pass === 2;
       this.pass = { Outline: outlinePass, Blend: blendPass };
-      for (const v of this.programs) if (v?.U && v.Program) this.passSet.delete(v);
+      for (const v of this.programs.values()) if (v.U && v.Program) this.passSet.delete(v);
       gl.cullFace(outlinePass ? gl.FRONT : gl.BACK);
       if (blendPass) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
       for (let o = 0; o < count; o++) this.DrawItem(items[o], outlinePass, blendPass);
@@ -667,8 +726,8 @@ export class Renderer3D {
   private readonly passSet = new Set<Program3D>();
 
   /** The program for this surface, with this frame's and this pass's uniforms set the first time it is used in them. */
-  private Program(skinned: boolean, cut: boolean): Uniforms | undefined {
-    const u = this.Use((skinned ? 1 : 0) | (cut ? 2 : 0));
+  private Program(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[]): Uniforms | undefined {
+    const u = this.Use(skinned, cut, slots);
     if (!u) return undefined;
     const gl = this.gl, v = this.current!, f = this.frame;
     if (!this.frameSet.has(v)) {
@@ -685,6 +744,7 @@ export class Renderer3D {
       gl.uniform1i(u.Hdr, f.Post ? 1 : 0);
       gl.uniform1i(u.Tone, f.Style.Tone ?? ToneMapping.None);
       gl.uniform1f(u.Exposure, f.Style.Exposure ?? 1);
+      if (v.Size) this.SlotInputs(v);
     }
     if (!this.passSet.has(v)) {
       this.passSet.add(v);
@@ -725,6 +785,49 @@ export class Renderer3D {
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.activeTexture(gl.TEXTURE0);
+  }
+
+  /** What the slots read: their size, iTime, iResolution, the app's uniforms and images (DrawnUI for Rust slot_inputs). */
+  private SlotInputs(v: Program3D): void {
+    const gl = this.gl, style = this.frame.Style, [w, h] = style.ShaderSize ?? [512, 512];
+    gl.uniform2f(v.Size!, w, h);
+    let unit = 0;
+    for (const { At: at, Decl: d } of v.Slotted ?? []) {
+      if (!at) continue;
+      switch (d.Name) {
+        case "iTime": gl.uniform1f(at, style.ShaderTime ?? 0); continue;
+        case "iResolution": gl.uniform2f(at, w, h); continue;
+        case "iImageResolution": {
+          const i = style.ShaderImages?.get("iImage1");
+          gl.uniform2f(at, i ? i.Width : w, i ? i.Height : h);
+          continue;
+        }
+        case "iOffset": gl.uniform2f(at, 0, 0); continue;
+        // the surface's own texture: it sits on unit 0
+        case "iMaterialImage": gl.uniform1i(at, 0); continue;
+      }
+      if (d.Ty === "shader") {
+        const image = style.ShaderImages?.get(d.Name);
+        if (unit >= CHILD_UNITS.length) continue;
+        const u = CHILD_UNITS[unit++];
+        gl.activeTexture(gl.TEXTURE0 + u);
+        gl.bindSampler(u, null);
+        gl.bindTexture(gl.TEXTURE_2D, image ? this.ImageTexture(image) : null);
+        gl.activeTexture(gl.TEXTURE0);
+        this.stateTexture = undefined;
+        gl.uniform1i(at, u);
+        continue;
+      }
+      const kind = Kind(d.Ty), values = style.ShaderUniforms?.get(d.Name);
+      if (!kind || !values) continue;
+      const [n, ints] = kind, per = n < 0 ? n * n : n;
+      const count = Math.min(Math.floor(values.length / per), Number(d.Array.replace(/[[\]]/g, "")) || 1);
+      if (count === 0) continue;
+      const data = values.slice(0, count * per);
+      if (ints) [gl.uniform1iv, gl.uniform2iv, gl.uniform3iv, gl.uniform4iv][n - 1].call(gl, at, new Int32Array(data));
+      else if (n > 0) [gl.uniform1fv, gl.uniform2fv, gl.uniform3fv, gl.uniform4fv][n - 1].call(gl, at, new Float32Array(data));
+      else [gl.uniformMatrix2fv, gl.uniformMatrix3fv, gl.uniformMatrix4fv][-n - 2].call(gl, at, false, new Float32Array(data));
+    }
   }
 
   /** A material's values and maps (DrawnUI for Rust render.rs, the draw loop's material part). */
@@ -784,9 +887,11 @@ export class Renderer3D {
         const mi = p.Material;
         const material = mi >= 0 && mi < scene.Materials.length ? scene.Materials[mi] : undefined;
         const changed = mi >= 0 ? item.Materials[mi] : undefined;
-        if (changed?.Hidden || (material?.Blend ?? false) !== blendPass) continue;
+        const slots = MergeSlots(this.frame.Style.Slots, changed?.Slots);
+        // an alpha slot blends its surfaces
+        if (changed?.Hidden || ((material?.Blend ?? false) || !!slots?.[Slot.Alpha]) !== blendPass) continue;
         const skin = skinned && p.Skinned;
-        const u = this.Program(skin, material?.Mask !== undefined);
+        const u = this.Program(skin, material?.Mask !== undefined, slots);
         if (!u) continue;
         // a skinned mesh is placed by its joints only (glTF ignores its node's transform); the object's place is in the
         // joints' world matrices
@@ -826,7 +931,9 @@ export class Renderer3D {
     const material = mi >= 0 && mi < scene.Materials.length ? scene.Materials[mi] : undefined;
     const changed = mi >= 0 ? item.Materials[mi] : undefined;
     if (changed?.Hidden) return;
-    const u = this.Program(false, material?.Mask !== undefined);
+    const slots = MergeSlots(this.frame.Style.Slots, changed?.Slots);
+    if (slots?.[Slot.Alpha]) return;
+    const u = this.Program(false, material?.Mask !== undefined, slots);
     if (!u) return;
     const g = this.Instances(stream, gpu, node.Mesh);
     const m = this.batchModel;

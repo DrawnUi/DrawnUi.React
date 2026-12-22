@@ -11,7 +11,7 @@ DrawnUi.Net-alpha dev/Add3d-features.md, "Model and Scene".
 4. done: external glTF resources (FromGltf / ModelFromGltf), KHR_materials_variants (VariantNames, variant on Model / constructor), KHR_texture_transform on base color, sparse accessors
 5. done: React draws with DrawnUI for Rust's own shader texts (dev/sync-add3d-shaders.mjs, as DrawnUi.Net); metallic, normal / metallic-roughness / emissive / occlusion maps, tangents, alpha mask, clear coat, anisotropy, thin glass (SetMaterialClearcoat / Anisotropy / Transmission)
 6. done: Bloom, ToneMapping (AcesFilmic), Exposure, DepthOfField and PostChain (PostChain3D of SkSL passes, SetShaderUniform, SetShaderImage, iTime frames) on both controls, through DrawnUI for Rust's post shaders and its SkSL text handling (add3d/src/sksl.ts, check-add3d-sksl).
-7. material shaders (SetMaterialColorShader and the other slots)
+7. done: SkSL slots (GlowShader, ColorShader, NormalShader, MovementShader, AlphaShader, ShaderWidth / ShaderHeight, ShaderError, SetMaterial*Shader) on both controls, Rust's slot programs (compiled in the GPU process, surfaces wait, a failed slot draws plain). Not ported: the app lights slot (lights are not in React yet).
 8. Meshopt and Basis decoding
 9. selection outline (Rust only so far)
 

@@ -93,6 +93,8 @@ export interface MaterialOverride {
   Anisotropy?: [number, number];
   /** In place of the file's transmission: amount, index of refraction, thickness. */
   Transmission?: [number, number, number];
+  /** SkSL per slot (glow, color, normal, movement, alpha) over the control's; undefined = the control's. */
+  Slots?: (string | undefined)[];
 }
 
 /** A finish from code, as DrawnUi.Net Finish3D: non-finite values give none (zeros). */

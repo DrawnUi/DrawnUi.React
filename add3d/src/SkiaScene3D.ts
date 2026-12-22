@@ -2,7 +2,7 @@
 import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
 import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, type Mat4, type Quat, type Vec3 } from "./math";
 import { Player3D } from "./player";
-import type { PostChain3D } from "./sksl";
+import { Slot, type PostChain3D } from "./sksl";
 import { INSTANCE_FLOATS, Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { InstancedMesh3D, type MeshInstance3D } from "./instances";
 import { Finish3D, LOCAL, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
@@ -72,6 +72,9 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private bloom?: Bloom;
   private dof?: DepthOfField;
   private chain?: PostChain3D;
+  private slots: readonly (string | undefined)[] = [];
+  private shaderSize: [number, number] = [512, 512];
+  private shaderError?: string;
   private readonly shaderUniforms = new Map<string, number[]>();
   private readonly shaderImages = new Map<string, Image3D>();
   private outlineColor = "#000000";
@@ -135,7 +138,75 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     this.Redraw();
   }
 
+  /**
+   * SkSL slots of every object's surfaces, as DrawnUI for Rust and .NET: each takes a 2D SkiaShaderEffect text (`half4 main(float2
+   * fragCoord)`, fragCoord = uv * ShaderWidth, ShaderHeight); undefined = none. Glow: added unshaded, as light given
+   * off. Color: the base color (premultiplied sRGB, lit after). Normal: a tangent-space normal map. Movement: rgb moves
+   * each vertex in model units. Alpha: its alpha multiplies the surface's (then blended).
+   */
+  get GlowShader(): string | undefined { return this.slots[Slot.Glow]; }
+  set GlowShader(value: string | undefined) { this.SetSlot(Slot.Glow, value); }
+  get ColorShader(): string | undefined { return this.slots[Slot.Color]; }
+  set ColorShader(value: string | undefined) { this.SetSlot(Slot.Color, value); }
+  get NormalShader(): string | undefined { return this.slots[Slot.Normal]; }
+  set NormalShader(value: string | undefined) { this.SetSlot(Slot.Normal, value); }
+  get MovementShader(): string | undefined { return this.slots[Slot.Movement]; }
+  set MovementShader(value: string | undefined) { this.SetSlot(Slot.Movement, value); }
+  get AlphaShader(): string | undefined { return this.slots[Slot.Alpha]; }
+  set AlphaShader(value: string | undefined) { this.SetSlot(Slot.Alpha, value); }
+
+  /** The slots' virtual width: fragCoord.x = u * this, iResolution.x (512 by default). */
+  get ShaderWidth(): number { return this.shaderSize[0]; }
+  set ShaderWidth(value: number) { this.shaderSize = [Math.max(1, value), this.shaderSize[1]]; this.Redraw(); }
+  /** The slots' virtual height (512 by default). */
+  get ShaderHeight(): number { return this.shaderSize[1]; }
+  set ShaderHeight(value: number) { this.shaderSize = [this.shaderSize[0], Math.max(1, value)]; this.Redraw(); }
+
+  /** Why a slot did not compile (undefined = none); the surfaces then draw plain. */
+  get ShaderError(): string | undefined { return this.shaderError; }
+
+  /** One slot of one material over the control's; undefined = the control's again. False when there is no such material. */
+  SetMaterialGlowShader(name: string, material: string, sksl: string | undefined): boolean { return this.SetMaterialSlot(name, material, Slot.Glow, sksl); }
+  SetMaterialColorShader(name: string, material: string, sksl: string | undefined): boolean { return this.SetMaterialSlot(name, material, Slot.Color, sksl); }
+  SetMaterialNormalShader(name: string, material: string, sksl: string | undefined): boolean { return this.SetMaterialSlot(name, material, Slot.Normal, sksl); }
+  SetMaterialMovementShader(name: string, material: string, sksl: string | undefined): boolean { return this.SetMaterialSlot(name, material, Slot.Movement, sksl); }
+  SetMaterialAlphaShader(name: string, material: string, sksl: string | undefined): boolean { return this.SetMaterialSlot(name, material, Slot.Alpha, sksl); }
+
+  private SetSlot(slot: Slot, sksl: string | undefined): void {
+    if (this.slots[slot] === (sksl || undefined)) return;
+    const next = this.slots.slice();
+    next[slot] = sksl || undefined;
+    this.slots = next;
+    this.shaderError = undefined;
+    this.SlotsChanged();
+  }
+
+  /** A slot reads iTime somewhere: frames keep coming. */
+  private slotsAnimate = false;
+  private SlotsChanged(): void {
+    const reads = (list?: readonly (string | undefined)[]) => !!list?.some((s) => s?.includes("iTime"));
+    this.slotsAnimate = reads(this.slots) || this.MaterialSlotLists().some(reads);
+    this.UpdateTicking();
+    this.Redraw();
+  }
+
   get Antialias(): boolean { return this.antialias; }
+
+  private SetMaterialSlot(name: string, material: string, slot: Slot, sksl: string | undefined): boolean {
+    return this.Finish(name, material, (m) => {
+      const next = (m.Slots ?? []).slice();
+      next[slot] = sksl || undefined;
+      m.Slots = next.some((s) => s) ? next : undefined;
+      this.shaderError = undefined;
+      this.SlotsChanged();
+    });
+  }
+
+  private MaterialSlotLists(): (readonly (string | undefined)[] | undefined)[] {
+    const lists: (readonly (string | undefined)[] | undefined)[] = [];
+    for (const o of this.objects) for (const m of o.Materials) if (m?.Slots) lists.push(m.Slots);
+    return lists;
+  }
   set Antialias(value: boolean) { if (this.antialias === value) return; this.antialias = value; this.Redraw(); }
 
   /** An outline around every shape, in points, like an illustration's stroke (0 = none). */
@@ -562,7 +633,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private redrawFrame = -1;
 
   private get WantsFrames(): boolean {
-    if (this.chain?.Animated) return true;
+    if (this.chain?.Animated || this.slotsAnimate) return true;
     if (!this.playing) return false;
     for (const o of this.objects) if (o.Visible && o.Player.Busy) return true;
     return false;
@@ -672,6 +743,9 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     if (!renderer) return;
     if (!renderer.ProgramReady) { RedrawAfterFrame(this); return; }
     const image = this.Render3D(renderer, w, h, ctx.Scale);
+    if (renderer.ShaderErrors.length) { this.shaderError = renderer.ShaderErrors.join("\n"); renderer.ShaderErrors.length = 0; }
+    // a slot program still compiling: drawn again after this frame
+    if (renderer.Waiting) RedrawAfterFrame(this);
     if (image) DrawFlipped(ctx, image, dest.Left, dest.Top, w, h);
   }
 
@@ -685,7 +759,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials; item.Instances = o.Batch?.Stream; item.Morphs = o.Morphs;
     }
     scale = Math.max(scale, 0.1);
-    return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages }, this.ViewProjection(w / scale, h / scale), w, h);
+    return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize }, this.ViewProjection(w / scale, h / scale), w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }
