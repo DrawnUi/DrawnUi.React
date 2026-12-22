@@ -16,5 +16,10 @@ export const SkiaModel3D = "SkiaModel3D" as unknown as FC<Model3DProps>;
 export const SkiaScene3D = "SkiaScene3D" as unknown as FC<DrawnProps<SkiaScene3DCtrl> & { ref?: Ref<SkiaScene3DCtrl> }>;
 
 export { Mesh3D, Model3D } from "./shapes";
-export { Look, LoadState3D, Texture3D, type ModelHit, type PointOnScreen, type SceneHit, type SceneAnimationEnded } from "./types";
+export { CameraViewProj, FollowCamera, Look, LoadState3D, Texture3D, ToneMapping, Fog, FogKind, ShadowQuality3D, Add3dSettings, type AmbientOcclusion, type LightShafts, type Bloom, type DepthOfField, type Camera3D, type ModelHit, type PointOnScreen, type SceneHit, type SceneAnimationEnded } from "./types";
+export { InstancedMesh3D, WorldInstance, type MeshInstance3D } from "./instances";
+export { Codecs3D } from "./codecs";
+export { PostChain3D, type PostPass3D } from "./sksl";
+export { EnvironmentImage, type Environment3D } from "./environment";
+export { Light, LightKind, LIGHTS_SKSL, type Light3D } from "./lights";
 export type { SkiaModel3DCtrl, SkiaScene3DCtrl };
