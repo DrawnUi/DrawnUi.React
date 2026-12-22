@@ -1,10 +1,10 @@
 // A 3D layer over a 2D game field: many objects, one pass. Port of DrawnUi.Add3d SkiaScene3D (.NET) and drawnui-add3d.
 import { ActionOnTickAnimator, SkiaControl, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
-import { Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, type Mat4, type Vec3 } from "./math";
+import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, type Mat4, type Quat, type Vec3 } from "./math";
 import { Player3D } from "./player";
 import { Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { LOCAL, Scene3D, type MaterialOverride } from "./scene";
-import { Look, type SceneAnimationEnded, type SceneHit, type Texture3D } from "./types";
+import { CameraViewProj, Look, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
 import { ColorLinear, ColorSrgb } from "./colors";
@@ -22,6 +22,18 @@ interface Object3D {
   Materials: (MaterialOverride | undefined)[];
   Pose: Float32Array;
   Hidden: boolean[];
+  /** Placed in world units (SetTransform), maybe hanging from another object or one of its nodes (Attach). */
+  Spatial?: Spatial3D;
+  /** Nodes posed over the animation (SetNodePose): translation and / or rotation. */
+  Offsets?: { Node: number; T?: Vec3; R?: Quat }[];
+}
+
+interface Spatial3D {
+  /** Its transform relative to its parent (or the world). */
+  Local: Mat4;
+  /** The object it is attached to, and that object's node it hangs from (-1 = its origin). */
+  Parent?: string;
+  ParentNode: number;
 }
 
 /**
@@ -53,6 +65,9 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private gpuReady = false;
   private queued = false;
   private readonly camera = new Float32Array(16);
+  private freeCamera?: Camera3D;
+  private anchorLocals = new Float32Array(0);
+  private anchorWorld = new Float32Array(0);
 
   /** An object's animation played with PlayOnce or Hold ended: the object's name and the animation's. */
   AnimationEnded?: (sender: SkiaScene3D, e: SceneAnimationEnded) => void;
@@ -62,6 +77,13 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   /** Forward tilt of every object, degrees (15 by default): how much of its top the player sees. */
   get Tilt(): number { return this.tilt; }
   set Tilt(value: number) { this.tilt = value; this.Redraw(); }
+
+  /**
+   * A camera the app places, in world units (y up, as in glTF). Undefined (the default) = the straight-on view of the
+   * field in points. Objects keep their transforms when it changes.
+   */
+  get Camera(): Camera3D | undefined { return this.freeCamera; }
+  set Camera(value: Camera3D | undefined) { this.freeCamera = value; this.Redraw(); }
 
   /** How objects are drawn: Lit (default), Toon or Flat. */
   get Look(): Look { return this.look; }
@@ -138,7 +160,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       Materials: new Array(scene.Materials.length).fill(undefined), Pose: new Float32Array(scene.Nodes.length * 16), Hidden: new Array(scene.Nodes.length).fill(false),
     };
     const old = this.byName.get(name);
-    if (old) this.objects[this.objects.indexOf(old)] = obj; else this.objects.push(obj);
+    if (old) { this.DetachChildren(name); this.objects[this.objects.indexOf(old)] = obj; } else this.objects.push(obj);
     this.byName.set(name, obj);
     this.Changed();
     return true;
@@ -148,6 +170,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   Remove(name: string): boolean {
     const obj = this.byName.get(name);
     if (!obj) return false;
+    this.DetachChildren(name);
     this.byName.delete(name);
     this.objects.splice(this.objects.indexOf(obj), 1);
     this.Changed();
@@ -236,6 +259,147 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     return true;
   }
 
+  // ---- objects in 3D (DrawnUi.Add3d SkiaScene3D.Spatial, drawnui-add3d layer) ----
+
+  /** Places an object made of `model` in world units at `position`, with its authored origin. False when there is no such model. */
+  AddXyz(name: string, model: string, position: Vec3): boolean {
+    if (!Finite(position) || !this.Add(name, model, 0, 0, 1)) return false;
+    return this.SetTransform(name, position, [0, 0, 0], [1, 1, 1]);
+  }
+
+  /**
+   * An object's position, XYZ Euler rotation in degrees and scale, relative to its parent (Attach) or the world. From
+   * then on it is placed in world units, not on the field. False for an unknown object, or values that are not finite
+   * or a scale of 0.
+   */
+  SetTransform(name: string, position: Vec3, degrees: Vec3, scale: Vec3): boolean {
+    const o = this.byName.get(name);
+    if (!o || !Finite(position) || !Finite(degrees) || !Finite(scale) || Math.min(Math.abs(scale[0]), Math.abs(scale[1]), Math.abs(scale[2])) < 1e-8) return false;
+    const local = FromTRS(new Float32Array(16), position, Euler(degrees[0], degrees[1], degrees[2]), scale);
+    if (o.Spatial) o.Spatial.Local = local; else o.Spatial = { Local: local, ParentNode: -1 };
+    this.Redraw();
+    return true;
+  }
+
+  /**
+   * Hangs `child` under `parent`: its transform is then relative to the parent's origin, or to the parent's node named
+   * `node` (that node's animation moves it too). Both need a transform (SetTransform). False for unknown names or
+   * nodes, or a loop.
+   */
+  Attach(child: string, parent: string, node?: string): boolean {
+    const c = this.byName.get(child), p = this.byName.get(parent);
+    if (!c || !p || !c.Spatial || !p.Spatial) return false;
+    for (let cursor: Object3D | undefined = p; ;) {
+      if (cursor === c) return false;
+      const up: string | undefined = cursor.Spatial?.Parent;
+      if (up === undefined) break;
+      cursor = this.byName.get(up);
+      if (!cursor) return false;
+    }
+    let index = -1;
+    if (node !== undefined && (index = p.Model.Scene.NodeNamed(node)) < 0) return false;
+    c.Spatial.Parent = parent;
+    c.Spatial.ParentNode = index;
+    this.Redraw();
+    return true;
+  }
+
+  /** Takes an attached object off its parent, keeping where it is in the world. False when it is not attached. */
+  Detach(child: string): boolean {
+    const c = this.byName.get(child);
+    if (!c?.Spatial?.Parent) return false;
+    c.Spatial = { Local: this.SpatialPlacement(c, new Float32Array(16)), ParentNode: -1 };
+    this.Redraw();
+    return true;
+  }
+
+  /** An object's world transform (its parents and their animated nodes included, column-major); undefined for an unknown object. */
+  WorldTransform(name: string): Mat4 | undefined {
+    const o = this.byName.get(name);
+    return o ? this.Placement(o, new Float32Array(16)) : undefined;
+  }
+
+  /**
+   * The world transform of one node of an object, its animation and parents included (camera focus, labels); its
+   * translation is elements 12..14. Undefined for an unknown object or node.
+   */
+  NodeWorldTransform(name: string, node: string): Mat4 | undefined {
+    const o = this.byName.get(name);
+    const index = o?.Model.Scene.NodeNamed(node) ?? -1;
+    if (!o || index < 0) return undefined;
+    const out = this.Placement(o, new Float32Array(16));
+    return Mul(out, out, this.AnchorPose(o, index, scratchB));
+  }
+
+  /**
+   * Poses one node of an object over its animation: its translation and / or XYZ rotation in degrees, relative to its
+   * parent node (a lid opening, a crown pulled out). Objects attached to that node follow. Both undefined = the
+   * animation's own pose again. False for an unknown object or node, or values that are not finite.
+   */
+  SetNodePose(name: string, node: string, translation?: Vec3, degrees?: Vec3): boolean {
+    const o = this.byName.get(name);
+    if (!o || (translation && !Finite(translation)) || (degrees && !Finite(degrees))) return false;
+    const index = o.Model.Scene.NodeNamed(node);
+    if (index < 0) return false;
+    const offsets = (o.Offsets ??= []);
+    const at = offsets.findIndex((e) => e.Node === index);
+    if (!translation && !degrees) { if (at >= 0) offsets.splice(at, 1); }
+    else {
+      const entry = { Node: index, T: translation ? ([...translation] as Vec3) : undefined, R: degrees ? Euler(degrees[0], degrees[1], degrees[2]) : undefined };
+      if (at >= 0) offsets[at] = entry; else offsets.push(entry);
+    }
+    this.Redraw();
+    return true;
+  }
+
+  private static ApplyOffsets(o: Object3D, locals: Float32Array): void {
+    if (!o.Offsets) return;
+    for (const { Node: n, T: t, R: r } of o.Offsets) {
+      if (t) locals.set(t, n * LOCAL);
+      if (r) locals.set(r, n * LOCAL + 3);
+    }
+  }
+
+  /** The object's world matrix: its own transform, under its parents (and their nodes) up to the world. */
+  private SpatialPlacement(o: Object3D, out: Mat4): Mat4 {
+    out.set(o.Spatial!.Local);
+    let edge = o.Spatial!;
+    // a parent removed in between: the child stays where its own transform puts it
+    for (let parent = edge.Parent !== undefined ? this.byName.get(edge.Parent) : undefined; parent?.Spatial; parent = edge.Parent !== undefined ? this.byName.get(edge.Parent) : undefined) {
+      if (edge.ParentNode >= 0) Mul(out, this.AnchorPose(parent, edge.ParentNode, scratchB), out);
+      Mul(out, parent.Spatial.Local, out);
+      edge = parent.Spatial;
+    }
+    return out;
+  }
+
+  /** A node's matrix in its object's model, this frame's animation included, before the object's placement. */
+  private AnchorPose(o: Object3D, index: number, out: Mat4): Mat4 {
+    const scene = o.Model.Scene, n = scene.Nodes.length;
+    if (this.anchorLocals.length < n * LOCAL) { this.anchorLocals = new Float32Array(n * LOCAL); this.anchorWorld = new Float32Array(n * 16); }
+    o.Player.Locals(scene, this.anchorLocals);
+    SkiaScene3D.ApplyOffsets(o, this.anchorLocals);
+    scene.World(this.anchorLocals, this.anchorWorld, identity);
+    out.set(this.anchorWorld.subarray(index * 16, index * 16 + 16));
+    return out;
+  }
+
+  /** The objects attached to `name` come off it, staying where they are. */
+  private DetachChildren(name: string): void {
+    for (const o of this.objects) if (o.Spatial?.Parent === name) o.Spatial = { Local: this.SpatialPlacement(o, new Float32Array(16)), ParentNode: -1 };
+  }
+
+  /** Shown: itself and every object it hangs from (a hidden watch hides its strap). */
+  private Shown(o: Object3D): boolean {
+    for (let cur: Object3D | undefined = o; ;) {
+      if (!cur.Visible) return false;
+      const up = cur.Spatial?.Parent;
+      if (up === undefined) return true;
+      cur = this.byName.get(up);
+      if (!cur) return true;
+    }
+  }
+
   // ---- frames ----
 
   private Changed(): void { this.UpdateTicking(); this.Redraw(); }
@@ -295,6 +459,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
 
   /** The object's place in the layer: points, y down on the field, nearer the lower it stands. */
   private Placement(o: Object3D, out: Mat4): Mat4 {
+    if (o.Spatial) return this.SpatialPlacement(o, out);
     const s = o.Size / o.Model.Height, a = o.Model.Anchor;
     // T(x, -y, y) * Rx(tilt) * Ry(facing) * S * T(-anchor)
     FromTRS(out, [o.X, -o.Y, o.Y], QuatMulAxis(Radians(this.tilt), Radians(o.Facing)), [s, s, s]);
@@ -306,11 +471,13 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private Pose(o: Object3D): void {
     const scene = o.Model.Scene;
     o.Player.Locals(scene, this.locals);
+    SkiaScene3D.ApplyOffsets(o, this.locals);
     scene.World(this.locals, o.Pose, this.Placement(o, placement));
   }
 
   /** A straight-on view of the layer in points, deep enough for any object. */
-  private Camera(w: number, h: number): Mat4 {
+  private ViewProjection(w: number, h: number): Mat4 {
+    if (this.freeCamera) return CameraViewProj(this.camera, this.freeCamera, w / Math.max(h, 0.001));
     const depth = (w + h) * 4 + 10_000;
     return OrthographicGl(this.camera, 0, w, -h, 0, -depth, depth);
   }
@@ -325,10 +492,10 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   HitTest(x: number, y: number): SceneHit | undefined {
     const { W: w, H: h } = this.SizeInPoints();
     if (w <= 0 || h <= 0) return undefined;
-    const { From: from, Dir: dir } = Scene3D.Ray(this.Camera(w, h), x / w, y / h);
+    const { From: from, Dir: dir } = Scene3D.Ray(this.ViewProjection(w, h), x / w, y / h);
     let best: SceneHit | undefined, bestDistance = Number.MAX_VALUE;
     for (const o of this.objects) {
-      if (!o.Visible) continue;
+      if (!this.Shown(o)) continue;
       this.Pose(o);
       const scene = o.Model.Scene;
       const hit = scene.RayHit(o.Pose, o.Hidden, o.Materials, from, dir);
@@ -369,13 +536,13 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     this.gpuReady = true;
     let count = 0;
     for (const o of this.objects) {
-      if (!o.Visible) continue;
+      if (!this.Shown(o)) continue;
       this.Pose(o);
       const item = (this.items[count++] ??= { Scene: o.Model.Scene, Pose: o.Pose, Hidden: o.Hidden, Materials: o.Materials });
       item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials;
     }
     scale = Math.max(scale, 0.1);
-    return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1 }, this.Camera(w / scale, h / scale), w, h);
+    return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1 }, this.ViewProjection(w / scale, h / scale), w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }
@@ -405,4 +572,6 @@ function QuatMulAxis(tilt: number, facing: number): [number, number, number, num
   const a = QuatAxisAngle([1, 0, 0], tilt), b = QuatAxisAngle([0, 1, 0], facing);
   return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
 }
-const placement = new Float32Array(16), scratchA = new Float32Array(16);
+const placement = new Float32Array(16), scratchA = new Float32Array(16), scratchB = new Float32Array(16);
+const identity = (() => { const m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; })();
+const Finite = (v: Vec3) => Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]);

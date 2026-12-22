@@ -1,6 +1,7 @@
 // Public types of the 3D add-on (DrawnUi.Add3d Add3dTypes, drawnui-add3d).
 import type { Image } from "canvaskit-wasm";
 import { DecodeImage, ImagePixels, type Image3D } from "./scene";
+import { LookAt, Mul, PerspectiveGl, Radians, type Mat4, type Vec3 } from "./math";
 
 /** How 3D is drawn (SkiaModel3D.Look, SkiaScene3D.Look). */
 export enum Look {
@@ -27,6 +28,35 @@ export enum LoadState3D {
 
 /** Where a 3D point of a model shows in its control: points from its top left, and whether the model's own surface hides it. */
 export interface PointOnScreen { X: number; Y: number; Occluded: boolean }
+
+/**
+ * A camera the app places, in world units (y up, as in glTF): where it stands, the point it looks at, its vertical field
+ * of view in degrees and its near / far planes (SkiaScene3D.Camera).
+ */
+export interface Camera3D { Position: Vec3; LookAt: Vec3; FovDeg: number; Near: number; Far: number }
+
+/**
+ * One frame of a camera trailing `target`: it glides toward target + offset and turns toward target, `stiffness` per
+ * second (about 5: catches up in under a second), the same on any frame rate.
+ */
+export function FollowCamera(camera: Camera3D, target: Vec3, offset: Vec3, seconds: number, stiffness: number): Camera3D {
+  const k = 1 - Math.exp(-Math.max(stiffness, 0) * Math.max(seconds, 0));
+  const lerp = (a: Vec3, b: Vec3): Vec3 => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+  return { ...camera, Position: lerp(camera.Position, [target[0] + offset[0], target[1] + offset[1], target[2] + offset[2]]), LookAt: lerp(camera.LookAt, target) };
+}
+
+/** The scene seen through a camera at this width / height. */
+export function CameraViewProj(out: Mat4, c: Camera3D, aspect: number): Mat4 {
+  let tx = c.LookAt[0] - c.Position[0], ty = c.LookAt[1] - c.Position[1], tz = c.LookAt[2] - c.Position[2];
+  const l = Math.hypot(tx, ty, tz);
+  if (l > 0) { tx /= l; ty /= l; tz /= l; } else { tx = 0; ty = 0; tz = -1; }
+  // looking straight up or down: z is up on screen instead of y
+  const up: Vec3 = tx * tx + tz * tz < 1e-6 ? [0, 0, -Math.sign(ty)] : [0, 1, 0];
+  const near = Math.max(c.Near, 1e-4);
+  LookAt(out, c.Position, [c.Position[0] + tx, c.Position[1] + ty, c.Position[2] + tz], up);
+  return Mul(out, PerspectiveGl(viewProjScratch, Radians(Math.min(Math.max(c.FovDeg, 1), 179)), aspect, near, Math.max(c.Far, near * 1.001)), out);
+}
+const viewProjScratch = new Float32Array(16);
 
 /** What a tap on a SkiaScene3D hit: the object by its name, and the node and material of its model under the finger. */
 export interface SceneHit { Object: string; Node: string; Material: string }
