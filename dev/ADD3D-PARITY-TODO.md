@@ -28,7 +28,7 @@ DrawnUi.Net-alpha dev/Add3d-features.md, "Model and Scene".
 
 ## Found on the way (not chased)
 
-- Levels of detail (Rust lod.rs, .NET Lod3D): simpler index lists from meshoptimizer's simplifier when a model is small on screen. Needs a simplifier the app gives (as Codecs3D.Meshopt); not ported.
+- done: levels of detail (Rust lod.rs, .NET Lod3D) with the app's simplifier (`Codecs3D.Simplifier`); each level simplified from the original as .NET. Instanced batches (AddInstances) draw in full: not ported.
 
 - done: an attached child hides with its hidden parent in all three engines (.NET ae888e907, in the 1.11.0.10-alpha1 packages).
 - done (824bf42): 3D gallery, two-column cards stack when the side column would be narrower than 180 pt (the "London"

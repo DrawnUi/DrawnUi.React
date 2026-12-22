@@ -95,6 +95,8 @@ import { SkiaModel3D, Light, EnvironmentImage, Particles3D, ToneMapping } from "
 - Surfaces: SkSL material slots (`GlowShader`, `ColorShader`, `NormalShader`, `MovementShader`, `AlphaShader`, per
   material too), a polished `MirrorFloor`, glTF PBR maps, clear coat, transmission, vertex colors, morph targets.
 - Weather and effects: `Particles` (`Particles3D.Snow`, `Rain`, `Confetti`, `Fire`, `Smoke`, joined with `And`).
+- Levels of detail: set `Codecs3D.Simplifier = MeshoptSimplifier` (npm `meshoptimizer`, after `await MeshoptSimplifier.ready`)
+  and every model gets simpler versions of its surfaces, drawn when it is small on screen with the difference under a pixel.
 
 ## License
 

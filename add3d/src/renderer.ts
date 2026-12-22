@@ -10,7 +10,8 @@ import type { Image, Surface } from "canvaskit-wasm";
 import { ColorSrgb } from "./colors";
 import { Super, type Canvas } from "drawnui-react/core";
 import { Invert, MsaaSamples, Mul, Normalize, Transform4, type Mat4, type Vec3 } from "./math";
-import type { Image3D, Material3D, MaterialOverride, MorphWeights, Scene3D } from "./scene";
+import type { Image3D, Material3D, MaterialOverride, MorphWeights, Primitive3D, Scene3D } from "./scene";
+import { LevelOf, StartLevels } from "./lod";
 import { Look, type Bloom, type DepthOfField, ToneMapping, FogKind, type Fog, type MotionBlur } from "./types";
 import { PostPrograms, type Post3D } from "./post";
 import { GlslDeclarations, Kind, Slot, SkslPrelude, SlotCode, type Decl, type PostChain3D } from "./sksl";
@@ -295,7 +296,10 @@ export function Eye(viewProj: Mat4): [number, number, number, number] {
   return t[0] === 0 && t[1] === 0 && t[2] === 0 ? [0, 0, 1, 0] : [t[0], t[1], t[2], 0];
 }
 
-interface GpuModel { Vaos: WebGLVertexArrayObject[][]; Counts: number[][]; Textures: WebGLTexture[]; Buffers: (WebGLBuffer | null)[][][]; Morphs: Map<string, WebGLTexture> }
+interface GpuModel { Vaos: WebGLVertexArrayObject[][]; Counts: number[][]; Textures: WebGLTexture[]; Buffers: (WebGLBuffer | null)[][][]; Morphs: Map<string, WebGLTexture>; Lods: Map<string, GpuLevels> }
+
+/** A primitive's levels of detail in one index buffer: per level its byte offset and index count. */
+interface GpuLevels { Buffer: WebGLBuffer; Offsets: number[]; Counts: number[] }
 
 /** Texture units, as DrawnUI for Rust's GL renderer: the image on 0, then each sampler its own unit (samplers of different types may not share one). */
 const TRANSMIT_UNIT = 7, ENV_ROUGH_UNIT = 8, ENV_UNIT = 9, MAP_UNIT = 10, SHADOW_UNIT = 14, JOINT_UNIT = 16, MORPH_UNIT = 17;
@@ -565,7 +569,7 @@ export class Renderer3D {
     let model = this.models.get(scene);
     if (model) return model;
     const gl = this.gl;
-    model = { Textures: scene.Images.map((i) => this.Texture(i)), Vaos: [], Counts: [], Buffers: [], Morphs: new Map() };
+    model = { Textures: scene.Images.map((i) => this.Texture(i)), Vaos: [], Counts: [], Buffers: [], Morphs: new Map(), Lods: new Map() };
     for (const [key, data] of scene.MorphSurfaces) {
       // rows of 2048 texels, as the shader reads them; the last row padded
       const texels = data.length / 4, width = Math.min(texels, 2048), height = Math.ceil(texels / width);
@@ -597,6 +601,7 @@ export class Renderer3D {
     }
     this.models.set(scene, model);
     this.stateTexture = undefined;
+    StartLevels(scene);
     return model;
   }
 
@@ -804,7 +809,7 @@ export class Renderer3D {
     gl.activeTexture(gl.TEXTURE0 + ENV_UNIT); gl.bindSampler(ENV_UNIT, null); gl.bindTexture(gl.TEXTURE_2D, env?.[0] ?? null);
     gl.activeTexture(gl.TEXTURE0 + ENV_ROUGH_UNIT); gl.bindSampler(ENV_ROUGH_UNIT, null); gl.bindTexture(gl.TEXTURE_2D, env?.[1] ?? null);
     gl.activeTexture(gl.TEXTURE0);
-    this.frame = { ViewProj: viewProj, Eye: Eye(viewProj), Style: style, W: w, H: h, Target: target, Copied: false, Fb: fb!, Post: post, Pick: 0 };
+    this.frame = { ViewProj: viewProj, Camera: viewProj, Eye: Eye(viewProj), Style: style, W: w, H: h, Target: target, Copied: false, Fb: fb!, Post: post, Pick: 0 };
     const shadows = style.Shadows?.Casters.length ? style.Shadows : undefined;
     this.shadowCount = shadows ? Math.min(shadows.Casters.length, 2) : 0;
     this.lightValues = style.Lights?.length ? LightValues(style.Lights, !!env) : undefined;
@@ -1160,7 +1165,7 @@ export class Renderer3D {
     return t;
   }
 
-  private frame!: { ViewProj: Mat4; Eye: [number, number, number, number]; Style: RenderStyle; W: number; H: number; Target: RenderTarget; Copied: boolean; Fb: WebGLFramebuffer; Post?: Post3D; Pick: number };
+  private frame!: { ViewProj: Mat4; /** The frame's camera in every pass (levels of detail are measured with it). */ Camera: Mat4; Eye: [number, number, number, number]; Style: RenderStyle; W: number; H: number; Target: RenderTarget; Copied: boolean; Fb: WebGLFramebuffer; Post?: Post3D; Pick: number };
   /** How many shadow maps this frame's surfaces read: part of the program (DUI_SHADOWS). */
   private shadowCount = 0;
   private post?: PostPrograms;
@@ -1356,6 +1361,32 @@ export class Renderer3D {
     else gl.uniform1i(u.Textured, texture ? 1 : 0);
   }
 
+  /** Per drawn item, the level each of its surfaces drew last (node * 1024 + primitive). */
+  private readonly held = new WeakMap<RenderItem, Map<number, number>>();
+
+  /** The level of detail a surface draws (0 = in full); its levels uploaded the first time one is drawn. */
+  private LevelOf(item: RenderItem, node: number, p: Primitive3D, k: number, gpu: GpuModel, mesh: number, shadow: boolean): number {
+    if (!p.Levels?.length) return 0;
+    let held = this.held.get(item);
+    if (!held) this.held.set(item, (held = new Map()));
+    const level = LevelOf(p, item.Pose, node, this.frame.Camera, this.frame.W, this.frame.H, shadow, held, node * 1024 + k);
+    if (level === 0) return 0;
+    const key = `${mesh}:${k}`;
+    if (!gpu.Lods.has(key)) {
+      const gl = this.gl, offsets: number[] = [], counts: number[] = [];
+      const all = new Uint32Array(p.Levels.reduce((n, l) => n + l.Indices.length, 0));
+      let at = 0;
+      for (const l of p.Levels) { offsets.push(at * 4); counts.push(l.Indices.length); all.set(l.Indices, at); at += l.Indices.length; }
+      // outside any vertex array: an index buffer bound while one is bound would become its indices
+      gl.bindVertexArray(null);
+      const buffer = gl.createBuffer()!;
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, all, gl.STATIC_DRAW);
+      gpu.Lods.set(key, { Buffer: buffer, Offsets: offsets, Counts: counts });
+    }
+    return level;
+  }
+
   private DrawItem(item: RenderItem, outlinePass: boolean, blendPass: boolean, onlyNode?: number): void {
     const gl = this.gl;
     const scene = item.Scene, gpu = this.Model(scene), nodes = scene.Nodes;
@@ -1400,8 +1431,16 @@ export class Renderer3D {
           gl.uniform1i(u.MorphCount, morph.length);
           gl.uniform1fv(u.MorphWeights, morph);
         }
+        // far from the camera a simpler version of the surface (lod.ts); a shadow map one simpler still
+        const pick = this.frame.Pick, level = skin || morph || (pick !== 0 && pick !== 3) ? 0 : this.LevelOf(item, i, p, k, gpu, node.Mesh, pick === 3);
         gl.bindVertexArray(vaos[k]);
-        gl.drawElements(gl.TRIANGLES, counts[k], gl.UNSIGNED_INT, 0);
+        if (level > 0) {
+          const lod = gpu.Lods.get(`${node.Mesh}:${k}`)!;
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, lod.Buffer);
+          gl.drawElements(gl.TRIANGLES, lod.Counts[level - 1], gl.UNSIGNED_INT, lod.Offsets[level - 1]);
+          // the vertex array keeps its own indices for the full surface
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gpu.Buffers[node.Mesh][k][7]);
+        } else gl.drawElements(gl.TRIANGLES, counts[k], gl.UNSIGNED_INT, 0);
         if (morph && morphTexture) gl.uniform1i(u.MorphCount, 0);
       }
     }

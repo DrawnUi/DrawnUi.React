@@ -19,6 +19,10 @@ export class Primitive3D {
   Weights: Float32Array = new Float32Array(0);
   /** glTF TANGENT (xyz, w = the bitangent's sign), empty when the file has none. */
   Tangents: Float32Array = new Float32Array(0);
+  /** Its levels of detail once made (lod.ts), simplest last; undefined until then or without any. */
+  Levels?: import("./lod").Level3D[];
+  /** The center of its vertices' box (where a level of detail is measured). */
+  Center?: Vec3;
   /** glTF COLOR_0 as linear RGBA, multiplied into the base color; empty when the file has none. */
   Colors: Float32Array = new Float32Array(0);
   Indices: Uint32Array = new Uint32Array(0);

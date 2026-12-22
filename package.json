@@ -212,7 +212,8 @@
     "check:scroll-keyboard": "node dev/check.mjs dev/check-scroll-keyboard.ts",
     "check:add3d-sksl": "node dev/check.mjs dev/check-add3d-sksl.ts",
     "check:add3d-codecs": "node dev/check.mjs dev/check-add3d-codecs.ts",
-    "check:add3d-particles": "node dev/check.mjs dev/check-add3d-particles.ts"
+    "check:add3d-particles": "node dev/check.mjs dev/check-add3d-particles.ts",
+    "check:add3d-lod": "node dev/check.mjs dev/check-add3d-lod.ts"
   },
   "peerDependencies": {
     "playwright-core": ">=1.40",
