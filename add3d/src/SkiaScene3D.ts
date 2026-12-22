@@ -3,13 +3,13 @@ import { ShaftsOf, type Light3D } from "./lights";
 import { EnvLook, type Environment3D } from "./environment";
 import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
 import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, TransformDir, TransformPoint, type Mat4, type Quat, type Vec3 } from "./math";
-import { Frustum, MovedBounds, OWN_LIGHT, PushBlob, ShadowsOf } from "./shadows";
+import { Frustum, MirrorOf, MovedBounds, OWN_LIGHT, PushBlob, ShadowsOf } from "./shadows";
 import { Player3D } from "./player";
 import { Slot, type PostChain3D } from "./sksl";
 import { INSTANCE_FLOATS, Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { InstancedMesh3D, type MeshInstance3D } from "./instances";
 import { Finish3D, LOCAL, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
-import { Add3dSettings, CameraViewProj, Look, ShadowQuality3D, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D, ToneMapping, type Bloom, type Fog, type AmbientOcclusion, type LightShafts, type DepthOfField } from "./types";
+import { Add3dSettings, CameraViewProj, Look, ShadowQuality3D, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D, ToneMapping, type Bloom, type Fog, type AmbientOcclusion, type LightShafts, type MirrorFloor, type DepthOfField } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
 import { ColorLinear, ColorSrgb } from "./colors";
@@ -80,6 +80,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private fog?: Fog;
   private ao?: AmbientOcclusion;
   private shafts?: LightShafts;
+  private mirror?: MirrorFloor;
   private environment?: Environment3D;
   private lights?: readonly Light3D[];
   private shadowsOn = false;
@@ -160,6 +161,10 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   /** An HDR panorama that lights it from all around and that its polished parts mirror (none by default); Background also draws it behind. */
   get Environment(): Environment3D | undefined { return this.environment; }
   set Environment(value: Environment3D | undefined) { this.environment = value; this.Redraw(); }
+
+  /** A polished floor under it that mirrors it (none by default), seen from above the floor only. */
+  get MirrorFloor(): MirrorFloor | undefined { return this.mirror; }
+  set MirrorFloor(value: MirrorFloor | undefined) { this.mirror = value; this.Redraw(); }
 
   /** Light shafts (none by default): the sun's light through the gaps between objects; the sun is the first Directional light of Lights. */
   get LightShafts(): LightShafts | undefined { return this.shafts; }
@@ -711,6 +716,17 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
    * What it shows changed, not its size (objects moved or turned, a frame of their animations, a material): drawn
    * again, cached parents composite again, nothing is measured or laid out again (as SkiaLottie).
    */
+  /** The mirror floor under the shown objects: the box around them on the layer's ground (DrawnUI for Rust ground_bounds). */
+  private MirrorStyle(placement: Mat4) {
+    const lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+    for (const o of this.objects) {
+      if (!this.Shown(o)) continue;
+      const [a, b] = MovedBounds(Mul(scratchB, this.FieldSpace(o, (o.Field ??= new Float32Array(16))), this.Placement(o, placement)), o.Model.Scene.BoundsMin, o.Model.Scene.BoundsMax);
+      for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], a[k]); hi[k] = Math.max(hi[k], b[k]); }
+    }
+    return MirrorOf(this.mirror!, lo, hi, this.GroundToWorld());
+  }
+
   /** The environment as the renderer takes it, once its panorama is read (redrawn then). */
   private EnvironmentStyle() {
     const e = this.environment, data = e?.Image.Data(() => this.Redraw());
@@ -932,7 +948,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     }
     // a selection outlines its object only (none when it is hidden)
     const outline = sel ? (target ? sel.Width : 0) : this.outlineWidth;
-    return renderer.Draw(this.target, this.items, count, { Shadows: shadows, Blobs: blobs, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, LightShafts: this.shafts ? { On: true, Sun: ShaftsOf(this.shafts, this.lights, this.GroundToWorld(), viewProj) } : undefined, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(w, h) / scale } : undefined }, viewProj, w, h);
+    return renderer.Draw(this.target, this.items, count, { Shadows: shadows, Blobs: blobs, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Mirror: this.mirror && count > 0 ? this.MirrorStyle(placement) : undefined, LightShafts: this.shafts ? { On: true, Sun: ShaftsOf(this.shafts, this.lights, this.GroundToWorld(), viewProj) } : undefined, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(w, h) / scale } : undefined }, viewProj, w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }

@@ -2,6 +2,7 @@
 // It draws on CanvasKit's own WebGL2 context: each control's objects in one pass into its own texture (an FBO), which
 // CanvasKit then shows as an image; CanvasKit's GL state is reset after the GL calls, as CanvasKit does after its own
 // texture uploads. The shaders are those of DrawnUI for Rust and .NET, so every engine draws the same.
+import { MirrorViewProj, type Mirror3D } from "./shadows";
 import { LIGHTS_SKSL, LIGHT_SHADOW_SKSL, LightUniforms, type Light3D, type Shafts3D } from "./lights";
 import { BAND_H, BAND_SAMPLES, BAND_W, BandRough, LevelRough, LevelSamples, ROUGH_BANDS, type EnvData } from "./environment";
 import { EnvBackgroundFs, EnvPrefilterFs, PostVs } from "./shaders.g";
@@ -54,7 +55,7 @@ const WithInstancePan = (vs: string) => vs.replace("mat4 m = model * skin;", `#i
  * own variants (`DUI_SKINNED`, `DUI_CUT`), so the others never pay for them. No mirror floor here: its clip is compiled
  * out, as DrawnUi.Net does for scenes without one.
  */
-export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[], shadows = 0, lights = false): { Vs: string; Fs: string; Decls: Decl[] } {
+export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[], shadows = 0, lights = false, mirror = false): { Vs: string; Fs: string; Decls: Decl[] } {
   const header = `#version 300 es\n#define DUI_INSTANCING\n#define DUI_MAX_JOINTS ${maxJoints}\n#define DUI_MORPH\n`;
   const decls: Decl[] = [];
   // DrawnUI for Rust with_slots: the slots' defines, the SkSL prelude, their uniforms declared once, each slot's code
@@ -71,7 +72,7 @@ export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, 
   const vs = slots(WithInstancePan(MainVs), [Slot.Movement], skinned ? "#define DUI_SKINNED\n" : "").replace("#version 300 es\n", header);
   // the app's lights: the library, its shadow hook reading this surface's shadow maps (DrawnUI for Rust with_slots)
   const library = lights ? LIGHTS_SKSL.replace(LIGHT_SHADOW_SKSL, "float lightShadow(int i, float3 position) { return dui_light_shadow(i, position, normalize(mat3(u_field) * v_nrm)); }") : "";
-  const fs = slots(MainFs.replace("if (u_mirror_fade.x > 0.0)", "if (false)"), [Slot.Color, Slot.Alpha, Slot.Normal, Slot.Glow], (cut ? "#define DUI_CUT\n" : "") + (lights ? "#define DUI_LIGHTS\n" : ""), library)
+  const fs = slots(mirror ? MainFs : MainFs.replace("if (u_mirror_fade.x > 0.0)", "if (false)"), [Slot.Color, Slot.Alpha, Slot.Normal, Slot.Glow], (cut ? "#define DUI_CUT\n" : "") + (lights ? "#define DUI_LIGHTS\n" : ""), library)
     // the shadow maps it reads, before the shadow code (DrawnUI for Rust slot_texts)
     .replace("#version 300 es\n", shadows > 0 ? `${header}#define DUI_SHADOWS ${shadows}\n` : header);
   return { Vs: vs, Fs: fs, Decls: decls };
@@ -149,6 +150,8 @@ export interface RenderStyle {
   Environment?: { Data: EnvData; Look: [number, number, number, number]; Background: boolean };
   /** Ambient occlusion and its radius in world units. */
   AmbientOcclusion?: { Intensity: number; Radius: number };
+  /** A mirror floor (shadows.ts MirrorOf). */
+  Mirror?: Mirror3D;
   /** Light shafts: whether the control has them (their images stay while the sun is not seen), and this frame's sun. */
   LightShafts?: { On: boolean; Sun?: Shafts3D };
   /** Blob shadows: discs on the ground (shadows.ts BlobStrip), the ground's height, ground to world. */
@@ -303,7 +306,7 @@ const UNIFORMS = {
   Maps: "u_maps", NormalMap: "u_normal_map", NormalScale: "u_normal_scale", MrMap: "u_mr_map", Metal: "u_metal", Clearcoat: "u_clearcoat",
   Anisotropy: "u_anisotropy", Transmission: "u_transmission", TransmitMap: "u_transmit_map", TransmitVp: "u_transmit_vp", Emissive: "u_emissive",
   EmissiveMap: "u_emissive_map", OcclusionMap: "u_occlusion_map", OcclusionStrength: "u_occlusion_strength", Pick: "u_pick", ShadowVp: "u_shadow_vp[0]", ShadowLight: "u_shadow_light[0]", ShadowBias: "u_shadow_bias[0]", ShadowSoft: "u_shadow_soft", Tone: "u_tone", Exposure: "u_exposure", Fog: "u_fog", FogColor: "u_fog_color", FogRange: "u_fog_range", Hdr: "u_hdr", Velocity: "u_velocity",
-  Before: "u_before", Field: "u_field_one", Env: "u_env", EnvRough: "u_env_rough", EnvOn: "u_env_on", EnvSh: "u_env_sh", EnvLook: "u_env_look", Shadow0: "u_shadow0", Shadow1: "u_shadow1", JointRows: "u_joint_rows",
+  Before: "u_before", Field: "u_field_one", Env: "u_env", EnvRough: "u_env_rough", Mirror: "u_mirror", MirrorFade: "u_mirror_fade", EnvOn: "u_env_on", EnvSh: "u_env_sh", EnvLook: "u_env_look", Shadow0: "u_shadow0", Shadow1: "u_shadow1", JointRows: "u_joint_rows",
 } as const;
 type Uniforms = Record<keyof typeof UNIFORMS, WebGLUniformLocation | null>;
 
@@ -366,10 +369,10 @@ export class Renderer3D {
 
   /** Starts compiling and linking one program variant without asking for its status (drawnui-cross 6bn). */
   private StartVariant(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[]): Program3D {
-    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${SlotKey(slots)}${this.shadowCount ? `#${this.shadowCount}` : ""}${this.lightValues ? "L" : ""}`;
+    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${SlotKey(slots)}${this.shadowCount ? `#${this.shadowCount}` : ""}${this.lightValues ? "L" : ""}${this.mirroring ? "M" : ""}`;
     let v = this.programs.get(key);
     if (v) return v;
-    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots, this.shadowCount, !!this.lightValues);
+    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots, this.shadowCount, !!this.lightValues, this.mirroring);
     v = { Vs: this.Shader(gl.VERTEX_SHADER, texts.Vs), Fs: this.Shader(gl.FRAGMENT_SHADER, texts.Fs), Program: gl.createProgram(), Decls: texts.Decls };
     if (v.Program && v.Vs && v.Fs) { gl.attachShader(v.Program, v.Vs); gl.attachShader(v.Program, v.Fs); gl.linkProgram(v.Program); }
     this.programs.set(key, v);
@@ -801,7 +804,30 @@ export class Renderer3D {
     this.current = undefined;
     this.Waiting = false;
     this.envOn = !!env;
-    if (env && style.Environment!.Background) this.EnvBackground(style.Environment!.Look, viewProj, style, !!post);
+    // the mirror floor first: the scene mirrored across the floor (its turn flips the triangles' winding), faded, over
+    // nothing; the camera above the floor sees it behind everything that stands on the floor (DrawnUI for Rust)
+    const mirrorVp = style.Mirror ? MirrorViewProj(style.Mirror, viewProj) : undefined;
+    if (mirrorVp) {
+      const main = this.frame;
+      this.frame = { ...main, ViewProj: mirrorVp, Eye: Eye(mirrorVp) };
+      this.mirroring = true;
+      gl.frontFace(gl.CW);
+      for (let pass = 1; pass < 3; pass++) {
+        const blendPass = pass === 2;
+        this.pass = { Outline: false, Blend: blendPass };
+        for (const v of this.programs.values()) if (v.U && v.Program) this.passSet.delete(v);
+        gl.cullFace(gl.BACK);
+        if (blendPass) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
+        for (let o = 0; o < count; o++) this.DrawItem(items[o], false, blendPass);
+      }
+      gl.frontFace(gl.CCW);
+      gl.disable(gl.BLEND);
+      gl.depthMask(true);
+      this.mirroring = false;
+      this.frame = main;
+      this.frameSet.clear(); this.current = undefined;
+    }
+    if (env && style.Environment!.Background) this.EnvBackground(style.Environment!.Look, viewProj, style, !!post, !!mirrorVp);
 
     // the outline first (back faces pushed out), then opaque, then blended, each in tree order
     for (let pass = style.Outline > 0 ? 0 : 1; pass < 3; pass++) {
@@ -910,6 +936,8 @@ export class Renderer3D {
   }
 
   private envOn = false;
+  /** Drawing the mirror floor's pass: programs with the floor's fade, no transmission. */
+  private mirroring = false;
   /** The lights' uniforms this frame; undefined = no app lights (the programs without the library). */
   private lightValues?: Map<string, number[]>;
   /** The panoramas on this context by their id: levels as mipmaps and the rough bands; null = could not be made. */
@@ -1012,7 +1040,7 @@ export class Renderer3D {
   }
 
   /** The panorama behind the scene: a full-screen pass writing no depth, the scene drawn over it. */
-  private EnvBackground(look: [number, number, number, number], viewProj: Mat4, style: RenderStyle, hdr: boolean): void {
+  private EnvBackground(look: [number, number, number, number], viewProj: Mat4, style: RenderStyle, hdr: boolean, underMirror: boolean): void {
     const gl = this.gl;
     this.envBack ??= this.ScreenProgram(EnvBackgroundFs, ["u_env", "u_env_look", "u_inverse", "u_hdr", "u_tone", "u_exposure"], "the environment background");
     const g = this.envBack;
@@ -1029,7 +1057,10 @@ export class Renderer3D {
     gl.uniform1i(g.U.u_hdr, hdr ? 1 : 0);
     gl.uniform1i(g.U.u_tone, style.Tone ?? ToneMapping.None);
     gl.uniform1f(g.U.u_exposure, style.Exposure ?? 1);
+    // under the reflection: only what it leaves uncovered
+    if (underMirror) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE_MINUS_DST_ALPHA, gl.ONE); }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
@@ -1165,6 +1196,7 @@ export class Renderer3D {
       gl.uniform1i(u.EnvOn, this.envOn ? 1 : 0);
       if (this.envOn) { gl.uniform4fv(u.EnvSh, f.Style.Environment!.Data.Sh); gl.uniform4fv(u.EnvLook, f.Style.Environment!.Look); }
       if (v.Size || v.Slotted?.length) this.SlotInputs(v);
+      if (this.mirroring) { const m = f.Style.Mirror!; gl.uniform4fv(u.Mirror, m.Plane); gl.uniform2fv(u.MirrorFade, m.Fade); }
     }
     if (!this.passSet.has(v)) {
       this.passSet.add(v);
@@ -1285,7 +1317,7 @@ export class Renderer3D {
     gl.uniform3f(u.Anisotropy, aniso[0], Math.cos(aniso[1]), Math.sin(aniso[1]));
     const trans = changed?.Transmission ?? maps?.Transmission ?? GLASS_NONE;
     // only blended surfaces are seen through (drawn over what is behind them)
-    const amount = blendPass && !outlinePass ? trans[0] : 0;
+    const amount = blendPass && !outlinePass && !this.mirroring ? trans[0] : 0;
     if (amount > 0) this.CopyBehind();
     gl.uniform3f(u.Transmission, amount, trans[1], trans[2]);
     if (this.stateTexture !== texture) { gl.uniform1i(u.Textured, texture ? 1 : 0); gl.bindTexture(gl.TEXTURE_2D, texture); this.stateTexture = texture; }

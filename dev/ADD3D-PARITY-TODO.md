@@ -20,6 +20,7 @@ DrawnUi.Net-alpha dev/Add3d-features.md, "Model and Scene".
 13. done: Environment (EnvironmentImage.FromHdr: Radiance .hdr read off the frame, levels, diffuse harmonics; blurred levels and rough bands drawn on the GPU with env_prefilter_fs as DrawnUi.Net in the browser; Intensity, Rotation, Background). Not yet: the CPU filter fallback for GPUs without float targets (environment stays off there, logged once).
 14. done: Lights (Light.Directional / Point / Spot / Sky, the shared LIGHTS_SKSL library compiled into the surface program, sky left out under an environment) and shadow maps for the first sun and the first spot. Not yet: UseAppLights (needs canvas-wide lights in core, as DrawnView.SetLights), lights for 2D effects (ShaderLights).
 15. done: LightShafts (Strength, Length, SunSize): Rust's quarter-size shafts pass from the depth, the sun = first Directional light.
+16. done: MirrorFloor (Strength, Fade) on both controls: Rust mirror_of, the mirrored pass first with the fade program variant, the environment background under it.
 
 ## Found on the way (not chased)
 

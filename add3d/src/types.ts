@@ -152,6 +152,14 @@ export interface AmbientOcclusion { Radius?: number; Intensity?: number }
  */
 export interface LightShafts { Strength?: number; Length?: number; SunSize?: number }
 
+/**
+ * A polished floor under the model that mirrors it: the model drawn a second time upside down below the floor (the bottom of
+ * its bounds), fading out with the height above the floor; seen from above the floor only. Strength: how much the floor
+ * mirrors where the model touches it (0.35; 1 = a perfect mirror); Fade: the height where the reflection is gone, a part of
+ * the model's height (0.5). As DrawnUi.Net and DrawnUI for Rust MirrorFloor.
+ */
+export interface MirrorFloor { Strength?: number; Fade?: number }
+
 /** The kinds of Fog. */
 export const enum FogKind { None = 0, Linear = 1, Exp2 = 2 }
 

@@ -132,3 +132,37 @@ export function ShadowsOf(lights: readonly Light3D[] | undefined, ownLight: Vec3
     GroundToWorld: groundToWorld,
   };
 }
+
+/** A mirror floor as a frame draws it: the reflection across the floor in the world, the floor's plane there, the fade (strength, 1 / the height where it is gone). */
+export interface Mirror3D { Matrix: Mat4; Plane: [number, number, number, number]; Fade: [number, number] }
+
+/**
+ * The mirror floor under objects within lo..hi (ground space, z up), `groundToWorld` taking ground space to the world the
+ * camera sees (DrawnUI for Rust mirror_of): flipped along their own up, the floor's plane the ground's, the fade a part of
+ * their height.
+ */
+export function MirrorOf(m: { Strength?: number; Fade?: number }, lo: Vec3, hi: Vec3, groundToWorld: Mat4): Mirror3D {
+  const reflect = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 2 * lo[2], 1]);
+  const c = scale(add(lo, hi), 0.5);
+  const foot = TransformPoint(groundToWorld, [c[0], c[1], lo[2]]);
+  const up = Sub(TransformPoint(groundToWorld, [c[0], c[1], hi[2]]), foot);
+  const x: Vec3 = [groundToWorld[0], groundToWorld[1], groundToWorld[2]], y: Vec3 = [groundToWorld[4], groundToWorld[5], groundToWorld[6]];
+  const cr: Vec3 = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+  let n = Length(cr) > 1e-12 ? Normalize(cr) : Length(up) > 0 ? Normalize(up) : ([0, 0, 1] as Vec3);
+  if (dot(n, up) < 0) n = scale(n, -1);
+  const back = new Float32Array(16);
+  Invert(back, groundToWorld);
+  const matrix = Mul(new Float32Array(16), Mul(new Float32Array(16), groundToWorld, reflect), back);
+  return {
+    Matrix: matrix,
+    Plane: [n[0], n[1], n[2], -dot(n, foot)],
+    Fade: [Math.min(Math.max(m.Strength ?? 0.35, 0), 1), 1 / (Math.max(m.Fade ?? 0.5, 0.01) * Math.max(dot(up, n), 1e-4))],
+  };
+}
+
+/** The mirror pass's camera when the camera is above the floor (below it the floor hides the reflection), none at strength 0. */
+export function MirrorViewProj(m: Mirror3D, viewProj: Mat4): Mat4 | undefined {
+  const e = Eye(viewProj);
+  const above = m.Plane[0] * e[0] + m.Plane[1] * e[1] + m.Plane[2] * e[2] + m.Plane[3] * e[3] > 0;
+  return above && m.Fade[0] > 0 ? Mul(new Float32Array(16), viewProj, m.Matrix) : undefined;
+}
