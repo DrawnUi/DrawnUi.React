@@ -106,7 +106,7 @@ export enum ToneMapping {
  * A glow around the bright parts of the image (three.js UnrealBloomPass). Strength: how much glow is added (1 by default);
  * Radius: how far it spreads, 0 to 1 (0.4); Threshold: linear brightness a part needs to glow (1 = brighter than white).
  */
-export interface Bloom { Strength: number; Radius: number; Threshold: number }
+export interface Bloom { Strength?: number; Radius?: number; Threshold?: number }
 
 /**
  * The kind of shadows a SkiaScene3D with Shadows on draws: Add3dSettings.Shadows for every layer that does not set its

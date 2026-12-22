@@ -271,7 +271,7 @@ export class PostPrograms {
     const gl = this.gl;
     const bloom = bloomAsked ?? { Strength: 0, Radius: 0.4, Threshold: 1 };
     const n = bloomAsked ? p.Down.length : 0;
-    const radius = Math.min(Math.max(bloom.Radius, 0), 1);
+    const radius = Math.min(Math.max(bloom.Radius ?? 0.4, 0), 1);
     const factor = (i: number) => BLOOM_FACTORS[i] + (1.2 - 2 * BLOOM_FACTORS[i]) * radius;
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
     gl.bindVertexArray(this.vao);
@@ -384,7 +384,7 @@ export class PostPrograms {
         into(p.Down[i].Frame, p.Down[i].W, p.Down[i].H);
         bind(0, from.T);
         gl.uniform2f(d.U.u_texel, 1 / from.W, 1 / from.H);
-        gl.uniform1f(d.U.u_threshold, i === 0 ? Math.max(bloom.Threshold, 0) : -1);
+        gl.uniform1f(d.U.u_threshold, i === 0 ? Math.max(bloom.Threshold ?? 1, 0) : -1);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
       const u = this.up!;
@@ -440,7 +440,7 @@ export class PostPrograms {
     // a control too small for the chain shows the scene alone
     bind(1, glow ? p.Up[0].Texture : p.Color);
     gl.uniform1i(L.u_scene, 0); gl.uniform1i(L.u_bloom, 1);
-    gl.uniform1f(L.u_strength, glow ? Math.max(bloom.Strength, 0) : 0);
+    gl.uniform1f(L.u_strength, glow ? Math.max(bloom.Strength ?? 1, 0) : 0);
     gl.uniform1i(L.u_tone, tone);
     gl.uniform1f(L.u_exposure, exposure);
     gl.uniform1i(L.u_blur, blurred ? 1 : 0);
