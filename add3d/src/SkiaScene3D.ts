@@ -5,7 +5,7 @@ import { Player3D } from "./player";
 import { INSTANCE_FLOATS, Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { InstancedMesh3D, type MeshInstance3D } from "./instances";
 import { Finish3D, LOCAL, Scene3D, type MaterialOverride, type MorphWeights } from "./scene";
-import { CameraViewProj, Look, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D } from "./types";
+import { CameraViewProj, Look, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D, ToneMapping, type Bloom, type DepthOfField } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
 import { ColorLinear, ColorSrgb } from "./colors";
@@ -66,6 +66,10 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private playing = true;
   private look = Look.Lit;
   private antialias = false;
+  private tone = ToneMapping.None;
+  private exposure = 1;
+  private bloom?: Bloom;
+  private dof?: DepthOfField;
   private outlineColor = "#000000";
   private gpuReady = false;
   private queued = false;
@@ -95,6 +99,22 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   set Look(value: Look) { this.look = value; this.Redraw(); }
 
   /** Smooth 3D edges (4x multisampling, or the most the GPU offers), off by default. */
+  /** How lit colors become screen colors (three.js toneMapping): None (the default) or AcesFilmic. */
+  get ToneMapping(): ToneMapping { return this.tone; }
+  set ToneMapping(value: ToneMapping) { if (this.tone === value) return; this.tone = value; this.Redraw(); }
+
+  /** Brightness before tone mapping (three.js toneMappingExposure), 1 by default. */
+  get Exposure(): number { return this.exposure; }
+  set Exposure(value: number) { value = Math.max(0, value); if (this.exposure === value) return; this.exposure = value; this.Redraw(); }
+
+  /** A glow around the bright parts (undefined = none): brighter than white parts glow, as fire, lamps or emissive materials. */
+  get Bloom(): Bloom | undefined { return this.bloom; }
+  set Bloom(value: Bloom | undefined) { this.bloom = value ? { Strength: value.Strength ?? 1, Radius: value.Radius ?? 0.4, Threshold: value.Threshold ?? 1 } : undefined; this.Redraw(); }
+
+  /** Depth of field (undefined = all sharp): what is nearer or farther than the focus blurs, as through a lens. */
+  get DepthOfField(): DepthOfField | undefined { return this.dof; }
+  set DepthOfField(value: DepthOfField | undefined) { this.dof = value ? { ...value } : undefined; this.Redraw(); }
+
   get Antialias(): boolean { return this.antialias; }
   set Antialias(value: boolean) { if (this.antialias === value) return; this.antialias = value; this.Redraw(); }
 
@@ -644,7 +664,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials; item.Instances = o.Batch?.Stream; item.Morphs = o.Morphs;
     }
     scale = Math.max(scale, 0.1);
-    return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1 }, this.ViewProjection(w / scale, h / scale), w, h);
+    return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof }, this.ViewProjection(w / scale, h / scale), w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }

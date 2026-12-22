@@ -16,6 +16,6 @@ const id = (name) => name.split("_").map((p) => p[0].toUpperCase() + p.slice(1))
 
 let ts = `// DrawnUI for Rust drawnui-add3d/shaders at ${sha}, composed by dev/sync-add3d-shaders.mjs. Do not edit: change the\n// texts in DrawnUi.Rust and run the script again.\n`;
 ts += `/** The DrawnUI for Rust commit these texts come from. */\nexport const ShaderSource = "${sha}";\n`;
-for (const name of ["main_vs", "main_fs"]) ts += `\nexport const ${id(name)} = ${JSON.stringify(compose(name))};\n`;
+for (const name of ["main_vs", "main_fs", "post_vs", "post_down_fs", "post_up_fs", "post_last_fs", "post_dof_fs"]) ts += `\nexport const ${id(name)} = ${JSON.stringify(compose(name))};\n`;
 writeFileSync(new URL("../add3d/src/shaders.g.ts", import.meta.url), ts);
 console.log(`shaders.g.ts from ${sha}`);

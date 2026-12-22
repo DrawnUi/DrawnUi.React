@@ -93,3 +93,24 @@ export class Texture3D {
   get Width(): number { return this.Pixels.Width; }
   get Height(): number { return this.Pixels.Height; }
 }
+
+/** How lit colors become screen colors (three.js toneMapping), after `Exposure`. */
+export enum ToneMapping {
+  /** As they are, clipped at white (the default). */
+  None = 0,
+  /** The ACES filmic curve: highlights roll off instead of clipping. */
+  AcesFilmic = 1,
+}
+
+/**
+ * A glow around the bright parts of the image (three.js UnrealBloomPass). Strength: how much glow is added (1 by default);
+ * Radius: how far it spreads, 0 to 1 (0.4); Threshold: linear brightness a part needs to glow (1 = brighter than white).
+ */
+export interface Bloom { Strength: number; Radius: number; Threshold: number }
+
+/**
+ * Depth of field: what is nearer or farther than the focus blurs, as through a camera lens. FocusDistance and FocusRange
+ * (the sharp depth around it, 0.36 by default) in scene units; Aperture (0.087) and MaxBlur (0.035) as parts of the
+ * image height.
+ */
+export interface DepthOfField { FocusDistance: number; FocusRange?: number; Aperture?: number; MaxBlur?: number }

@@ -6,7 +6,8 @@ import type { Image, Surface } from "canvaskit-wasm";
 import { Super, type Canvas } from "drawnui-react/core";
 import { Invert, MsaaSamples, Normalize, Transform4, type Mat4, type Vec3 } from "./math";
 import type { Image3D, Material3D, MaterialOverride, MorphWeights, Scene3D } from "./scene";
-import { Look } from "./types";
+import { Look, type Bloom, type DepthOfField, ToneMapping } from "./types";
+import { PostPrograms, type Post3D } from "./post";
 import { GlState } from "./glstate";
 import { MainFs, MainVs } from "./shaders.g";
 
@@ -80,6 +81,11 @@ export interface RenderStyle {
   OutlineColor: [number, number, number, number];
   /** Samples per pixel asked for (smooth edges); 1 or 0 = none. The renderer uses at most what the GPU offers. */
   Samples: number;
+  /** Tone mapping and exposure (three.js toneMapping / toneMappingExposure). */
+  Tone?: ToneMapping;
+  Exposure?: number;
+  Bloom?: Bloom;
+  DepthOfField?: DepthOfField;
 }
 
 /** A control's frame: the texture it draws into with its depth buffer, and the image CanvasKit shows of it. */
@@ -102,6 +108,9 @@ export class RenderTarget {
   BehindFrame: WebGLFramebuffer | null = null;
   BehindWidth = 0;
   BehindHeight = 0;
+  BehindHalf = false;
+  /** With bloom or depth of field: the half-float scene frame and the passes after it. */
+  Post?: Post3D;
 }
 
 /**
@@ -132,7 +141,7 @@ const UNIFORMS = {
   Cut: "u_cut", Eye: "u_eye", Instanced: "u_instanced", MorphData: "u_morph_data", MorphCount: "u_morph_count", MorphWeights: "u_morph_weights[0]",
   Maps: "u_maps", NormalMap: "u_normal_map", NormalScale: "u_normal_scale", MrMap: "u_mr_map", Metal: "u_metal", Clearcoat: "u_clearcoat",
   Anisotropy: "u_anisotropy", Transmission: "u_transmission", TransmitMap: "u_transmit_map", TransmitVp: "u_transmit_vp", Emissive: "u_emissive",
-  EmissiveMap: "u_emissive_map", OcclusionMap: "u_occlusion_map", OcclusionStrength: "u_occlusion_strength", Tone: "u_tone", Exposure: "u_exposure",
+  EmissiveMap: "u_emissive_map", OcclusionMap: "u_occlusion_map", OcclusionStrength: "u_occlusion_strength", Tone: "u_tone", Exposure: "u_exposure", Hdr: "u_hdr", Velocity: "u_velocity",
   Before: "u_before", Field: "u_field_one", Env: "u_env", EnvRough: "u_env_rough", Shadow0: "u_shadow0", Shadow1: "u_shadow1", JointRows: "u_joint_rows",
 } as const;
 type Uniforms = Record<keyof typeof UNIFORMS, WebGLUniformLocation | null>;
@@ -417,6 +426,7 @@ export class Renderer3D {
       target.Behind = target.BehindFrame = null;
       target.BehindWidth = target.BehindHeight = 0;
       target.Width = target.Height = 0;
+      target.Post = undefined;
     }
     const samples = samplesWanted > 1 ? Math.max(1, MsaaSamples(this.maxSamples)) : 1;
     if (target.Width === w && target.Height === h && target.Samples === samples && target.Image) return;
@@ -469,7 +479,9 @@ export class Renderer3D {
       gl.deleteFramebuffer(target.Frame); gl.deleteRenderbuffer(target.Depth);
       if (target.MsaaFrame) { gl.deleteFramebuffer(target.MsaaFrame); gl.deleteRenderbuffer(target.MsaaColor); }
       if (target.Behind) { gl.deleteTexture(target.Behind); gl.deleteFramebuffer(target.BehindFrame); }
+      PostPrograms.Free(gl, target.Post);
     }
+    target.Post = undefined;
     target.Behind = target.BehindFrame = null;
     target.BehindWidth = target.BehindHeight = 0;
     target.Owner = undefined;
@@ -551,8 +563,13 @@ export class Renderer3D {
     this.Begin();
     this.EnsureTarget(target, w, h, style.Samples, surface);
     if (!target.Image) { this.End(surface); return undefined; }
+    // bloom or depth of field: the scene goes into the half-float frame, the last pass into the control's texture
+    const dof = !!style.DepthOfField;
+    this.post ??= new PostPrograms(gl);
+    const post = target.Post = this.post.Ensure(target.Post, !!style.Bloom || dof, dof, w, h, target.Samples);
+    const fb = post ? post.Msaa ?? post.Frame : target.MsaaFrame ?? target.Frame;
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, target.MsaaFrame ?? target.Frame);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.viewport(0, 0, w, h);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.STENCIL_TEST);
@@ -562,6 +579,7 @@ export class Renderer3D {
     gl.clearColor(0, 0, 0, 0);
     gl.clearDepth(1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (post?.Second) gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
     gl.frontFace(gl.CCW);
@@ -581,7 +599,7 @@ export class Renderer3D {
       gl.bindTexture(gl.TEXTURE_2D, this.noShadow);
     }
     gl.activeTexture(gl.TEXTURE0);
-    this.frame = { ViewProj: viewProj, Eye: Eye(viewProj), Style: style, W: w, H: h, Target: target, Copied: false };
+    this.frame = { ViewProj: viewProj, Eye: Eye(viewProj), Style: style, W: w, H: h, Target: target, Copied: false, Fb: fb!, Post: post };
     this.frameSet.clear();
     this.current = undefined;
 
@@ -595,7 +613,14 @@ export class Renderer3D {
       for (let o = 0; o < count; o++) this.DrawItem(items[o], outlinePass, blendPass);
     }
 
-    if (target.MsaaFrame) {
+    if (post) {
+      gl.depthMask(true);
+      this.post.Resolve(post);
+      this.post.Run(post, style.Bloom, dof ? { Lens: style.DepthOfField!, Inverse: this.Inverse(viewProj) } : undefined, style.Tone ?? ToneMapping.None, style.Exposure ?? 1,
+        target.Frame!, !post.Msaa && style.Samples > 1);
+      this.stateTexture = undefined;
+      this.current = undefined;
+    } else if (target.MsaaFrame) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.MsaaFrame);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target.Frame);
       gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -621,7 +646,10 @@ export class Renderer3D {
     return t;
   }
 
-  private frame!: { ViewProj: Mat4; Eye: [number, number, number, number]; Style: RenderStyle; W: number; H: number; Target: RenderTarget; Copied: boolean };
+  private frame!: { ViewProj: Mat4; Eye: [number, number, number, number]; Style: RenderStyle; W: number; H: number; Target: RenderTarget; Copied: boolean; Fb: WebGLFramebuffer; Post?: Post3D };
+  private post?: PostPrograms;
+  private readonly inverse = new Float32Array(16);
+  private Inverse(m: Mat4): Mat4 { Invert(this.inverse, m); return this.inverse; }
   private pass = { Outline: false, Blend: false };
   /** Programs whose frame uniforms (camera, look) and pass uniforms are set. */
   private readonly frameSet = new Set<Program3D>();
@@ -643,11 +671,16 @@ export class Renderer3D {
       gl.uniform4fv(u.OutlineColor, f.Style.OutlineColor);
       gl.uniform1i(u.Instanced, 0);
       gl.uniform1i(u.MorphCount, 0);
+      gl.uniform1i(u.Hdr, f.Post ? 1 : 0);
+      gl.uniform1i(u.Tone, f.Style.Tone ?? ToneMapping.None);
+      gl.uniform1f(u.Exposure, f.Style.Exposure ?? 1);
     }
     if (!this.passSet.has(v)) {
       this.passSet.add(v);
       gl.uniform1i(u.OutlinePass, this.pass.Outline ? 1 : 0);
       gl.uniform1f(u.Outline, this.pass.Outline ? f.Style.Outline : 0);
+      // the depth for the depth of field, written by surfaces that are not blended (DEPTH_OUT)
+      gl.uniform1i(u.Velocity, f.Post?.Second && !this.pass.Blend ? 2 : 0);
     }
     return u;
   }
@@ -661,8 +694,11 @@ export class Renderer3D {
     gl.bindSampler(TRANSMIT_UNIT, null);
     if (!t.Behind) { t.Behind = gl.createTexture(); t.BehindFrame = gl.createFramebuffer(); }
     gl.bindTexture(gl.TEXTURE_2D, t.Behind);
-    if (t.BehindWidth !== f.W || t.BehindHeight !== f.H) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, f.W, f.H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    const half = !!f.Post;
+    if (t.BehindWidth !== f.W || t.BehindHeight !== f.H || t.BehindHalf !== half) {
+      if (half) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, f.W, f.H, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, f.W, f.H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      t.BehindHalf = half;
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -671,7 +707,7 @@ export class Renderer3D {
       gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.Behind, 0);
       t.BehindWidth = f.W; t.BehindHeight = f.H;
     }
-    const frame = t.MsaaFrame ?? t.Frame;
+    const frame = f.Fb;
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, frame);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.BehindFrame);
     gl.blitFramebuffer(0, 0, f.W, f.H, 0, 0, f.W, f.H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
