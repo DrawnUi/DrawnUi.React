@@ -4,7 +4,7 @@ import { ActionOnTickAnimator, SkiaControl, SkiaScroll, Super, VelocityAccumulat
 import { Euler, type Mat4, type Quat, type Vec3 } from "./math";
 import { Player3D } from "./player";
 import { Renderer3D, RenderTarget, type RenderItem } from "./renderer";
-import { LOCAL, Scene3D, type MaterialOverride } from "./scene";
+import { LOCAL, Scene3D, type MaterialOverride, type MorphWeights } from "./scene";
 import { Look, LoadState3D, type ModelHit, type PointOnScreen, type Texture3D } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
@@ -117,15 +117,32 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   Tapped3D?: (sender: SkiaModel3D, hit: ModelHit) => void;
 
   /** A scene from the bytes of a .glb, a model made in code (Model3D), or nothing yet (Source names the file). */
-  constructor(model?: Uint8Array | ArrayBuffer | Model3D) {
+  /** A model: the bytes of a .glb (with `variant`, one of its finishes, KHR_materials_variants), or one made in code. */
+  constructor(model?: Uint8Array | ArrayBuffer | Model3D, variant?: string) {
     super();
-    if (model !== undefined) this.SetModel(model);
+    if (model !== undefined) this.SetModel(model, variant);
   }
 
-  private SetModel(model: Uint8Array | ArrayBuffer | Model3D | undefined): void {
+  /**
+   * A viewer of a .gltf (or .glb) whose external buffers and images come from `resolve` by their exact URI,
+   * synchronously; nothing is fetched. `variant` picks a finish. Each call reads its own copy (its resources may differ).
+   */
+  static FromGltf(bytes: Uint8Array | ArrayBuffer, resolve: (uri: string) => Uint8Array | undefined, variant?: string): SkiaModel3D {
+    const control = new SkiaModel3D();
+    let scene: Scene3D | undefined;
+    try { scene = Scene3D.Load(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), resolve, variant); }
+    catch (e) { control.Error = e instanceof Error ? e.message : String(e); console.warn(`[SkiaModel3D] ${control.Error}`); }
+    control.Attach(scene);
+    return control;
+  }
+
+  /** The finishes (KHR_materials_variants) a file offers, in the author's order. */
+  static VariantNames(glb: Uint8Array | ArrayBuffer): string[] { return Scene3D.VariantNames(glb); }
+
+  private SetModel(model: Uint8Array | ArrayBuffer | Model3D | undefined, variant?: string): void {
     if (model === undefined) { this.Attach(undefined); return; }
     let scene: Scene3D | undefined, error: string | undefined;
-    if (model instanceof Uint8Array || model instanceof ArrayBuffer) ({ Scene: scene, Error: error } = Scene3D.Shared(model));
+    if (model instanceof Uint8Array || model instanceof ArrayBuffer) ({ Scene: scene, Error: error } = variant === undefined ? Scene3D.Shared(model) : Scene3D.SharedVariant(model, variant));
     else scene = model.ToScene();
     this.Error = error;
     if (error) console.warn(`[SkiaModel3D] ${error}`);
@@ -323,6 +340,17 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   PlayOnce(name: string): boolean { return this.WithAnimation(name, 1); }
   /** Plays the animation once and stays on its last frame; nothing goes back. False when there is none such. */
   Hold(name: string): boolean { return this.WithAnimation(name, 2); }
+  /**
+   * Shows an animation at `seconds` (clamped to its length) and stops there: no fade (scrubbing a timeline, a pose for a
+   * still, shape keys at one moment). False when there is no such animation or the time is not finite.
+   */
+  PoseAt(name: string, seconds: number): boolean {
+    const scene = this.scene, i = scene?.AnimationNamed(name) ?? -1;
+    if (!scene || i < 0 || !Number.isFinite(seconds)) return false;
+    this.player.PoseAt(i, Math.min(Math.max(seconds, 0), scene.Animations[i].Duration));
+    this.Changed();
+    return true;
+  }
   /** Loops another animation together with the main one (another object of the scene). False when none such. */
   PlayLayer(name: string): boolean { return this.WithAnimation(name, 3); }
   /** Stops an animation started with PlayLayer. */
@@ -393,7 +421,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     const lo = scene.BoundsMin, hi = scene.BoundsMax;
     const near = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 0.005;
     const distance = Math.hypot(point[0] - from[0], point[1] - from[1], point[2] - from[2]);
-    const occluded = scene.RayBlocked(this.pose, this.hidden, this.materials, from, dir, distance - near);
+    const occluded = scene.RayBlocked(this.pose, this.hidden, this.materials, from, dir, distance - near, this.morphs);
     return { X: fx * w, Y: fy * h, Occluded: occluded };
   }
 
@@ -555,6 +583,9 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   }
 
   /** Every node's world matrix for this frame: the animations', then what code set. */
+  /** Morph weights of this frame (shape keys), by node; undefined when nothing is morphed. */
+  private morphs?: MorphWeights;
+
   private ComputePose(): void {
     const scene = this.scene!;
     this.player.Locals(scene, this.locals);
@@ -565,6 +596,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
       if (o.S) this.locals.set(o.S, at + 7);
     }
     scene.World(this.locals, this.pose, IDENTITY);
+    this.morphs = this.player.Morphs(scene);
     if (this.hiddenDirty) {
       for (let i = 0; i < this.nodes.length; i++) this.ownHidden[i] = !!this.nodes[i].Hidden;
       scene.Hidden(this.ownHidden, this.hidden);
@@ -656,7 +688,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     if (w <= 0 || h <= 0) return undefined;
     this.ComputePose();
     const { From: from, Dir: dir } = Scene3D.Ray(this.Camera(w, h), x / w, y / h);
-    const hit = scene.RayHit(this.pose, this.hidden, this.materials, from, dir);
+    const hit = scene.RayHit(this.pose, this.hidden, this.materials, from, dir, this.morphs);
     if (!hit) return undefined;
     return { Node: scene.Nodes[hit.Node].Name, Material: scene.MaterialOf(hit.Node, hit.Primitive), Point: [from[0] + dir[0] * hit.Distance, from[1] + dir[1] * hit.Distance, from[2] + dir[2] * hit.Distance] };
   }
@@ -798,7 +830,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     this.stale = false;
     this.gpuReady = true;
     this.ComputePose();
-    this.items[0] = { Scene: this.scene!, Pose: this.pose, Hidden: this.hidden, Materials: this.materials };
+    this.items[0] = { Scene: this.scene!, Pose: this.pose, Hidden: this.hidden, Materials: this.materials, Morphs: this.morphs };
     return renderer.Draw(this.target, this.items, 1, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1 }, this.Camera(w, h), w, h);
   }
 

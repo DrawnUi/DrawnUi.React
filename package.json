@@ -198,6 +198,7 @@
     "check:add3d-extrude": "node dev/check.mjs dev/check-add3d-extrude.ts",
     "check:add3d-layers": "node dev/check.mjs dev/check-add3d-layers.ts",
     "check:add3d-spatial": "node dev/check.mjs dev/check-add3d-spatial.ts",
+    "check:add3d-gltf": "node dev/check.mjs dev/check-add3d-gltf.ts",
     "check:bucketed-cache": "node dev/check.mjs dev/check-bucketed-cache.ts",
     "check:shell-hover": "node dev/check.mjs dev/check-shell-hover.ts",
     "check:shell-custom-bars": "node dev/check.mjs dev/check-shell-custom-bars.ts",

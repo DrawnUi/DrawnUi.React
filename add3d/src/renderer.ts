@@ -5,7 +5,7 @@
 import type { Image, Surface } from "canvaskit-wasm";
 import { Super, type Canvas } from "drawnui-react/core";
 import { Invert, MsaaSamples, Normalize, Transform4, type Mat4, type Vec3 } from "./math";
-import type { Image3D, MaterialOverride, Scene3D } from "./scene";
+import type { Image3D, MaterialOverride, MorphWeights, Scene3D } from "./scene";
 import { Look } from "./types";
 import { GlState } from "./glstate";
 
@@ -41,6 +41,11 @@ layout(location=10) in float a_foot;
 uniform bool u_instanced;
 // a field batch's horizontal pan: offset, wrap left, wrap width (0 = no wrap)
 uniform vec3 u_pan;
+// morph targets (DrawnUi.Rust main_vs.glsl DUI_MORPH): vertex-major RGB deltas, position, normal and tangent per target
+uniform highp sampler2D u_morph_data;
+uniform highp int u_morph_count;
+uniform highp float u_morph_weights[8];
+vec3 dui_delta(int i) { return texelFetch(u_morph_data, ivec2(i % 2048, i / 2048), 0).xyz; }
 uniform mat4 u_model;
 uniform mat4 u_view_proj;
 uniform mat4 u_joints[DUI_MAX_JOINTS];
@@ -52,6 +57,17 @@ out vec2 v_uv;
 out vec3 v_wpos;
 out vec4 v_icolor;
 void main() {
+    vec3 dui_p = a_pos;
+    vec3 dui_n = a_nrm;
+    vec3 dui_o = a_outline_nrm;
+    for (int j = 0; j < u_morph_count; ++j) {
+        int idx = 3 * (gl_VertexID * u_morph_count + j);
+        float weight = u_morph_weights[j];
+        dui_p += weight * dui_delta(idx);
+        vec3 normalDelta = weight * dui_delta(idx + 1);
+        dui_n += normalDelta;
+        dui_o += normalDelta;
+    }
     mat4 skin = mat4(1.0);
     if (u_skinned) {
         skin = a_weights.x * u_joints[int(a_joints.x)] + a_weights.y * u_joints[int(a_joints.y)]
@@ -66,15 +82,15 @@ void main() {
         m[3].x += x - a_foot;
         v_icolor = a_icolor;
     }
-    v_nrm = mat3(m) * a_nrm;
+    v_nrm = mat3(m) * dui_n;
     v_uv = a_uv;
-    vec4 world = m * vec4(a_pos, 1.0);
+    vec4 world = m * vec4(dui_p, 1.0);
     v_wpos = world.xyz;
     gl_Position = u_view_proj * world;
     if (u_outline > 0.0) {
         // The outline pass: the back faces pushed out along their smoothed normals (one per
         // position, so hard edges do not split), a fixed number of pixels on screen.
-        vec4 n = u_view_proj * vec4(mat3(m) * a_outline_nrm, 0.0);
+        vec4 n = u_view_proj * vec4(mat3(m) * dui_o, 0.0);
         vec2 dir = normalize(n.xy + vec2(1e-6));
         gl_Position.xy += dir * u_outline * 2.0 / u_viewport * gl_Position.w;
         // A little behind: where it meets a surface at the same depth, the surface wins.
@@ -134,7 +150,7 @@ void main() {
 const LIGHT: Vec3 = Normalize([0.4, 0.8, 0.6]);
 
 /** One object to draw: its scene, every node's world matrix (16 floats each, the object's place included), the nodes hidden and the materials changed. */
-export interface RenderItem { Scene: Scene3D; Pose: Float32Array; Hidden: ArrayLike<boolean>; Materials: ArrayLike<MaterialOverride | undefined>; Instances?: InstanceStream3D }
+export interface RenderItem { Scene: Scene3D; Pose: Float32Array; Hidden: ArrayLike<boolean>; Materials: ArrayLike<MaterialOverride | undefined>; Instances?: InstanceStream3D; Morphs?: MorphWeights }
 
 /**
  * The copies of an instanced batch for the GPU: INSTANCE_FLOATS per copy (its matrix's 3 rows, its linear color, alpha
@@ -185,12 +201,15 @@ export function Eye(viewProj: Mat4): [number, number, number, number] {
   return t[0] === 0 && t[1] === 0 && t[2] === 0 ? [0, 0, 1, 0] : [t[0], t[1], t[2], 0];
 }
 
-interface GpuModel { Vaos: WebGLVertexArrayObject[][]; Counts: number[][]; Textures: WebGLTexture[]; Buffers: (WebGLBuffer | null)[][][] }
+interface GpuModel { Vaos: WebGLVertexArrayObject[][]; Counts: number[][]; Textures: WebGLTexture[]; Buffers: (WebGLBuffer | null)[][][]; Morphs: Map<string, WebGLTexture> }
+
+/** The texture unit morph deltas are read from (the material's image is on 0). */
+const MORPH_UNIT = 1;
 
 /** A batch's own vertex array: its model's buffers plus its copies' buffer. */
 interface GpuInstances { Vao: WebGLVertexArrayObject; Buffer: WebGLBuffer; Revision: number; Size: number }
 
-type Uniforms = Record<"Model" | "ViewProj" | "Joints" | "Skinned" | "Color" | "Textured" | "Texture" | "Light" | "Look" | "Outline" | "Viewport" | "OutlinePass" | "OutlineColor" | "Roughness" | "Eye" | "Unlit" | "Instanced" | "Pan", WebGLUniformLocation | null>;
+type Uniforms = Record<"Model" | "ViewProj" | "Joints" | "Skinned" | "Color" | "Textured" | "Texture" | "Light" | "Look" | "Outline" | "Viewport" | "OutlinePass" | "OutlineColor" | "Roughness" | "Eye" | "Unlit" | "Instanced" | "Pan" | "MorphData" | "MorphCount" | "MorphWeights", WebGLUniformLocation | null>;
 
 export class Renderer3D {
   private static readonly renderers = new WeakMap<Canvas, Renderer3D>();
@@ -291,6 +310,7 @@ export class Renderer3D {
       Textured: at("u_textured"), Texture: at("u_texture"), Light: at("u_light"), Look: at("u_look"), Outline: at("u_outline"),
       Viewport: at("u_viewport"), OutlinePass: at("u_outline_pass"), OutlineColor: at("u_outline_color"), Roughness: at("u_roughness"), Eye: at("u_eye"),
       Unlit: at("u_unlit"), Instanced: at("u_instanced"), Pan: at("u_pan"),
+      MorphData: at("u_morph_data"), MorphCount: at("u_morph_count"), MorphWeights: at("u_morph_weights[0]"),
     };
   }
 
@@ -384,7 +404,19 @@ export class Renderer3D {
     let model = this.models.get(scene);
     if (model) return model;
     const gl = this.gl;
-    model = { Textures: scene.Images.map((i) => this.Texture(i)), Vaos: [], Counts: [], Buffers: [] };
+    model = { Textures: scene.Images.map((i) => this.Texture(i)), Vaos: [], Counts: [], Buffers: [], Morphs: new Map() };
+    for (const [key, data] of scene.MorphSurfaces) {
+      // rows of 2048 texels, as the shader reads them; the last row padded
+      const texels = data.length / 4, width = Math.min(texels, 2048), height = Math.ceil(texels / width);
+      let padded = data;
+      if (texels !== width * height) { padded = new Float32Array(width * height * 4); padded.set(data); }
+      const t = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, height, 0, gl.RGBA, gl.FLOAT, padded);
+      model.Morphs.set(key, t);
+    }
     for (const primitives of scene.Meshes) {
       const vaos: WebGLVertexArrayObject[] = [], counts: number[] = [], buffers: (WebGLBuffer | null)[][] = [];
       for (const p of primitives) {
@@ -585,6 +617,8 @@ export class Renderer3D {
     gl.vertexAttrib4f(4, 1, 0, 0, 0);
     this.stateCull = 0; this.stateTexture = undefined; this.stateSkinned = 0;
     gl.uniform1i(u.Instanced, 0);
+    gl.uniform1i(u.MorphData, MORPH_UNIT);
+    gl.uniform1i(u.MorphCount, 0);
 
     // the outline first (back faces pushed out), then opaque, then blended, each in tree order
     for (let pass = style.Outline > 0 ? 0 : 1; pass < 3; pass++) {
@@ -645,8 +679,19 @@ export class Renderer3D {
         if (this.stateTexture !== texture) { gl.uniform1i(u.Textured, texture ? 1 : 0); gl.bindTexture(gl.TEXTURE_2D, texture); this.stateTexture = texture; }
         const skin = skinned && p.Skinned ? 1 : 2;
         if (this.stateSkinned !== skin) { gl.uniform1i(u.Skinned, skin === 1 ? 1 : 0); this.stateSkinned = skin; }
+        const morph = item.Morphs?.get(i), morphTexture = morph ? gpu.Morphs.get(`${node.Mesh}:${k}`) : undefined;
+        if (morph && morphTexture) {
+          gl.activeTexture(gl.TEXTURE0 + MORPH_UNIT);
+          // a sampler Skia left on the unit would make the float texture incomplete (CanvasKit resets its bindings after)
+          gl.bindSampler(MORPH_UNIT, null);
+          gl.bindTexture(gl.TEXTURE_2D, morphTexture);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.uniform1i(u.MorphCount, morph.length);
+          gl.uniform1fv(u.MorphWeights, morph);
+        }
         gl.bindVertexArray(vaos[k]);
         gl.drawElements(gl.TRIANGLES, counts[k], gl.UNSIGNED_INT, 0);
+        if (morph && morphTexture) gl.uniform1i(u.MorphCount, 0);
       }
     }
   }

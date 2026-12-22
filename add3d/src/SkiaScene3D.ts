@@ -4,7 +4,7 @@ import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, type Mat4,
 import { Player3D } from "./player";
 import { INSTANCE_FLOATS, Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { InstancedMesh3D, type MeshInstance3D } from "./instances";
-import { LOCAL, Scene3D, type MaterialOverride } from "./scene";
+import { LOCAL, Scene3D, type MaterialOverride, type MorphWeights } from "./scene";
 import { CameraViewProj, Look, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
@@ -27,6 +27,8 @@ interface Object3D {
   Spatial?: Spatial3D;
   /** Nodes posed over the animation (SetNodePose): translation and / or rotation. */
   Offsets?: { Node: number; T?: Vec3; R?: Quat }[];
+  /** Morph weights of this frame (shape keys), by node. */
+  Morphs?: MorphWeights;
   /** Copies drawn in one call (AddInstances); such an object is moved through its batch only. */
   Batch?: InstancedMesh3D;
 }
@@ -131,10 +133,25 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
    * A model objects can be made of, by name: the bytes of a .glb, or a model made in code (Model3D). The same byte array
    * used by other layers or SkiaModel3D controls is read once. A name given again replaces the model.
    */
-  Model(name: string, model: Uint8Array | ArrayBuffer | Model3D): SkiaScene3D {
+  Model(name: string, model: Uint8Array | ArrayBuffer | Model3D, variant?: string): SkiaScene3D {
     let scene: Scene3D | undefined, error: string | undefined;
-    if (model instanceof Uint8Array || model instanceof ArrayBuffer) ({ Scene: scene, Error: error } = Scene3D.Shared(model));
+    if (model instanceof Uint8Array || model instanceof ArrayBuffer) ({ Scene: scene, Error: error } = variant === undefined ? Scene3D.Shared(model) : Scene3D.SharedVariant(model, variant));
     else scene = model?.ToScene();
+    return this.AddModel(name, scene, error);
+  }
+
+  /**
+   * A model from a .gltf (or .glb) whose external buffers and images come from `resolve` by their exact URI,
+   * synchronously; `variant` picks a finish (KHR_materials_variants).
+   */
+  ModelFromGltf(name: string, bytes: Uint8Array | ArrayBuffer, resolve: (uri: string) => Uint8Array | undefined, variant?: string): SkiaScene3D {
+    let scene: Scene3D | undefined, error: string | undefined;
+    try { scene = Scene3D.Load(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), resolve, variant); }
+    catch (e) { error = e instanceof Error ? e.message : String(e); }
+    return this.AddModel(name, scene, error);
+  }
+
+  private AddModel(name: string, scene: Scene3D | undefined, error: string | undefined): SkiaScene3D {
     if (!scene) {
       this.errors.push({ Model: name, Error: error ?? "no model" });
       console.warn(`[SkiaScene3D] model ${name}: ${error ?? "no model"}`);
@@ -247,6 +264,19 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     if (!o || i < 0) return false;
     (o.Materials[i] ??= {}).Image = image?.Pixels;
     this.Redraw();
+    return true;
+  }
+
+  /**
+   * Shows an object's animation at `seconds` (clamped to its length) and stops it there, no fade. False for an unknown
+   * object or animation, or a time that is not finite.
+   */
+  PoseAt(name: string, animation: string, seconds: number): boolean {
+    const o = this.byName.get(name);
+    const a = o?.Model.Scene.AnimationNamed(animation) ?? -1;
+    if (!o || a < 0 || !Number.isFinite(seconds)) return false;
+    o.Player.PoseAt(a, Math.min(Math.max(seconds, 0), o.Model.Scene.Animations[a].Duration));
+    this.Changed();
     return true;
   }
 
@@ -520,6 +550,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     o.Player.Locals(scene, this.locals);
     SkiaScene3D.ApplyOffsets(o, this.locals);
     scene.World(this.locals, o.Pose, this.Placement(o, placement));
+    o.Morphs = o.Player.Morphs(scene);
   }
 
   /** A straight-on view of the layer in points, deep enough for any object. */
@@ -545,7 +576,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       if (o.Batch || !this.Shown(o)) continue;
       this.Pose(o);
       const scene = o.Model.Scene;
-      const hit = scene.RayHit(o.Pose, o.Hidden, o.Materials, from, dir);
+      const hit = scene.RayHit(o.Pose, o.Hidden, o.Materials, from, dir, o.Morphs);
       if (hit && hit.Distance < bestDistance) {
         bestDistance = hit.Distance;
         best = { Object: o.Name, Node: scene.Nodes[hit.Node].Name, Material: scene.MaterialOf(hit.Node, hit.Primitive) };
@@ -586,7 +617,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       if (!this.Shown(o)) continue;
       if (o.Batch) this.PrepareInstances(o); else this.Pose(o);
       const item = (this.items[count++] ??= { Scene: o.Model.Scene, Pose: o.Pose, Hidden: o.Hidden, Materials: o.Materials });
-      item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials; item.Instances = o.Batch?.Stream;
+      item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials; item.Instances = o.Batch?.Stream; item.Morphs = o.Morphs;
     }
     scale = Math.max(scale, 0.1);
     return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1 }, this.ViewProjection(w / scale, h / scale), w, h);

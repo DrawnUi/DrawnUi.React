@@ -1,7 +1,7 @@
 // Plays a scene's animations: one main animation (looped, once and back, or held on its last frame), a cross-fade from
 // the one before, and animations layered on top for other objects. Port of DrawnUi.Add3d Player3D.
 import { QuatMul, QuatNormalize, QuatSlerp, SlerpInto } from "./math";
-import { LOCAL, type Scene3D, type Track } from "./scene";
+import { LOCAL, type MorphWeights, type Scene3D, type Track } from "./scene";
 
 /** How a layer mixes into what plays below it (DrawnUi.Rust player.rs Mix, .NET Player3D LayerMix). */
 export interface LayerMix {
@@ -62,6 +62,50 @@ export class Player3D {
 
   /** Plays `animation` once and stays on its last frame. */
   Hold(animation: number): void { this.backTo = -1; this.Start(animation, false); }
+
+  /** Shows `animation` at `seconds` and stops there: no fade, no loop (scrubbing, a pose for a still). */
+  PoseAt(animation: number, seconds: number): void {
+    this.Main = { Animation: animation, Time: Math.max(seconds, 0), Looped: false };
+    this.fading.Animation = -1;
+    this.backTo = -1;
+    this.Playing = false;
+  }
+
+  /**
+   * The morph weights of this frame, as changes from each node's rest weights (DrawnUi.Rust player.rs morphs): the main
+   * animation, cross-faded from the one before, then the layers by their mix. Nodes with nothing to change are left out.
+   */
+  Morphs(scene: Scene3D): MorphWeights | undefined {
+    if (scene.MorphRest.size === 0) return undefined;
+    let state: MorphWeights = new Map();
+    if (this.Main.Animation >= 0) {
+      state = scene.MorphOffsets(this.Main);
+      if (this.fading.Animation >= 0) {
+        const f = Math.min(Math.max(this.fadeElapsed / this.Fade, 0), 1);
+        for (const ws of state.values()) for (let i = 0; i < ws.length; i++) ws[i] *= f;
+        for (const [node, old] of scene.MorphOffsets(this.fading)) {
+          let v = state.get(node);
+          if (!v) state.set(node, (v = new Float32Array(old.length)));
+          for (let i = 0; i < v.length; i++) v[i] += old[i] * (1 - f);
+        }
+      }
+    }
+    for (const layer of this.layers) {
+      const mix = this.mixes.get(layer.Animation);
+      const f = mix ? Math.min(Math.max(mix.Weight, 0), 1) : 1;
+      const first = mix?.Additive ? scene.MorphOffsets({ ...layer, Time: 0 }) : undefined;
+      for (const [node, ws] of scene.MorphOffsets(layer)) {
+        if (mix?.Mask && !mix.Mask[node]) continue;
+        let v = state.get(node);
+        if (!v) state.set(node, (v = new Float32Array(ws.length)));
+        const a = first?.get(node);
+        for (let i = 0; i < v.length; i++) v[i] += f * (ws[i] - (a ? a[i] : v[i]));
+      }
+    }
+    // zero changes dropped only now: an additive layer can take its first key away from a sample equal to rest
+    for (const [node, ws] of state) if (ws.every((w) => w === 0)) state.delete(node);
+    return state.size ? state : undefined;
+  }
 
   /** Loops another animation together with the main one. */
   AddLayer(animation: number): void {

@@ -42,8 +42,11 @@ export interface Material3D {
 /** Unpremultiplied RGBA pixels. */
 export interface Image3D { Rgba: Uint8Array; Width: number; Height: number }
 export interface Skin3D { Joints: number[]; /** 16 floats per joint */ InverseBind: Float32Array }
-export const enum ChannelPath { Translation, Rotation, Scale }
-export interface Channel3D { Node: number; Path: ChannelPath; Step: boolean; Times: Float32Array; /** 3 or 4 floats per key */ Values: Float32Array }
+export const enum ChannelPath { Translation, Rotation, Scale, Weights }
+export interface Channel3D { Node: number; Path: ChannelPath; Step: boolean; Times: Float32Array; /** 3 or 4 floats per key, a weight per morph target for Weights */ Values: Float32Array }
+
+/** Morph weights of the nodes that have them this frame: changes from their rest weights, by node index. */
+export type MorphWeights = Map<number, Float32Array>;
 export interface Animation3D { Name: string; Duration: number; Channels: Channel3D[] }
 
 /** An animation playing: its index and seconds into it. */
@@ -81,6 +84,29 @@ export class Scene3D {
   PlayMin: Vec3 = [-1, -1, -1];
   PlayMax: Vec3 = [1, 1, 1];
   private animationBounds: ([Vec3, Vec3] | undefined)[] = [];
+  /**
+   * Animated morph targets (DrawnUi.Rust morph.rs Clips): each animated node's rest weights, and per primitive ("mesh:primitive")
+   * its deltas as GPU texels, vertex-major: position, normal and tangent (RGBA, tangent left 0) of each target.
+   */
+  MorphRest = new Map<number, Float32Array>();
+  MorphSurfaces = new Map<string, Float32Array>();
+
+  /** The morph weights an animation puts on its nodes at its track's time, minus their rest weights. */
+  MorphOffsets(track: Track, into: MorphWeights = new Map()): MorphWeights {
+    if (this.MorphRest.size === 0 || track.Animation < 0 || track.Animation >= this.Animations.length) return into;
+    const a = this.Animations[track.Animation];
+    const t = a.Duration <= 0 ? 0 : track.Looped ? ((track.Time % a.Duration) + a.Duration) % a.Duration : Math.min(Math.max(track.Time, 0), a.Duration);
+    for (const c of a.Channels) {
+      if (c.Path !== ChannelPath.Weights) continue;
+      const rest = this.MorphRest.get(c.Node);
+      if (!rest) continue;
+      const w = new Float32Array(rest.length);
+      Sample(c, t, rest.length, w, 0);
+      for (let i = 0; i < w.length; i++) w[i] -= rest[i];
+      into.set(c.Node, w);
+    }
+    return into;
+  }
   private cappedSkins?: Set<number>;
 
   /**
@@ -117,8 +143,30 @@ export class Scene3D {
     }
   }
 
-  /** Reads a .glb (or a .gltf with its buffers embedded as data: URIs). */
-  static Load(bytes: Uint8Array): Scene3D {
+  /** A named finish (KHR_materials_variants) of these bytes, read once per bytes and finish while the bytes live. */
+  static SharedVariant(bytes: Uint8Array | ArrayBuffer, variant: string): { Scene?: Scene3D; Error?: string } {
+    const key = bytes instanceof Uint8Array ? bytes.buffer : bytes;
+    let byName = Scene3D.variants.get(key);
+    const known = byName?.get(variant);
+    if (known) return { Scene: known };
+    try {
+      const scene = Scene3D.Load(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), undefined, variant);
+      if (!byName) Scene3D.variants.set(key, (byName = new Map()));
+      byName.set(variant, scene);
+      return { Scene: scene };
+    } catch (e) {
+      return { Error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  private static readonly variants = new WeakMap<object, Map<string, Scene3D>>();
+
+  /** The finishes (KHR_materials_variants) a file offers, in the author's order; reads no images or external files. */
+  static VariantNames(bytes: Uint8Array | ArrayBuffer): string[] {
+    return VariantList(Scene3D.Json(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).Root);
+  }
+
+  /** The JSON of a .glb or .gltf, and the .glb's binary chunk. */
+  private static Json(bytes: Uint8Array): { Root: any; Bin?: Uint8Array } {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let json: string | undefined, bin: Uint8Array | undefined;
     if (bytes.length >= 20 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46) {
@@ -136,7 +184,16 @@ export class Scene3D {
       json = new TextDecoder().decode(bytes);
       if (!json.trimStart().startsWith("{")) throw new Error("not a glTF or GLB file");
     }
-    return new GltfReader(JSON.parse(json), bin).Read();
+    return { Root: JSON.parse(json), Bin: bin };
+  }
+
+  /**
+   * Reads a .glb or a .gltf. External buffers and images come from `resolve` by their exact URI, synchronously (data:
+   * URIs and the .glb's chunk need none); nothing is fetched. `variant` picks a finish (KHR_materials_variants).
+   */
+  static Load(bytes: Uint8Array, resolve?: (uri: string) => Uint8Array | undefined, variant?: string): Scene3D {
+    const { Root: root, Bin: bin } = Scene3D.Json(bytes);
+    return new GltfReader(root, bin, resolve, variant).Read();
   }
 
   /** A scene from parts made in code (Model3D): no skins, no animations, no images. */
@@ -189,10 +246,10 @@ export class Scene3D {
       const at = c.Node * LOCAL;
       if (c.Path === ChannelPath.Translation) Sample(c, t, 3, local, at);
       else if (c.Path === ChannelPath.Rotation) {
-        Sample(c, t, 4, local, at + 3);
+        Sample(c, t, 4, local, at + 3, true);
         const l = Math.hypot(local[at + 3], local[at + 4], local[at + 5], local[at + 6]) || 1;
         local[at + 3] /= l; local[at + 4] /= l; local[at + 5] /= l; local[at + 6] /= l;
-      } else Sample(c, t, 3, local, at + 7);
+      } else if (c.Path === ChannelPath.Scale) Sample(c, t, 3, local, at + 7);
     }
   }
 
@@ -226,9 +283,22 @@ export class Scene3D {
   }
 
   /** A primitive's vertices in the scene as posed (3 floats each into `result`): skinned by its joints, else moved by its node. */
-  PosedPositions(node: number, primitive: Primitive3D, pose: Float32Array, result: Float32Array): void {
+  PosedPositions(node: number, primitive: Primitive3D, pose: Float32Array, result: Float32Array, morph?: Float32Array, surface?: Float32Array): void {
     const skin = this.Nodes[node].Skin;
-    const p = primitive.Positions, count = primitive.VertexCount;
+    let p = primitive.Positions;
+    const count = primitive.VertexCount;
+    if (morph && surface) {
+      // the same samples as the GPU's (DrawnUi.Rust: CPU hit tests use identical deltas)
+      if (morphScratch.length < p.length) morphScratch = new Float32Array(p.length);
+      const out = morphScratch, k = morph.length;
+      out.set(p.subarray(0, count * 3));
+      for (let v = 0; v < count; v++) for (let j = 0; j < k; j++) {
+        const w = morph[j], at = ((v * k + j) * 3) * 4;
+        if (w === 0) continue;
+        out[v * 3] += w * surface[at]; out[v * 3 + 1] += w * surface[at + 1]; out[v * 3 + 2] += w * surface[at + 2];
+      }
+      p = out;
+    }
     if (!(skin >= 0 && skin < this.Skins.length && primitive.Skinned)) {
       const m = pose.subarray(node * 16, node * 16 + 16);
       for (let v = 0; v < count; v++) {
@@ -258,16 +328,16 @@ export class Scene3D {
   }
 
   /** The nearest surface a ray meets: node, primitive, distance; undefined when none. Hidden nodes and materials are passed through. */
-  RayHit(pose: Float32Array, hidden: ArrayLike<boolean>, materials: ArrayLike<MaterialOverride | undefined>, from: Vec3, dir: Vec3): { Node: number; Primitive: number; Distance: number } | undefined {
-    return this.Ray(pose, hidden, materials, from, dir, Number.MAX_VALUE, false);
+  RayHit(pose: Float32Array, hidden: ArrayLike<boolean>, materials: ArrayLike<MaterialOverride | undefined>, from: Vec3, dir: Vec3, morphs?: MorphWeights): { Node: number; Primitive: number; Distance: number } | undefined {
+    return this.Ray(pose, hidden, materials, from, dir, Number.MAX_VALUE, false, morphs);
   }
 
   /** Whether any surface lies on the ray closer than `limit` (in units of `dir`). Hidden nodes and materials are passed through. */
-  RayBlocked(pose: Float32Array, hidden: ArrayLike<boolean>, materials: ArrayLike<MaterialOverride | undefined>, from: Vec3, dir: Vec3, limit: number): boolean {
-    return !!this.Ray(pose, hidden, materials, from, dir, limit, true);
+  RayBlocked(pose: Float32Array, hidden: ArrayLike<boolean>, materials: ArrayLike<MaterialOverride | undefined>, from: Vec3, dir: Vec3, limit: number, morphs?: MorphWeights): boolean {
+    return !!this.Ray(pose, hidden, materials, from, dir, limit, true, morphs);
   }
 
-  private Ray(pose: Float32Array, hidden: ArrayLike<boolean>, materials: ArrayLike<MaterialOverride | undefined>, from: Vec3, dir: Vec3, limit: number, anyHit: boolean) {
+  private Ray(pose: Float32Array, hidden: ArrayLike<boolean>, materials: ArrayLike<MaterialOverride | undefined>, from: Vec3, dir: Vec3, limit: number, anyHit: boolean, morphs?: MorphWeights) {
     let hitNode = -1, hitPrimitive = -1;
     const best = { Distance: limit };
     for (let i = 0; i < this.Nodes.length; i++) {
@@ -278,7 +348,8 @@ export class Scene3D {
       for (let p = 0; p < primitives.length; p++) {
         const primitive = primitives[p];
         if (primitive.Material >= 0 && materials[primitive.Material]?.Hidden) continue;
-        if (!(skin >= 0 && skin < this.Skins.length && primitive.Skinned)) {
+        const morph = morphs?.get(i), surface = morph ? this.MorphSurfaces.get(`${mesh}:${p}`) : undefined;
+        if (!(skin >= 0 && skin < this.Skins.length && primitive.Skinned) && !surface) {
           // A rigid part: the ray goes into the part's own space and through its box tree. A point along a ray keeps its
           // parameter through an affine map, so distances compare.
           if (!Invert(scratchMat, pose.subarray(i * 16, i * 16 + 16))) continue;
@@ -289,9 +360,9 @@ export class Scene3D {
           }
           continue;
         }
-        // A skinned part: its vertices where the pose puts them, tested one by one.
+        // A skinned or morphed part: its vertices where the pose puts them, tested one by one.
         if (rayScratch.length < primitive.Positions.length) rayScratch = new Float32Array(primitive.Positions.length);
-        this.PosedPositions(i, primitive, pose, rayScratch);
+        this.PosedPositions(i, primitive, pose, rayScratch, morph, surface);
         const idx = primitive.Indices, n = primitive.VertexCount;
         for (let k = 0; k + 2 < idx.length; k += 3) {
           const a = idx[k], b = idx[k + 1], c = idx[k + 2];
@@ -494,6 +565,7 @@ function LocalMatrix(out: Mat4, l: Float32Array, at: number): void {
 const mulQ = (a: Quat, b: Quat): Quat => { const [ax, ay, az, aw] = a, [bx, by, bz, bw] = b; return [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz]; };
 const scratchMat = new Float32Array(16), scratchView = new Float32Array(16), scratchProj = new Float32Array(16);
 let rayScratch = new Float32Array(0);
+let morphScratch = new Float32Array(0);
 
 /** Where a ray meets triangle (a, b, c) of `p` (3 floats per vertex), both sides (Moller-Trumbore): the distance, 0 = none. */
 export function RayTriangle(from: Vec3, dir: Vec3, p: ArrayLike<number>, a: number, b: number, c: number): number {
@@ -515,7 +587,7 @@ export function RayTriangle(from: Vec3, dir: Vec3, p: ArrayLike<number>, a: numb
 }
 
 /** The value of a channel at `t`, `width` floats into `out` at `at`. */
-export function Sample(c: Channel3D, t: number, width: number, out: Float32Array, at: number): void {
+export function Sample(c: Channel3D, t: number, width: number, out: Float32Array, at: number, rotation = false): void {
   const keys = c.Times.length, values = c.Values;
   if (keys === 0 || values.length < keys * width) { out.fill(0, at, at + width); return; }
   // the first key after t (partition point of k <= t)
@@ -529,7 +601,7 @@ export function Sample(c: Channel3D, t: number, width: number, out: Float32Array
   const span = Math.max(c.Times[k1] - c.Times[k0], 1e-6);
   const f = Math.min(Math.max((t - c.Times[k0]) / span, 0), 1);
   const a0 = k0 * width, b0 = k1 * width;
-  if (width === 4) {
+  if (rotation) {
     SlerpInto(out, at, values, a0, values, b0, f);
     return;
   }
@@ -676,28 +748,50 @@ class GltfReader {
   private readonly textures: any[];
   private animationIndex = 0;
 
-  constructor(private readonly root: any, private readonly bin: Uint8Array | undefined) {
+  /** The material each primitive uses with the chosen finish, by mesh. */
+  private readonly finish: number[][];
+
+  constructor(private readonly root: any, private readonly bin: Uint8Array | undefined, private readonly resolve?: (uri: string) => Uint8Array | undefined, variant?: string) {
     this.accessors = root.accessors ?? [];
     this.views = root.bufferViews ?? [];
     this.textures = root.textures ?? [];
+    this.finish = FinishPlan(root, variant);
+  }
+
+  /** An external file of the asset by its URI: a data: URI, else what the app resolves. */
+  private Resource(uri: string): Uint8Array {
+    if (uri.startsWith("data:")) { const d = DataUri(uri); if (!d) throw new Error("expected base64 glTF data URI"); return d; }
+    const d = this.resolve?.(uri);
+    if (!d) throw new Error(`missing glTF resource ${uri} (provide it with FromGltf's resolve)`);
+    return d;
   }
 
   Read(): Scene3D {
-    for (const b of this.root.buffers ?? []) {
-      if (b.uri === undefined) { if (!this.bin) throw new Error("no binary chunk"); this.buffers.push(this.bin); }
-      else { const d = DataUri(b.uri); if (!d) throw new Error(`external buffer ${b.uri} (use a .glb)`); this.buffers.push(d); }
-    }
+    (this.root.buffers ?? []).forEach((b: any, i: number) => {
+      const data = b.uri === undefined ? this.bin : this.Resource(b.uri);
+      if (!data) throw new Error("no binary chunk");
+      if (data.length < (b.byteLength ?? 0)) throw new Error(`glTF buffer ${i} needs ${b.byteLength} bytes, got ${data.length}`);
+      this.buffers.push(data);
+    });
+    this.views.forEach((v: any, i: number) => {
+      const buffer = this.root.buffers?.[v.buffer ?? 0];
+      if (!buffer || (v.byteOffset ?? 0) + (v.byteLength ?? 0) > (buffer.byteLength ?? 0)) throw new Error(`glTF buffer view ${i} exceeds declared buffer`);
+    });
+    this.ValidateRanges();
     const scene = new Scene3D();
     const named = this.root.scenes?.[this.root.scene ?? 0]?.name;
     if (typeof named === "string") scene.Name = named;
     scene.Images = (this.root.images ?? []).map((i: any) => this.ReadImage(i));
     scene.Materials = (this.root.materials ?? []).map((m: any) => this.ReadMaterial(m));
-    scene.Meshes = (this.root.meshes ?? []).map((m: any) => this.ReadMesh(m));
+    scene.Meshes = (this.root.meshes ?? []).map((m: any, i: number) => this.ReadMesh(m, i));
     scene.Skins = (this.root.skins ?? []).map((s: any) => this.ReadSkin(s));
     const nodes: any[] = this.root.nodes ?? [];
     scene.Nodes = nodes.map((n) => this.ReadNode(n));
     nodes.forEach((n, i) => { for (const c of n.children ?? []) if (c >= 0 && c < scene.Nodes.length && c !== i) scene.Nodes[c].Parent = i; });
-    scene.Animations = (this.root.animations ?? []).map((a: any) => this.ReadAnimation(a));
+    const baseMeshes = scene.Meshes.slice();
+    this.BakeMorphs(scene, nodes);
+    scene.Animations = (this.root.animations ?? []).map((a: any) => this.ReadAnimation(a, nodes));
+    this.LoadClips(scene, nodes, baseMeshes);
     scene.Finish();
     return scene;
   }
@@ -705,8 +799,37 @@ class GltfReader {
   private ReadImage(image: any): Image3D {
     let encoded: Uint8Array | undefined;
     if (typeof image.bufferView === "number") { const v = this.View(image.bufferView); encoded = v.Bytes.subarray(v.Offset, v.Offset + v.Length); }
-    else if (typeof image.uri === "string") encoded = DataUri(image.uri);
+    else if (typeof image.uri === "string") {
+      if (image.uri.startsWith("data:")) encoded = DataUri(image.uri);
+      else {
+        const decoded = DecodeImage(this.Resource(image.uri));
+        if (!decoded) throw new Error(`cannot decode glTF image ${image.uri}`);
+        return decoded;
+      }
+    }
     return DecodeImage(encoded) ?? WHITE;
+  }
+
+  /** Every accessor (and its sparse parts) inside its buffer view, checked before any geometry is read. */
+  private ValidateRanges(): void {
+    const SIZE: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+    const COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
+    this.accessors.forEach((a: any, i: number) => {
+      const size = (SIZE[a.componentType ?? 5126] ?? 4) * (COMPONENTS[a.type] ?? 1);
+      const check = (viewIndex: number, offset: number, count: number, elementSize: number) => {
+        const view = this.views[viewIndex];
+        if (!view) throw new Error(`glTF accessor ${i} outside view ${viewIndex}`);
+        const stride = view.byteStride ?? elementSize;
+        if (stride < elementSize || (count > 0 && (count - 1) * stride + offset + elementSize > (view.byteLength ?? 0))) throw new Error(`glTF accessor ${i} outside view ${viewIndex}`);
+      };
+      if (typeof a.bufferView === "number") check(a.bufferView, a.byteOffset ?? 0, a.count ?? 0, size);
+      const sparse = a.sparse;
+      if (sparse) {
+        if (sparse.count > a.count || a.count * size > 256 * 1024 * 1024) throw new Error(`invalid or oversized sparse accessor ${i}`);
+        check(sparse.indices.bufferView, sparse.indices.byteOffset ?? 0, sparse.count, SIZE[sparse.indices.componentType] ?? 4);
+        check(sparse.values.bufferView, sparse.values.byteOffset ?? 0, sparse.count, size);
+      }
+    });
   }
 
   private ReadMaterial(m: any): Material3D {
@@ -724,9 +847,11 @@ class GltfReader {
     };
   }
 
-  private ReadMesh(mesh: any): Primitive3D[] {
+  private ReadMesh(mesh: any, meshIndex: number): Primitive3D[] {
     const result: Primitive3D[] = [];
+    let k = -1;
     for (const p of mesh.primitives ?? []) {
+      k++;
       if ((p.mode ?? 4) !== 4 || !p.attributes || typeof p.attributes.POSITION !== "number") continue;
       const a = p.attributes;
       const primitive = new Primitive3D();
@@ -734,18 +859,129 @@ class GltfReader {
       const n = primitive.VertexCount;
       primitive.Normals = typeof a.NORMAL === "number" ? this.Accessor(a.NORMAL, 3) : new Float32Array(0);
       if (primitive.Normals.length !== n * 3) { primitive.Normals = new Float32Array(n * 3); for (let i = 0; i < n; i++) primitive.Normals[i * 3 + 1] = 1; }
-      primitive.Uvs = typeof a.TEXCOORD_0 === "number" ? this.Accessor(a.TEXCOORD_0, 2) : new Float32Array(n * 2);
+      const material = this.finish[meshIndex]?.[k] ?? (typeof p.material === "number" ? p.material : -1);
+      const uv = BaseColorUv(this.root.materials?.[material]);
+      const set = a[`TEXCOORD_${uv.Set}`];
+      if (typeof set !== "number" && uv.Set !== 0) throw new Error(`missing TEXCOORD_${uv.Set}`);
+      primitive.Uvs = typeof set === "number" ? this.Accessor(set, 2) : new Float32Array(n * 2);
+      if (typeof set === "number" && primitive.Uvs.length !== n * 2) throw new Error("UV count differs from POSITION");
       if (primitive.Uvs.length !== n * 2) primitive.Uvs = new Float32Array(n * 2);
+      const [ma, mb, mc, md, mu, mv] = uv.M;
+      if (ma !== 1 || mb !== 0 || mc !== 0 || md !== 1 || mu !== 0 || mv !== 0) {
+        for (let i = 0; i < n; i++) {
+          const x = primitive.Uvs[i * 2], y = primitive.Uvs[i * 2 + 1];
+          primitive.Uvs[i * 2] = ma * x + mb * y + mu; primitive.Uvs[i * 2 + 1] = mc * x + md * y + mv;
+        }
+      }
       if (typeof a.JOINTS_0 === "number" && typeof a.WEIGHTS_0 === "number") {
         const j = this.Accessor(a.JOINTS_0, 4), w = this.Accessor(a.WEIGHTS_0, 4);
         if (j.length === n * 4 && w.length === n * 4) { primitive.Joints = j; primitive.Weights = w; }
       }
       if (typeof p.indices === "number") primitive.Indices = Uint32Array.from(this.Accessor(p.indices, 1));
       else { primitive.Indices = new Uint32Array(n); for (let i = 0; i < n; i++) primitive.Indices[i] = i; }
-      primitive.Material = typeof p.material === "number" ? p.material : -1;
+      primitive.Material = material;
       result.push(primitive);
     }
     return result;
+  }
+
+  /** The primitives of a glTF mesh this reader keeps (triangles with positions), in order. */
+  private Triangles(mesh: any): any[] {
+    return (mesh?.primitives ?? []).filter((p: any) => (p.mode ?? 4) === 4 && p.attributes && typeof p.attributes.POSITION === "number");
+  }
+
+  /** A morph target attribute's deltas (VEC3 floats, one per vertex); undefined when the target has none. */
+  private Deltas(index: unknown, count: number): Float32Array | undefined {
+    if (typeof index !== "number") return undefined;
+    const a = this.accessors[index];
+    if (!a || a.count !== count || a.type !== "VEC3" || (a.componentType ?? 5126) !== 5126) throw new Error(`invalid morph accessor ${index}`);
+    return this.Accessor(index, 3);
+  }
+
+  /**
+   * Bakes the morph weights a node rests with into a mesh of its own (DrawnUi.Rust morph.rs bake): nodes with the same
+   * mesh and weights share it, a base mesh no node uses any more is emptied.
+   */
+  private BakeMorphs(scene: Scene3D, nodes: any[]): void {
+    const variants = new Map<string, number>();
+    let budget = 256 * 1024 * 1024;
+    nodes.forEach((n, ni) => {
+      if (typeof n.mesh !== "number") return;
+      const mesh = this.root.meshes?.[n.mesh];
+      const weights: number[] | undefined = n.weights ?? mesh?.weights;
+      if (!Array.isArray(weights) || weights.every((w) => w === 0)) return;
+      const key = `${n.mesh}|${weights.join(",")}`;
+      const known = variants.get(key);
+      if (known !== undefined) { scene.Nodes[ni].Mesh = known; return; }
+      const sources = this.Triangles(mesh), base = scene.Meshes[n.mesh];
+      if (sources.length !== base.length) throw new Error("missing morph base mesh");
+      const shape = base.map((b, k) => {
+        budget -= b.Positions.length / 3 * 128 + b.Indices.length * 4;
+        if (budget < 0) throw new Error("morph variants exceed memory budget");
+        const targets: any[] = sources[k].targets ?? [];
+        if (targets.length !== weights.length) throw new Error("morph weight count mismatch");
+        const p = Object.assign(new Primitive3D(), b, { Positions: b.Positions.slice(), Normals: b.Normals.slice(), Tree: undefined, OutlineNormals: undefined });
+        const count = p.VertexCount;
+        targets.forEach((t, j) => {
+          const w = weights[j];
+          if (w === 0) return;
+          for (const [attr, dst] of [[t.POSITION, p.Positions], [t.NORMAL, p.Normals]] as const) {
+            const d = this.Deltas(attr, count);
+            if (!d) continue;
+            for (let i = 0; i < d.length; i++) { dst[i] += d[i] * w; if (!Number.isFinite(dst[i])) throw new Error("non-finite morph result"); }
+          }
+        });
+        for (let v = 0; v < count; v++) {
+          const at = v * 3, l = Math.hypot(p.Normals[at], p.Normals[at + 1], p.Normals[at + 2]);
+          if (l > 0) { p.Normals[at] /= l; p.Normals[at + 1] /= l; p.Normals[at + 2] /= l; }
+        }
+        return p;
+      });
+      scene.Nodes[ni].Mesh = scene.Meshes.length;
+      variants.set(key, scene.Meshes.length);
+      scene.Meshes.push(shape);
+    });
+    if (variants.size === 0) return;
+    // base meshes every node now replaces are not uploaded
+    const replaced = new Set([...variants.keys()].map((k) => Number(k.split("|")[0])));
+    for (const node of scene.Nodes) replaced.delete(node.Mesh);
+    for (const i of replaced) scene.Meshes[i] = [];
+  }
+
+  /** The deltas of animated morph targets as GPU texels, and each animated node's rest weights (DrawnUi.Rust morph.rs Clips). */
+  private LoadClips(scene: Scene3D, nodes: any[], baseMeshes: Primitive3D[][]): void {
+    let budget = 128 * 1024 * 1024;
+    for (const a of scene.Animations) for (const c of a.Channels) {
+      if (c.Path !== ChannelPath.Weights) continue;
+      const source = nodes[c.Node], mesh = this.root.meshes?.[source?.mesh];
+      if (!mesh) throw new Error("morph channel without mesh");
+      const primitives = this.Triangles(mesh);
+      const count = primitives[0]?.targets?.length ?? 0;
+      if (count < 1 || count > 8) throw new Error("expected 1..8 morph targets and matching animation output");
+      const rest: number[] = source.weights ?? mesh.weights ?? new Array(count).fill(0);
+      if (rest.length !== count) throw new Error("invalid morph defaults");
+      scene.MorphRest.set(c.Node, Float32Array.from(rest));
+      const id = scene.Nodes[c.Node].Mesh;
+      primitives.forEach((src, pi) => {
+        const key = `${id}:${pi}`;
+        if (scene.MorphSurfaces.has(key)) return;
+        const p = scene.Meshes[id]?.[pi] ?? baseMeshes[source.mesh]?.[pi];
+        if (!p) throw new Error("missing animation base");
+        const n = p.VertexCount;
+        if (n === 0 || n > (2048 * 2048) / (count * 3) || (src.targets?.length ?? 0) !== count) throw new Error("invalid or oversized morph surface");
+        budget -= n * count * 48;
+        if (budget < 0) throw new Error("morph stream budget exceeded");
+        const data = new Float32Array(n * count * 3 * 4);
+        (src.targets as any[]).forEach((t, j) => {
+          [t.POSITION, t.NORMAL, t.TANGENT].forEach((attr, k) => {
+            const d = k === 2 && typeof attr === "number" && this.accessors[attr]?.type !== "VEC3" ? undefined : this.Deltas(attr, n);
+            if (!d) return;
+            for (let v = 0; v < n; v++) data.set(d.subarray(v * 3, v * 3 + 3), ((v * count + j) * 3 + k) * 4);
+          });
+        });
+        scene.MorphSurfaces.set(key, data);
+      });
+    }
   }
 
   private ReadSkin(skin: any): Skin3D {
@@ -772,7 +1008,7 @@ class GltfReader {
     return { Name: n.name ?? "", Parent: -1, Mesh: typeof n.mesh === "number" ? n.mesh : -1, Skin: typeof n.skin === "number" ? n.skin : -1, Rest: rest };
   }
 
-  private ReadAnimation(a: any): Animation3D {
+  private ReadAnimation(a: any, nodes: any[]): Animation3D {
     const index = ++this.animationIndex;
     const samplers: any[] = a.samplers ?? [];
     let duration = 0;
@@ -782,13 +1018,15 @@ class GltfReader {
       const node = c.target?.node;
       if (!sampler || typeof node !== "number" || node < 0) continue;
       const path = c.target.path;
-      const kind = path === "translation" ? ChannelPath.Translation : path === "rotation" ? ChannelPath.Rotation : path === "scale" ? ChannelPath.Scale : -1;
-      if (kind < 0 || typeof sampler.input !== "number" || typeof sampler.output !== "number") continue; // morph target weights
-      const width = kind === ChannelPath.Rotation ? 4 : 3;
+      const kind = path === "translation" ? ChannelPath.Translation : path === "rotation" ? ChannelPath.Rotation : path === "scale" ? ChannelPath.Scale : path === "weights" ? ChannelPath.Weights : -1;
+      if (kind < 0 || typeof sampler.input !== "number" || typeof sampler.output !== "number") continue;
+      // weights: one value per morph target of the node's mesh
+      const width = kind === ChannelPath.Rotation ? 4 : kind === ChannelPath.Weights ? (this.Triangles(this.root.meshes?.[nodes[node]?.mesh])[0]?.targets?.length ?? 0) : 3;
+      if (width === 0) continue;
       const interpolation = sampler.interpolation ?? "LINEAR";
       const times = this.Accessor(sampler.input, 1);
       if (times.length > 0) duration = Math.max(duration, times[times.length - 1]);
-      let values = this.Accessor(sampler.output, width);
+      let values = kind === ChannelPath.Weights ? this.Accessor(sampler.output, 1) : this.Accessor(sampler.output, width);
       if (interpolation === "CUBICSPLINE") {
         // keys hold (in tangent, value, out tangent): keep the values
         const kept = new Float32Array(values.length / 3);
@@ -818,11 +1056,26 @@ class GltfReader {
     const components = ({ SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 } as Record<string, number>)[a.type] ?? 1;
     const kind = a.componentType ?? 5126, normalized = a.normalized === true;
     const result = new Float32Array(count * width);
-    if (typeof a.bufferView !== "number") return result; // all zeros (sparse-only accessors are not read)
-    const v = this.View(a.bufferView);
+    if (typeof a.bufferView === "number") this.ReadElements(this.View(a.bufferView), a.byteOffset ?? 0, kind, normalized, components, width, count, index, result);
+    const sparse = a.sparse;
+    if (sparse) {
+      // sparse substitutions over the base (zeros without a buffer view)
+      const indices = new Float32Array(sparse.count);
+      this.ReadElements(this.View(sparse.indices.bufferView), sparse.indices.byteOffset ?? 0, sparse.indices.componentType, false, 1, 1, sparse.count, index, indices);
+      const values = new Float32Array(sparse.count * width);
+      this.ReadElements(this.View(sparse.values.bufferView), sparse.values.byteOffset ?? 0, kind, normalized, components, width, sparse.count, index, values);
+      for (let i = 0; i < sparse.count; i++) {
+        const at = indices[i];
+        if (at >= 0 && at < count) result.set(values.subarray(i * width, i * width + width), at * width);
+      }
+    }
+    return result;
+  }
+
+  private ReadElements(v: { Bytes: Uint8Array; Offset: number; Length: number; Stride: number }, byteOffset: number, kind: number, normalized: boolean, components: number, width: number, count: number, index: number, result: Float32Array): void {
     const size = kind === 5120 || kind === 5121 ? 1 : kind === 5122 || kind === 5123 ? 2 : 4;
     const stride = v.Stride || size * components;
-    const start = v.Offset + (a.byteOffset ?? 0);
+    const start = v.Offset + byteOffset;
     const take = Math.min(width, components);
     const dv = new DataView(v.Bytes.buffer, v.Bytes.byteOffset, v.Bytes.byteLength);
     const end = v.Offset + v.Length;
@@ -843,7 +1096,6 @@ class GltfReader {
         result[i * width + c] = x;
       }
     }
-    return result;
   }
 }
 
@@ -854,4 +1106,67 @@ export function DataUri(uri: string): Uint8Array | undefined {
   if (at < 0) return undefined;
   try { const s = atob(uri.slice(at + 8)); const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
   catch { return undefined; }
+}
+
+/** The finishes of KHR_materials_variants, in the author's order; a name given twice is an error. */
+export function VariantList(root: any): string[] {
+  const ext = root?.extensions?.KHR_materials_variants;
+  if (!ext) return [];
+  if (!Array.isArray(ext.variants)) throw new Error("invalid variants");
+  const seen = new Set<string>();
+  return ext.variants.map((v: any) => {
+    if (typeof v?.name !== "string") throw new Error("missing variant name");
+    if (seen.has(v.name)) throw new Error(`ambiguous variant ${v.name}`);
+    seen.add(v.name);
+    return v.name;
+  });
+}
+
+/**
+ * The material each primitive uses with the finish `variant` (DrawnUi.Rust finishes.rs plan), by mesh; undefined variant
+ * = the file's materials. Throws for an unknown finish or a broken mapping.
+ */
+function FinishPlan(root: any, variant: string | undefined): number[][] {
+  const list = VariantList(root), materials = root.materials?.length ?? 0;
+  const chosen = variant === undefined ? -1 : list.indexOf(variant);
+  if (variant !== undefined && chosen < 0) throw new Error(`unknown variant ${variant}`);
+  return (root.meshes ?? []).map((mesh: any) => (mesh.primitives ?? []).map((p: any) => {
+    let material = typeof p.material === "number" ? p.material : -1;
+    const ext = p.extensions?.KHR_materials_variants;
+    if (ext) {
+      if (!Array.isArray(ext.mappings)) throw new Error("invalid mappings");
+      const assigned = new Set<number>();
+      for (const m of ext.mappings) {
+        if (!Number.isInteger(m.material) || m.material < 0 || m.material >= materials) throw new Error("invalid variant material");
+        if (!Array.isArray(m.variants)) throw new Error("missing variants");
+        for (const v of m.variants) {
+          if (!Number.isInteger(v) || v < 0 || v >= list.length) throw new Error("invalid variant index");
+          if (assigned.has(v)) throw new Error("duplicate variant mapping");
+          assigned.add(v);
+          if (v === chosen) material = m.material;
+        }
+      }
+    }
+    return material;
+  }));
+}
+
+/** The base color texture's UV set and its KHR_texture_transform as [a, b, c, d, u, v]: (a x + b y + u, c x + d y + v). */
+function BaseColorUv(material: any): { Set: number; M: [number, number, number, number, number, number] } {
+  const t = material?.pbrMetallicRoughness?.baseColorTexture;
+  let set = Number.isInteger(t?.texCoord) ? t.texCoord : 0;
+  const e = t?.extensions?.KHR_texture_transform;
+  if (!e) return { Set: set, M: [1, 0, 0, 1, 0, 0] };
+  if (typeof e !== "object") throw new Error("invalid UV transform");
+  const num = (v: unknown) => { if (typeof v !== "number" || !Number.isFinite(v)) throw new Error("invalid UV component"); return v; };
+  const pair = (key: string, d: number): [number, number] => {
+    const v = e[key];
+    if (v === undefined) return [d, d];
+    if (!Array.isArray(v) || v.length !== 2) throw new Error("expected UV pair");
+    return [num(v[0]), num(v[1])];
+  };
+  const [x, y] = pair("scale", 1), [u, v] = pair("offset", 0);
+  const r = e.rotation === undefined ? 0 : num(e.rotation), sn = Math.sin(r), cs = Math.cos(r);
+  if (e.texCoord !== undefined) { if (!Number.isInteger(e.texCoord) || e.texCoord < 0) throw new Error("invalid texCoord"); set = e.texCoord; }
+  return { Set: set, M: [x * cs, -y * sn, x * sn, y * cs, u, v] };
 }
