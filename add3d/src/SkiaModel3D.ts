@@ -583,6 +583,14 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     return { X: fx * w, Y: fy * h, Occluded: occluded };
   }
 
+  /** Where a node is now, in the scene's units (what a following Camera aims at); undefined when there is none such. */
+  NodePosition(name: string): [number, number, number] | undefined {
+    const i = this.NodeIndex(name);
+    if (i < 0) return undefined;
+    this.ComputePose();
+    return [this.pose[i * 16 + 12], this.pose[i * 16 + 13], this.pose[i * 16 + 14]];
+  }
+
   /** Shows or hides a node by name, with what hangs under it. False when there is none such. */
   SetNodeVisible(name: string, visible: boolean): boolean {
     const i = this.NodeIndex(name);

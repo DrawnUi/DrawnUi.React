@@ -86,6 +86,11 @@ type Pose = { T: number[]; R: number[]; S: number[] }[];
     const missing = !m.SetLayerMask("CharacterArmature|Punch", ["NoSuchBone"]) && !m.SetLayerMask("NoSuchAnimation", ["UpperArm.L"]) && !m.SetLayerWeight("NoSuchAnimation", 0.5) && !m.SetLayerAdditive("NoSuchAnimation", true);
     const set = m.SetLayerWeight("CharacterArmature|Punch", 2) && mix().Weight === 1 && m.SetLayerAdditive("CharacterArmature|Punch", true) && mix().Additive;
     check("SetLayerMask / SetLayerWeight / SetLayerAdditive: kept per animation, an empty mask lifts it, missing names give false", ok && under === 18 && lifted && missing && set, `under ${under}, lifted ${lifted}, missing ${missing}, set ${set}`);
+    // NodePosition (DrawnUi.Net): a node's place in the scene's units, moved by SetNodeTranslation at the root
+    const root = m.NodeNames[0], was = m.NodePosition(root);
+    m.SetNodeTranslation(root, 3, 4, 5);
+    const now = m.NodePosition(root);
+    check("NodePosition: where a node is, undefined for none such", !!was && m.NodePosition("NoSuchNode") === undefined && !!now && now.every((v, i) => Math.abs(v - [3, 4, 5][i]) < 1e-4), JSON.stringify(now));
   }
 
   console.log(failures ? `FAIL: ${failures} checks` : "OK: add3d layers mix by mask, weight and as additive");
