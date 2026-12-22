@@ -9,7 +9,7 @@ import { Slot, type PostChain3D } from "./sksl";
 import { INSTANCE_FLOATS, Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { InstancedMesh3D, type MeshInstance3D } from "./instances";
 import { Finish3D, LOCAL, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
-import { Add3dSettings, CameraViewProj, Look, ShadowQuality3D, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D, ToneMapping, type Bloom, type Fog, type AmbientOcclusion, type LightShafts, type MirrorFloor, type DepthOfField } from "./types";
+import { Add3dSettings, CameraViewProj, Look, ShadowQuality3D, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D, ToneMapping, type Bloom, type Fog, type AmbientOcclusion, type LightShafts, type MirrorFloor, type MotionBlur, type DepthOfField } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
 import { ColorLinear, ColorSrgb } from "./colors";
@@ -20,6 +20,8 @@ interface ModelEntry { Name: string; Scene: Scene3D; Anchor: Vec3; Height: numbe
 
 interface Object3D {
   Name: string;
+  /** Motion blur: its pose the frame before, with the model and the frame count it was drawn at. */
+  Before?: Float32Array; BeforeModel?: unknown; BeforeFrame?: number;
   /** A blob shadow under it in place of its shape in the shadow maps (SetBlobShadow; every object under ShadowQuality Blob). */
   Blob?: boolean;
   /** World to its field space (FieldSpace), made per frame. */
@@ -81,6 +83,10 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private ao?: AmbientOcclusion;
   private shafts?: LightShafts;
   private mirror?: MirrorFloor;
+  private motion?: MotionBlur;
+  /** Motion blur: the camera of the frame before, and the count of frames drawn with it (each object keeps the pose of the last). */
+  private cameraBefore?: Float32Array;
+  private motionFrame = 0;
   private environment?: Environment3D;
   private lights?: readonly Light3D[];
   private shadowsOn = false;
@@ -161,6 +167,10 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   /** An HDR panorama that lights it from all around and that its polished parts mirror (none by default); Background also draws it behind. */
   get Environment(): Environment3D | undefined { return this.environment; }
   set Environment(value: Environment3D | undefined) { this.environment = value; this.Redraw(); }
+
+  /** Motion blur (none by default): what moves on screen between two frames is smeared along its path. */
+  get MotionBlur(): MotionBlur | undefined { return this.motion; }
+  set MotionBlur(value: MotionBlur | undefined) { this.motion = value; this.Redraw(); }
 
   /** A polished floor under it that mirrors it (none by default), seen from above the floor only. */
   get MirrorFloor(): MirrorFloor | undefined { return this.mirror; }
@@ -926,6 +936,8 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials; item.Instances = o.Batch?.Stream; item.Morphs = o.Morphs;
       item.Field = this.FieldSpace(o, (o.Field ??= new Float32Array(16)));
       item.Casts = !this.Blobbed(o, quality);
+      // motion blur: where it was the frame before, if it was shown then with the same model
+      item.Before = this.motion && !o.Batch && o.Before && o.BeforeModel === o.Model && o.BeforeFrame === this.motionFrame ? o.Before : undefined;
     }
     scale = Math.max(scale, 0.1);
     const viewProj = this.ViewProjection(w / scale, h / scale);
@@ -948,7 +960,24 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     }
     // a selection outlines its object only (none when it is hidden)
     const outline = sel ? (target ? sel.Width : 0) : this.outlineWidth;
-    return renderer.Draw(this.target, this.items, count, { Shadows: shadows, Blobs: blobs, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Mirror: this.mirror && count > 0 ? this.MirrorStyle(placement) : undefined, LightShafts: this.shafts ? { On: true, Sun: ShaftsOf(this.shafts, this.lights, this.GroundToWorld(), viewProj) } : undefined, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(w, h) / scale } : undefined }, viewProj, w, h);
+    const before = this.motion ? this.cameraBefore : undefined;
+    const image = renderer.Draw(this.target, this.items, count, { MotionBlur: this.motion, Before: before, Shadows: shadows, Blobs: blobs, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Mirror: this.mirror && count > 0 ? this.MirrorStyle(placement) : undefined, LightShafts: this.shafts ? { On: true, Sun: ShaftsOf(this.shafts, this.lights, this.GroundToWorld(), viewProj) } : undefined, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(w, h) / scale } : undefined }, viewProj, w, h);
+    if (this.motion) {
+      let moved = !!before && !SameValues(before, viewProj);
+      this.motionFrame++;
+      for (const o of this.objects) {
+        if (!this.Shown(o) || o.Batch) continue;
+        if (!moved && o.Before && o.BeforeModel === o.Model && o.BeforeFrame === this.motionFrame - 1 && !SameValues(o.Before, o.Pose)) moved = true;
+        if (!o.Before || o.Before.length !== o.Pose.length) o.Before = new Float32Array(o.Pose.length);
+        o.Before.set(o.Pose);
+        o.BeforeModel = o.Model;
+        o.BeforeFrame = this.motionFrame;
+      }
+      (this.cameraBefore ??= new Float32Array(16)).set(viewProj);
+      // a move blurred this frame: one more once it stops, so the still image is sharp
+      if (moved) RedrawAfterFrame(this);
+    } else this.cameraBefore = undefined;
+    return image;
   }
 
   get GpuReady(): boolean { return this.gpuReady; }
@@ -981,3 +1010,10 @@ function QuatMulAxis(tilt: number, facing: number): [number, number, number, num
 const placement = new Float32Array(16), scratchA = new Float32Array(16), scratchB = new Float32Array(16), scratchC = new Float32Array(16);
 const identity = (() => { const m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; })();
 const Finite = (v: Vec3) => Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]);
+
+/** Same values, element by element. */
+function SameValues(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}

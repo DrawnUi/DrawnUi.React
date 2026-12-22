@@ -9,9 +9,9 @@ import { EnvBackgroundFs, EnvPrefilterFs, PostVs } from "./shaders.g";
 import type { Image, Surface } from "canvaskit-wasm";
 import { ColorSrgb } from "./colors";
 import { Super, type Canvas } from "drawnui-react/core";
-import { Invert, MsaaSamples, Normalize, Transform4, type Mat4, type Vec3 } from "./math";
+import { Invert, MsaaSamples, Mul, Normalize, Transform4, type Mat4, type Vec3 } from "./math";
 import type { Image3D, Material3D, MaterialOverride, MorphWeights, Scene3D } from "./scene";
-import { Look, type Bloom, type DepthOfField, ToneMapping, FogKind, type Fog } from "./types";
+import { Look, type Bloom, type DepthOfField, ToneMapping, FogKind, type Fog, type MotionBlur } from "./types";
 import { PostPrograms, type Post3D } from "./post";
 import { GlslDeclarations, Kind, Slot, SkslPrelude, SlotCode, type Decl, type PostChain3D } from "./sksl";
 import { GlState } from "./glstate";
@@ -110,6 +110,8 @@ export interface RenderItem {
   Field?: Mat4;
   /** False: left out of the shadow maps (a blob shadow stands in). */
   Casts?: boolean;
+  /** Motion blur: every node's world matrix the frame before (as Pose); undefined = it was not there, no blur. */
+  Before?: Float32Array;
 }
 
 /**
@@ -150,6 +152,9 @@ export interface RenderStyle {
   Environment?: { Data: EnvData; Look: [number, number, number, number]; Background: boolean };
   /** Ambient occlusion and its radius in world units. */
   AmbientOcclusion?: { Intensity: number; Radius: number };
+  /** Motion blur, and the camera of the frame before (undefined = no frame before: no blur this frame). */
+  MotionBlur?: MotionBlur;
+  Before?: Mat4;
   /** A mirror floor (shadows.ts MirrorOf). */
   Mirror?: Mirror3D;
   /** Light shafts: whether the control has them (their images stay while the sun is not seen), and this frame's sun. */
@@ -758,7 +763,8 @@ export class Renderer3D {
     this.post ??= new PostPrograms(gl);
     const ao = !!style.AmbientOcclusion;
     const shafts = !!style.LightShafts?.On;
-    const post = target.Post = this.post.Ensure(target.Post, !!style.Bloom || dof || !!style.PostChain || ao || shafts, dof, style.PostChain, ao, shafts, w, h, target.Samples);
+    const motion = !!style.MotionBlur;
+    const post = target.Post = this.post.Ensure(target.Post, !!style.Bloom || dof || !!style.PostChain || ao || shafts || motion, dof, style.PostChain, ao, shafts, motion, w, h, target.Samples);
     const fb = post ? post.Msaa ?? post.Frame : target.MsaaFrame ?? target.Frame;
     // a new panorama's levels are drawn first: that pass sets its own frame, viewport and state
     const env = style.Environment ? this.EnvTextures(style.Environment.Data) : undefined;
@@ -850,7 +856,7 @@ export class Renderer3D {
       const inputs = { Time: style.ShaderTime ?? 0, Uniforms: style.ShaderUniforms ?? EMPTY_UNIFORMS,
         Image: (name: string) => { const i = style.ShaderImages?.get(name); return i ? this.ImageTexture(i) : null; } };
       this.post.Run(post, style.Bloom, dof ? { Lens: style.DepthOfField!, Inverse: inverse } : undefined, style.PostChain, inputs, inverse, style.Tone ?? ToneMapping.None, style.Exposure ?? 1,
-        target.Frame!, !post.Msaa && style.Samples > 1, style.AmbientOcclusion, style.LightShafts?.Sun);
+        target.Frame!, !post.Msaa && style.Samples > 1, style.AmbientOcclusion, style.LightShafts?.Sun, style.MotionBlur);
       this.stateTexture = undefined;
       this.current = undefined;
     } else if (target.MsaaFrame) {
@@ -1203,10 +1209,33 @@ export class Renderer3D {
       gl.uniform1i(u.OutlinePass, this.pass.Outline ? 1 : 0);
       gl.uniform1f(u.Outline, this.pass.Outline ? f.Style.Outline : 0);
       // the depth for the depth of field, written by surfaces that are not blended (DEPTH_OUT)
-      gl.uniform1i(u.Velocity, f.Post?.Second && !this.pass.Blend ? 2 : 0);
+      gl.uniform1i(u.Velocity, this.pass.Blend ? 0 : this.SecondOut());
     }
     return u;
   }
+
+  /** What opaque surfaces write into the second target: 1 the move since the frame before, 2 the depth, 3 both. */
+  private SecondOut(): number {
+    const p = this.frame.Post;
+    return !p?.Second ? 0 : p.Motion ? (p.Ba ? 3 : 1) : 2;
+  }
+
+  /** Where a node drawn with `model` was the frame before (the camera then, its matrix then; a new one: where it is now). */
+  private BeforeOf(u: Uniforms, item: RenderItem, i: number, skinned: boolean, model: Float32Array): void {
+    const f = this.frame;
+    if (!f.Post?.Motion) return;
+    const m = f.Style.Mirror, b = f.Style.Before;
+    const camera = !b ? f.ViewProj : this.mirroring && m ? Mul(this.cameraBefore, b, m.Matrix) : b;
+    let before: Float32Array;
+    if (skinned) before = camera;
+    else if (item.Before && item.Before.length >= i * 16 + 16) { this.nodeBefore.set(item.Before.subarray(i * 16, i * 16 + 16)); before = Mul(this.beforeMat, camera, this.nodeBefore); }
+    else before = Mul(this.beforeMat, f.ViewProj, model);
+    this.gl.uniformMatrix4fv(u.Before, false, before);
+  }
+  private readonly cameraBefore = new Float32Array(16);
+  private readonly nodeNow = new Float32Array(16);
+  private readonly nodeBefore = new Float32Array(16);
+  private readonly beforeMat = new Float32Array(16);
 
   /** Copies the frame drawn so far into the texture seen-through surfaces read (DrawnUI for Rust copy_behind), its mipmaps made. */
   private CopyBehind(): void {
@@ -1355,6 +1384,8 @@ export class Renderer3D {
         if (skin) gl.uniformMatrix4fv(u.Joints, false, this.joints, 0, joints * 16);
         if (skinned) gl.uniformMatrix4fv(u.Model, false, this.identity);
         else gl.uniformMatrix4fv(u.Model, false, item.Pose, i * 16, 16);
+        if (!skinned) this.nodeNow.set(item.Pose.subarray(i * 16, i * 16 + 16));
+        this.BeforeOf(u, item, i, skinned, skinned ? this.identity : this.nodeNow);
         this.Material(u, gpu, material, changed, outlinePass, blendPass);
         const morph = item.Morphs?.get(i), morphTexture = morph ? gpu.Morphs.get(`${node.Mesh}:${k}`) : undefined;
         if (morph && morphTexture) {
@@ -1375,6 +1406,23 @@ export class Renderer3D {
 
   /** The unused draw model of an explicit batch: its pan (offset, wrap left, wrap width) and whether it is in world space (DrawnUi.Net InstancedMesh3D.Parameters). */
   private readonly batchModel = new Float32Array(16);
+
+  /**
+   * Motion blur for a batch: its copies' before poses filled for this frame's camera then and uploaded again when that
+   * camera or the copies changed. ponytail: copies moved by a new revision count as still (Rust keeps each copy's old
+   * matrix); keep the old rows per batch if moving batches need blur.
+   */
+  private InstancesBefore(stream: InstanceStream3D, g: { Buffer: WebGLBuffer; BeforeKey?: string }): void {
+    const f = this.frame, camera = f.Style.Before ?? f.ViewProj;
+    const m = f.Style.Mirror, cam = this.mirroring && m && f.Style.Before ? Mul(this.cameraBefore, f.Style.Before, m.Matrix) : camera;
+    const key = `${stream.Revision}|${Array.prototype.join.call(cam)}`;
+    if (g.BeforeKey === key) return;
+    g.BeforeKey = key;
+    CopiesBefore(stream.Rows, stream.Count, cam, this.nodeBefore, this.beforeMat);
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.Buffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, stream.Rows.subarray(0, stream.Count * INSTANCE_FLOATS));
+  }
 
   /** Every copy of a batch (one rigid node, one opaque primitive) in one instanced draw. */
   private DrawInstances(item: RenderItem, stream: InstanceStream3D, gpu: GpuModel, outlinePass: boolean, blendPass: boolean): void {
@@ -1398,8 +1446,20 @@ export class Renderer3D {
     this.Material(u, gpu, material, changed, outlinePass, blendPass);
     gl.uniform1i(u.Instanced, 1);
     gl.bindVertexArray(g.Vao);
+    if (this.frame.Post?.Motion) this.InstancesBefore(stream, g);
     gl.drawElementsInstanced(gl.TRIANGLES, gpu.Counts[node.Mesh][0], gl.UNSIGNED_INT, 0, stream.Count);
     gl.uniform1i(u.Instanced, 0);
+  }
+}
+
+/** Where each copy of a batch was the frame before (before pose slots, as DrawnUI for Rust): the camera then, its matrix now. */
+function CopiesBefore(rows: Float32Array, count: number, camera: Mat4, m: Float32Array, out: Float32Array): void {
+  for (let i = 0; i < count; i++) {
+    const at = i * INSTANCE_FLOATS;
+    m.fill(0); m[15] = 1;
+    for (let r = 0; r < 3; r++) for (let k = 0; k < 4; k++) m[k * 4 + r] = rows[at + r * 4 + k];
+    Mul(out, camera, m);
+    rows.set(out, at + 20);
   }
 }
 

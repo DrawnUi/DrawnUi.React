@@ -9,7 +9,7 @@ import { Player3D } from "./player";
 import { Slot, type PostChain3D } from "./sksl";
 import { Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { Finish3D, LOCAL, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
-import { Look, LoadState3D, type ModelHit, type PointOnScreen, type Texture3D, ToneMapping, type Bloom, type Fog, type AmbientOcclusion, type LightShafts, type MirrorFloor, type DepthOfField } from "./types";
+import { Look, LoadState3D, type ModelHit, type PointOnScreen, type Texture3D, ToneMapping, type Bloom, type Fog, type AmbientOcclusion, type LightShafts, type MirrorFloor, type MotionBlur, type DepthOfField } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
 import { ColorLinear, ColorSrgb } from "./colors";
@@ -93,6 +93,9 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   private ao?: AmbientOcclusion;
   private shafts?: LightShafts;
   private mirror?: MirrorFloor;
+  private motion?: MotionBlur;
+  /** Motion blur: the camera and the pose of the frame before. */
+  private before?: { ViewProj: Float32Array; Pose: Float32Array };
   private environment?: Environment3D;
   private lights?: readonly Light3D[];
   private shadowsOn = false;
@@ -358,6 +361,10 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   /** An HDR panorama that lights it from all around and that its polished parts mirror (none by default); Background also draws it behind. */
   get Environment(): Environment3D | undefined { return this.environment; }
   set Environment(value: Environment3D | undefined) { this.environment = value; this.Redraw(); }
+
+  /** Motion blur (none by default): what moves on screen between two frames is smeared along its path. */
+  get MotionBlur(): MotionBlur | undefined { return this.motion; }
+  set MotionBlur(value: MotionBlur | undefined) { this.motion = value; this.Redraw(); }
 
   /** A polished floor under it that mirrors it (none by default), seen from above the floor only. */
   get MirrorFloor(): MirrorFloor | undefined { return this.mirror; }
@@ -1046,14 +1053,26 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     this.gpuReady = true;
     this.ComputePose();
     const viewProj = this.Camera(w, h), field = this.LightSpace();
-    this.items[0] = { Scene: this.scene!, Pose: this.pose, Hidden: this.hidden, Materials: this.materials, Morphs: this.morphs, Field: field };
+    // motion blur: where the surfaces were the frame before (none yet: where they are)
+    const was = this.motion ? this.before : undefined;
+    const moved = !!was && (!Same(was.ViewProj, viewProj) || !Same(was.Pose, this.pose));
+    this.items[0] = { Scene: this.scene!, Pose: this.pose, Hidden: this.hidden, Materials: this.materials, Morphs: this.morphs, Field: field, Before: was?.Pose };
     let shadows;
     if (this.shadowsOn) {
       const scene = this.scene!, [lo, hi] = MovedBounds(field, scene.BoundsMin, scene.BoundsMax);
       Invert(this.groundToWorld, field);
       shadows = ShadowsOf(this.lights, TransformDir(field, OWN_LIGHT), lo, hi, this.shadowSoftness, this.groundShadow, this.groundToWorld, w, h, this.shadowReach > 0 ? [viewProj, this.shadowReach] : undefined);
     }
-    return renderer.Draw(this.target, this.items, 1, { Shadows: shadows, Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Mirror: this.mirror ? this.MirrorStyle(field) : undefined, LightShafts: this.shafts ? { On: true, Sun: ShaftsOf(this.shafts, this.lights, Invert(this.groundToWorld, field) ? this.groundToWorld : field, viewProj) } : undefined, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(this.scene!.BoundsMax[0] - this.scene!.BoundsMin[0], this.scene!.BoundsMax[1] - this.scene!.BoundsMin[1], this.scene!.BoundsMax[2] - this.scene!.BoundsMin[2]) } : undefined }, viewProj, w, h);
+    const image = renderer.Draw(this.target, this.items, 1, { MotionBlur: this.motion, Before: was?.ViewProj, Shadows: shadows, Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Mirror: this.mirror ? this.MirrorStyle(field) : undefined, LightShafts: this.shafts ? { On: true, Sun: ShaftsOf(this.shafts, this.lights, Invert(this.groundToWorld, field) ? this.groundToWorld : field, viewProj) } : undefined, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(this.scene!.BoundsMax[0] - this.scene!.BoundsMin[0], this.scene!.BoundsMax[1] - this.scene!.BoundsMin[1], this.scene!.BoundsMax[2] - this.scene!.BoundsMin[2]) } : undefined }, viewProj, w, h);
+    if (this.motion) {
+      const b = (this.before ??= { ViewProj: new Float32Array(16), Pose: new Float32Array(0) });
+      b.ViewProj.set(viewProj);
+      if (b.Pose.length !== this.pose.length) b.Pose = new Float32Array(this.pose.length);
+      b.Pose.set(this.pose);
+      // a move blurred this frame: one more once it stops, so the still image is sharp
+      if (moved) { this.stale = true; RedrawAfterFrame(this); }
+    } else this.before = undefined;
+    return image;
   }
 
   get GpuReady(): boolean { return this.gpuReady; }
@@ -1148,3 +1167,10 @@ export function DrawFlipped(ctx: DrawingContext, image: import("canvaskit-wasm")
 }
 let paint: import("canvaskit-wasm").Paint | undefined;
 const drawPaint = () => (paint ??= new (Super.CK.Paint)());
+
+/** Same values, element by element. */
+function Same(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}

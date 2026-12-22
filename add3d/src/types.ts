@@ -160,6 +160,13 @@ export interface LightShafts { Strength?: number; Length?: number; SunSize?: num
  */
 export interface MirrorFloor { Strength?: number; Fade?: number }
 
+/**
+ * Motion blur: what moves on screen between two frames (the camera, a turning model, a running mob) is smeared along its
+ * path, as a camera with an open shutter sees it. Shutter: how long it stays open, a part of the time between frames
+ * (0.5; 1 = the whole move); Samples: reads along each pixel's path (4 to 16, 8). As DrawnUi.Net and DrawnUI for Rust.
+ */
+export interface MotionBlur { Shutter?: number; Samples?: number }
+
 /** The kinds of Fog. */
 export const enum FogKind { None = 0, Linear = 1, Exp2 = 2 }
 

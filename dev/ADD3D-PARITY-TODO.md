@@ -21,6 +21,8 @@ DrawnUi.Net-alpha dev/Add3d-features.md, "Model and Scene".
 14. done: Lights (Light.Directional / Point / Spot / Sky, the shared LIGHTS_SKSL library compiled into the surface program, sky left out under an environment) and shadow maps for the first sun and the first spot. Not yet: UseAppLights (needs canvas-wide lights in core, as DrawnView.SetLights), lights for 2D effects (ShaderLights).
 15. done: LightShafts (Strength, Length, SunSize): Rust's quarter-size shafts pass from the depth, the sun = first Directional light.
 16. done: MirrorFloor (Strength, Fade) on both controls: Rust mirror_of, the mirrored pass first with the fade program variant, the environment background under it.
+17. done: MotionBlur (Shutter, Samples) on both controls: the move since the frame before written with the scene (Rust u_before, second target RG16F or RGBA16F with the depth in .ba), Rust's tiles / near / gather passes, one more frame once a move stops. Batch copies: the camera's move only (copies moved by a new revision count as still).
+18. done: SkiaModel3D.NodePosition.
 
 ## Found on the way (not chased)
 
