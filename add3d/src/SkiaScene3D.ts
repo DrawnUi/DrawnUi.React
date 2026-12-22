@@ -1,4 +1,5 @@
 // A 3D layer over a 2D game field: many objects, one pass. Port of DrawnUi.Add3d SkiaScene3D (.NET) and drawnui-add3d.
+import type { Light3D } from "./lights";
 import { EnvLook, type Environment3D } from "./environment";
 import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
 import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, TransformDir, TransformPoint, type Mat4, type Quat, type Vec3 } from "./math";
@@ -79,6 +80,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private fog?: Fog;
   private ao?: AmbientOcclusion;
   private environment?: Environment3D;
+  private lights?: readonly Light3D[];
   private shadowsOn = false;
   private groundShadow = 0.35;
   private shadowSoftness = 0.5;
@@ -146,6 +148,13 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
 
   private Quality(): ShadowQuality3D { return this.shadowsOn ? this.shadowQuality ?? Add3dSettings.Shadows : ShadowQuality3D.Off; }
   private Blobbed(o: Object3D, q: ShadowQuality3D): boolean { return q === ShadowQuality3D.Blob || (q === ShadowQuality3D.Maps && !!o.Blob); }
+
+  /**
+   * Its own lights in place of the look's key light (none by default; Light.Directional, Point, Spot, Sky), in field space:
+   * a SkiaScene3D's layer points (x right, y down the field, z up), a SkiaModel3D's model as framed (center 0, radius 1).
+   */
+  get Lights(): readonly Light3D[] | undefined { return this.lights; }
+  set Lights(value: readonly Light3D[] | undefined) { this.lights = value?.length ? [...value] : undefined; this.Redraw(); }
 
   /** An HDR panorama that lights it from all around and that its polished parts mirror (none by default); Background also draws it behind. */
   get Environment(): Environment3D | undefined { return this.environment; }
@@ -913,12 +922,12 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       const groundToWorld = this.GroundToWorld();
       // blob objects draw nothing into the maps: without any other caster there are none
       if (quality === ShadowQuality3D.Maps && boxes.some((b) => !this.Blobbed(b[2], quality)))
-        shadows = ShadowsOf(TransformDir(this.items[0].Field!, OWN_LIGHT), lo, hi, this.shadowSoftness, this.groundShadow, groundToWorld, w, h, this.shadowReach > 0 ? [viewProj, this.shadowReach] : undefined);
+        shadows = ShadowsOf(this.lights, TransformDir(this.items[0].Field!, OWN_LIGHT), lo, hi, this.shadowSoftness, this.groundShadow, groundToWorld, w, h, this.shadowReach > 0 ? [viewProj, this.shadowReach] : undefined);
       if (this.groundShadow > 0 && boxes.some((b) => this.Blobbed(b[2], quality))) blobs = this.BlobsOf(boxes, quality, groundToWorld, viewProj);
     }
     // a selection outlines its object only (none when it is hidden)
     const outline = sel ? (target ? sel.Width : 0) : this.outlineWidth;
-    return renderer.Draw(this.target, this.items, count, { Shadows: shadows, Blobs: blobs, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(w, h) / scale } : undefined }, viewProj, w, h);
+    return renderer.Draw(this.target, this.items, count, { Shadows: shadows, Blobs: blobs, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(w, h) / scale } : undefined }, viewProj, w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }

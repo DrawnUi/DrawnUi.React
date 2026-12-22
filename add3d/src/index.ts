@@ -9,3 +9,4 @@ export { Codecs3D } from "./codecs";
 export { PostChain3D, type PostPass3D } from "./sksl";
 
 export { EnvironmentImage, type Environment3D } from "./environment";
+export { Light, LightKind, LIGHTS_SKSL, LightUniforms, type Light3D } from "./lights";

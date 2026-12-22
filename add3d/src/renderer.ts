@@ -2,6 +2,7 @@
 // It draws on CanvasKit's own WebGL2 context: each control's objects in one pass into its own texture (an FBO), which
 // CanvasKit then shows as an image; CanvasKit's GL state is reset after the GL calls, as CanvasKit does after its own
 // texture uploads. The shaders are those of DrawnUI for Rust and .NET, so every engine draws the same.
+import { LIGHTS_SKSL, LIGHT_SHADOW_SKSL, LightUniforms, type Light3D } from "./lights";
 import { BAND_H, BAND_SAMPLES, BAND_W, BandRough, LevelRough, LevelSamples, ROUGH_BANDS, type EnvData } from "./environment";
 import { EnvBackgroundFs, EnvPrefilterFs, PostVs } from "./shaders.g";
 import type { Image, Surface } from "canvaskit-wasm";
@@ -53,22 +54,24 @@ const WithInstancePan = (vs: string) => vs.replace("mat4 m = model * skin;", `#i
  * own variants (`DUI_SKINNED`, `DUI_CUT`), so the others never pay for them. No mirror floor here: its clip is compiled
  * out, as DrawnUi.Net does for scenes without one.
  */
-export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[], shadows = 0): { Vs: string; Fs: string; Decls: Decl[] } {
+export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[], shadows = 0, lights = false): { Vs: string; Fs: string; Decls: Decl[] } {
   const header = `#version 300 es\n#define DUI_INSTANCING\n#define DUI_MAX_JOINTS ${maxJoints}\n#define DUI_MORPH\n`;
   const decls: Decl[] = [];
   // DrawnUI for Rust with_slots: the slots' defines, the SkSL prelude, their uniforms declared once, each slot's code
-  const slots = (text: string, list: Slot[], define: string) => {
+  const slots = (text: string, list: Slot[], define: string, library = "") => {
     const own: Decl[] = [];
     const used = list.filter((s) => sksl?.[s]);
     if (used.length === 0 && !define) return text;
-    const code = used.map((s) => SlotCode(s, sksl![s]!, own)).join("");
+    const code = used.map((s) => SlotCode(s, sksl![s]!, own)).join("") + (library ? SlotCode(undefined, library, own) : "");
     let insert = used.map((s) => `#define DUI_${Slot[s].toUpperCase()}\n`).join("") + define + SkslPrelude;
     insert += GlslDeclarations(own.filter((d, i) => own.findIndex((e) => e.Name === d.Name) === i)) + code;
     for (const d of own) if (!decls.some((e) => e.Name === d.Name)) decls.push(d);
     return text.replace("precision mediump float;", "precision highp float;").replace("//DUI_SLOTS\n", insert);
   };
   const vs = slots(WithInstancePan(MainVs), [Slot.Movement], skinned ? "#define DUI_SKINNED\n" : "").replace("#version 300 es\n", header);
-  const fs = slots(MainFs.replace("if (u_mirror_fade.x > 0.0)", "if (false)"), [Slot.Color, Slot.Alpha, Slot.Normal, Slot.Glow], cut ? "#define DUI_CUT\n" : "")
+  // the app's lights: the library, its shadow hook reading this surface's shadow maps (DrawnUI for Rust with_slots)
+  const library = lights ? LIGHTS_SKSL.replace(LIGHT_SHADOW_SKSL, "float lightShadow(int i, float3 position) { return dui_light_shadow(i, position, normalize(mat3(u_field) * v_nrm)); }") : "";
+  const fs = slots(MainFs.replace("if (u_mirror_fade.x > 0.0)", "if (false)"), [Slot.Color, Slot.Alpha, Slot.Normal, Slot.Glow], (cut ? "#define DUI_CUT\n" : "") + (lights ? "#define DUI_LIGHTS\n" : ""), library)
     // the shadow maps it reads, before the shadow code (DrawnUI for Rust slot_texts)
     .replace("#version 300 es\n", shadows > 0 ? `${header}#define DUI_SHADOWS ${shadows}\n` : header);
   return { Vs: vs, Fs: fs, Decls: decls };
@@ -138,7 +141,9 @@ export interface RenderStyle {
   ShaderUniforms?: Map<string, number[]>;
   ShaderImages?: Map<string, Image3D>;
   Fog?: Fog;
-  /** Shadow maps of the look's own light, and the floor showing them (shadows.ts ShadowsOf). */
+  /** The app's lights (lights.ts), in field space; none = the look's own key light. */
+  Lights?: readonly Light3D[];
+  /** Shadow maps of the lights, and the floor showing them (shadows.ts ShadowsOf). */
   Shadows?: Shadows3D;
   /** An environment that is read: it lights from all around, polished parts mirror it, Background draws it behind. */
   Environment?: { Data: EnvData; Look: [number, number, number, number]; Background: boolean };
@@ -359,10 +364,10 @@ export class Renderer3D {
 
   /** Starts compiling and linking one program variant without asking for its status (drawnui-cross 6bn). */
   private StartVariant(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[]): Program3D {
-    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${SlotKey(slots)}${this.shadowCount ? `#${this.shadowCount}` : ""}`;
+    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${SlotKey(slots)}${this.shadowCount ? `#${this.shadowCount}` : ""}${this.lightValues ? "L" : ""}`;
     let v = this.programs.get(key);
     if (v) return v;
-    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots, this.shadowCount);
+    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots, this.shadowCount, !!this.lightValues);
     v = { Vs: this.Shader(gl.VERTEX_SHADER, texts.Vs), Fs: this.Shader(gl.FRAGMENT_SHADER, texts.Fs), Program: gl.createProgram(), Decls: texts.Decls };
     if (v.Program && v.Vs && v.Fs) { gl.attachShader(v.Program, v.Vs); gl.attachShader(v.Program, v.Fs); gl.linkProgram(v.Program); }
     this.programs.set(key, v);
@@ -787,6 +792,7 @@ export class Renderer3D {
     this.frame = { ViewProj: viewProj, Eye: Eye(viewProj), Style: style, W: w, H: h, Target: target, Copied: false, Fb: fb!, Post: post, Pick: 0 };
     const shadows = style.Shadows?.Casters.length ? style.Shadows : undefined;
     this.shadowCount = shadows ? Math.min(shadows.Casters.length, 2) : 0;
+    this.lightValues = style.Lights?.length ? LightValues(style.Lights, !!env) : undefined;
     if (shadows) this.ShadowMaps(target, shadows, items, count, fb!, w, h);
     this.frameSet.clear();
     this.current = undefined;
@@ -874,6 +880,7 @@ export class Renderer3D {
       gl.polygonOffset(1.5, 4);
       gl.cullFace(gl.BACK);
       this.pass = { Outline: false, Blend: false };
+      this.Waiting = false;
       for (let k = 0; k < n; k++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, t.ShadowFrames[k]);
         gl.viewport(0, 0, s.Map, s.Map);
@@ -884,6 +891,8 @@ export class Renderer3D {
         for (let o = 0; o < count; o++) if (items[o].Casts !== false) this.DrawItem(items[o], false, false);
       }
       this.frame = main;
+      // a program still compiling drew nothing into the maps: drawn again next frame
+      if (this.Waiting) t.ShadowKey = -1;
       this.frameSet.clear(); this.passSet.clear(); this.current = undefined;
       gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.colorMask(true, true, true, true);
@@ -898,6 +907,8 @@ export class Renderer3D {
   }
 
   private envOn = false;
+  /** The lights' uniforms this frame; undefined = no app lights (the programs without the library). */
+  private lightValues?: Map<string, number[]>;
   /** The panoramas on this context by their id: levels as mipmaps and the rough bands; null = could not be made. */
   // ponytail: kept for the context's life; free them when an app swaps many panoramas.
   private readonly envs = new Map<number, [WebGLTexture, WebGLTexture] | null>();
@@ -1150,7 +1161,7 @@ export class Renderer3D {
       gl.uniform1f(u.Exposure, f.Style.Exposure ?? 1);
       gl.uniform1i(u.EnvOn, this.envOn ? 1 : 0);
       if (this.envOn) { gl.uniform4fv(u.EnvSh, f.Style.Environment!.Data.Sh); gl.uniform4fv(u.EnvLook, f.Style.Environment!.Look); }
-      if (v.Size) this.SlotInputs(v);
+      if (v.Size || v.Slotted?.length) this.SlotInputs(v);
     }
     if (!this.passSet.has(v)) {
       this.passSet.add(v);
@@ -1196,7 +1207,7 @@ export class Renderer3D {
   /** What the slots read: their size, iTime, iResolution, the app's uniforms and images (DrawnUI for Rust slot_inputs). */
   private SlotInputs(v: Program3D): void {
     const gl = this.gl, style = this.frame.Style, [w, h] = style.ShaderSize ?? [512, 512];
-    gl.uniform2f(v.Size!, w, h);
+    if (v.Size) gl.uniform2f(v.Size, w, h);
     let unit = 0;
     for (const { At: at, Decl: d } of v.Slotted ?? []) {
       if (!at) continue;
@@ -1224,7 +1235,7 @@ export class Renderer3D {
         gl.uniform1i(at, u);
         continue;
       }
-      const kind = Kind(d.Ty), values = style.ShaderUniforms?.get(d.Name);
+      const kind = Kind(d.Ty), values = this.lightValues?.get(d.Name) ?? style.ShaderUniforms?.get(d.Name);
       if (!kind || !values) continue;
       const [n, ints] = kind, per = n < 0 ? n * n : n;
       const count = Math.min(Math.floor(values.length / per), Number(d.Array.replace(/[[\]]/g, "")) || 1);
@@ -1360,3 +1371,15 @@ export class Renderer3D {
 const ZERO2: [number, number] = [0, 0];
 const ZERO3: [number, number, number] = [0, 0, 0];
 const GLASS_NONE: [number, number, number] = [0, 1.5, 0];
+
+/** The lights' uniforms, made once per lights list; with an environment the sky is left out (it lights in its place). */
+const lightCache = new WeakMap<readonly Light3D[], [Map<string, number[]>, Map<string, number[]>]>();
+function LightValues(lights: readonly Light3D[], env: boolean): Map<string, number[]> {
+  let c = lightCache.get(lights);
+  if (!c) {
+    const all = new Map(LightUniforms(lights));
+    c = [all, new Map([...all, ["iSkyTop", [0, 0, 0]], ["iSkyBottom", [0, 0, 0]]])];
+    lightCache.set(lights, c);
+  }
+  return c[env ? 1 : 0];
+}

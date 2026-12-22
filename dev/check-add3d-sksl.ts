@@ -1,6 +1,10 @@
 // The 3D add-on's SkSL text handling and post-chain routing: ports of DrawnUI for Rust's shaders.rs and post.rs tests.
 import { Kind, PostChain3D, Slot, SlotCode, type Decl } from "../add3d/src/sksl.ts";
 import { ProgramTexts } from "../add3d/src/renderer.ts";
+import { Light, LIGHTS_SKSL, LIGHT_SHADOW_SKSL, LightUniforms } from "../add3d/src/lights.ts";
+import { Super } from "../src/index.ts";
+
+declare const CanvasKitInit: (o: { locateFile: () => string }) => Promise<any>;
 
 let failed = 0;
 const check = (name: string, ok: boolean) => { console.log(`${ok ? "ok  " : "FAIL"} ${name}`); if (!ok) failed++; };
@@ -45,5 +49,21 @@ check("slot programs: color in the fragment text, movement in the vertex text", 
 check("slot programs: both stages' uniforms listed once", same(t.Decls.map((d) => d.Name).sort(), ["iTime", "uTint"]));
 check("no slots: the plain texts", !ProgramTexts(64, false, false).Fs.includes("dui_eval"));
 
+async function Lights() {
+// colors parse through CanvasKit
+(Super as unknown as { CK: unknown }).CK = await CanvasKitInit({ locateFile: () => `${process.cwd()}/node_modules/canvaskit-wasm/bin/full/canvaskit.wasm` });
+// lights as DrawnUI for Rust packs_lights_and_sky / the_shadow_hook_is_in_the_library_once
+check("the shadow hook is in the library once", LIGHTS_SKSL.split(LIGHT_SHADOW_SKSL).length === 2);
+const lu = new Map(LightUniforms([Light.Sky("#ffffff", "#000000"), Light.Point([1, 2, 3], "#ffffff", 2, 50), Light.Directional([0, 0, -2], "#ffffff")]));
+check("packs lights and sky", same(lu.get("iLightCount")!, [2]) && same(lu.get("iLightKind")!.slice(0, 2), [1, 0]) && same(lu.get("iLightPosition")!.slice(0, 3), [1, 2, 3])
+  && same(lu.get("iLightDirection")!.slice(3, 6), [0, 0, -1]) && same(lu.get("iLightColor")!.slice(0, 3), [2, 2, 2]) && same(lu.get("iSkyTop")!, [1, 1, 1]) && lu.get("iLightPosition")!.length === 24);
+const lt = ProgramTexts(64, false, false, undefined, 1, true);
+check("lights: library in the surface, its uniforms listed, shadow hook replaced", lt.Fs.includes("#define DUI_LIGHTS") && lt.Fs.includes("dui_light_shadow(i, position")
+  && lt.Decls.some((d) => d.Name === "iLightColor" && d.Array === "[8]"));
+
+}
+
+void Lights().then(() => {
 if (failed) { console.log(`FAILED: ${failed}`); process.exit(1); }
 console.log("OK: SkSL texts and post routing as DrawnUI for Rust");
+});

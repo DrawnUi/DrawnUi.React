@@ -1,6 +1,8 @@
 // Shadow maps as DrawnUI for Rust (drawnui-add3d render.rs `shadows`, `reach_sphere`) and DrawnUi.Net Shadows3D.Of:
-// the look's own key light casts them (app lights are not in React yet). Everything in field space, the lights' space.
-import { Invert, LookAt, Mul, OrthographicGl, Project, TransformPoint, Normalize, Length, Sub, type Mat4, type Vec3 } from "./math";
+// a map for the first sun and the first spot of the app's lights, else for the look's own key light. Everything in field
+// space, the lights' space.
+import { LightKind, type Light3D } from "./lights";
+import { Invert, LookAt, Mul, OrthographicGl, PerspectiveGl, Project, TransformPoint, Normalize, Length, Sub, type Mat4, type Vec3 } from "./math";
 import { Eye } from "./renderer";
 
 /** A light casting shadows: its index among the app's lights (-1 = the look's own), field space to its map, its bias. */
@@ -73,7 +75,7 @@ function ReachSphere(viewProj: Mat4, reach: number, field: Mat4): [Vec3, number]
  * space). `soft` 0 hard to 1 soft, `ground` the floor's darkness (0 = none), `width` x `height` the control's pixels.
  * `reach`: the camera and how far from it the sun's shadows go (undefined = the map covers the whole model).
  */
-export function ShadowsOf(ownLight: Vec3, lo: Vec3, hi: Vec3, soft: number, ground: number, groundToWorld: Mat4, width: number, height: number, reach?: [Mat4, number]): Shadows3D {
+export function ShadowsOf(lights: readonly Light3D[] | undefined, ownLight: Vec3, lo: Vec3, hi: Vec3, soft: number, ground: number, groundToWorld: Mat4, width: number, height: number, reach?: [Mat4, number]): Shadows3D {
   const center = scale(add(lo, hi), 0.5);
   const radius = Math.max(Length(Sub(hi, lo)) * 0.5, 1e-4);
   let near: [Vec3, number] | undefined;
@@ -86,23 +88,42 @@ export function ShadowsOf(ownLight: Vec3, lo: Vec3, hi: Vec3, soft: number, grou
   const map = Math.min(Math.max(pow2(Math.floor((Math.max(width, height) * 3) / 2)), 512), near ? 1024 : 2048);
   const bias = (extent: number) => (extent / map) * 1.5;
   const up = (d: Vec3): Vec3 => (Math.abs(d[2]) < 0.95 ? [0, 0, 1] : [0, 1, 0]);
-  const l = Length(ownLight) > 0 ? Normalize(ownLight) : ([0, 0, 1] as Vec3);
-  let [at, r] = near ?? [center, radius];
-  if (near) {
-    // on whole texels of the map across the light: the shadows' edges hold still while the camera moves
-    const turn = LookAt(new Float32Array(16), [0, 0, 0], scale(l, -1), up(l)), back = new Float32Array(16);
-    const texel = (2 * r) / map, c = TransformPoint(turn, at);
-    Invert(back, turn);
-    at = TransformPoint(back, [Math.round(c[0] / texel) * texel, Math.round(c[1] / texel) * texel, c[2]]);
+  const sun = (toLight: Vec3, light: number): Caster3D => {
+    const l = Length(toLight) > 0 ? Normalize(toLight) : ([0, 0, 1] as Vec3);
+    let [at, r] = near ?? [center, radius];
+    if (near) {
+      // on whole texels of the map across the light: the shadows' edges hold still while the camera moves
+      const turn = LookAt(new Float32Array(16), [0, 0, 0], scale(l, -1), up(l)), back = new Float32Array(16);
+      const texel = (2 * r) / map, c = TransformPoint(turn, at);
+      Invert(back, turn);
+      at = TransformPoint(back, [Math.round(c[0] / texel) * texel, Math.round(c[1] / texel) * texel, c[2]]);
+    }
+    // back far enough toward the light to keep every caster of the model in the map
+    const away = Math.max(r * 3, dot(Sub(center, at), l) + radius + r * 0.5);
+    const view = LookAt(new Float32Array(16), add(at, scale(l, away)), at, up(l));
+    // deep enough to reach the floor where long shadows fall
+    return { Light: light, ViewProj: Mul(new Float32Array(16), OrthographicGl(new Float32Array(16), -r, r, -r, r, r * 0.5, away + r * 11), view), Bias: bias(2 * r) };
+  };
+  const spot = (position: Vec3, direction: Vec3, range: number, outer: number, light: number): Caster3D => {
+    const d = Length(direction) > 0 ? Normalize(direction) : ([0, 0, -1] as Vec3);
+    const distance = Length(Sub(center, position));
+    const far = range > 0 ? range : distance + radius * 8, nearZ = Math.max(far * 0.002, radius * 0.01);
+    const fov = (Math.min(Math.max(outer * 2 + 4, 10), 160) * Math.PI) / 180;
+    const view = LookAt(new Float32Array(16), position, add(position, d), up(d));
+    return { Light: light, ViewProj: Mul(new Float32Array(16), PerspectiveGl(new Float32Array(16), fov, 1, nearZ, far), view), Bias: bias(2 * Math.max(distance, radius) * Math.tan(fov * 0.5)) };
+  };
+  const casters: Caster3D[] = [];
+  let haveSun = false, haveSpot = false, index = 0;
+  for (const l of lights ?? []) {
+    if (l.Kind === LightKind.Sky) continue;
+    if (l.Kind === LightKind.Directional && !haveSun) { haveSun = true; casters.push(sun(scale(l.Direction ?? [0, 0, -1], -1), index)); }
+    else if (l.Kind === LightKind.Spot && !haveSpot) { haveSpot = true; casters.push(spot(l.Position ?? [0, 0, 0], l.Direction ?? [0, 0, -1], l.Range ?? 0, l.Outer ?? 0, index)); }
+    index++;
   }
-  // back far enough toward the light to keep every caster of the model in the map
-  const away = Math.max(r * 3, dot(Sub(center, at), l) + radius + r * 0.5);
-  const view = LookAt(new Float32Array(16), add(at, scale(l, away)), at, up(l));
-  // deep enough to reach the floor where long shadows fall
-  const viewProj = Mul(new Float32Array(16), OrthographicGl(new Float32Array(16), -r, r, -r, r, r * 0.5, away + r * 11), view);
+  if (!lights?.length) casters.push(sun(ownLight, -1));
   const x = center[0], y = center[1], z = lo[2], q = radius * 6;
   return {
-    Casters: [{ Light: -1, ViewProj: viewProj, Bias: bias(2 * r) }],
+    Casters: casters,
     Map: map,
     // reads up to 3 texels apart stay smooth (each is itself a 2 x 2 comparison); farther, steps show
     Soft: 0.5 + 2.5 * Math.min(Math.max(soft, 0), 1),
