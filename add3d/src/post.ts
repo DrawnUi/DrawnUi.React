@@ -5,6 +5,16 @@
 import { PostDofFs, PostDownFs, PostLastFs, PostUpFs, PostVs } from "./shaders.g";
 import type { Bloom, DepthOfField } from "./types";
 import type { Mat4 } from "./math";
+import { GlslDeclarations, Kind, SkslPrelude, SlotCode, type Decl, type PostChain3D } from "./sksl";
+
+/** What the app's SkSL reads: iTime, its uniforms, its images (`uniform shader`) as textures. */
+export interface ShaderInputs { Time: number; Uniforms: Map<string, number[]>; Image: (name: string) => WebGLTexture | null }
+
+/** A compiled post stage: the last pass's places plus the app's uniforms and children. */
+interface Stage extends Pass { Decls: Decl[] }
+
+/** Texture units of a stage's own images (after the post's 0..9). */
+const CHILD_UNIT = 10;
 
 /** Levels of the glow's chain and how much each adds (radius 0 keeps these, 1 widens them). */
 const BLOOM_LEVELS = 4;
@@ -23,6 +33,9 @@ export interface Post3D {
   /** Smooth edges: the multisampled frame drawn into, resolved into Frame (both targets). */
   Msaa: WebGLFramebuffer | null; MsaaColor: WebGLRenderbuffer | null; MsaaDepth: WebGLRenderbuffer | null; MsaaSecond: WebGLRenderbuffer | null;
   Samples: number;
+  /** The images a post chain writes, sized by its Scales, and the chain they were made for. */
+  Extra: Level[];
+  Route?: PostChain3D;
 }
 
 /** The program and uniform places of one post pass. */
@@ -32,6 +45,8 @@ interface Pass { Program: WebGLProgram; U: Record<string, WebGLUniformLocation |
 export class PostPrograms {
   private down?: Pass; private up?: Pass; private last?: Pass; private dof?: Pass;
   private vao: WebGLVertexArrayObject | null = null;
+  /** The app's post stages by text, recent first, failures kept so a bad text compiles once (DrawnUI for Rust: 16). */
+  private readonly stages: { Source: string; Intermediate: boolean; Stage?: Stage }[] = [];
   /** The GL cannot draw into half floats (no EXT_color_buffer_float): post stays off, said once. */
   NoHalfFloat = false;
 
@@ -51,16 +66,63 @@ export class PostPrograms {
       console.warn(`[SkiaModel3D] post shader: ${gl.getShaderInfoLog(f) || gl.getShaderInfoLog(v) || "did not link"}`);
     gl.deleteShader(v); gl.deleteShader(f);
     const U: Pass["U"] = {};
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { gl.deleteProgram(p); return { Program: null as unknown as WebGLProgram, U }; }
     for (const n of names) U[n] = gl.getUniformLocation(p, n);
     return { Program: p, U };
+  }
+
+  private static readonly LAST = ["u_scene", "u_bloom", "u_strength", "u_tone", "u_exposure", "u_blur", "u_blurred", "u_near", "u_aa", "u_ao_on", "u_ao",
+    "u_shafts_on", "u_shafts", "u_shafts_color", "u_dof_on", "u_dofed", "u_dof_depth", "u_dof_ba", "u_dof_inverse", "u_dof"];
+
+  /** The last pass with the app's SkSL `post` (an intermediate stage when asked), compiled the first time; undefined when it fails. */
+  private Stage(text: string, intermediate: boolean): Stage | undefined {
+    const at = this.stages.findIndex((e) => e.Source === text && e.Intermediate === intermediate);
+    if (at >= 0) { const e = this.stages.splice(at, 1)[0]; this.stages.unshift(e); return e.Stage; }
+    const decls: Decl[] = [];
+    const code = SlotCode(undefined, text, decls);
+    let fs = PostLastFs.replace("//DUI_POST_BEGIN", "#define DUI_POST").replace("//DUI_POST\n", SkslPrelude + GlslDeclarations(decls) + code);
+    if (intermediate) fs = fs.replace("#define DUI_POST", "#define DUI_INTERMEDIATE\n#define DUI_POST");
+    const pass = this.Link(fs, [...PostPrograms.LAST, "u_previous", "u_input", "iTime", "iResolution", ...decls.map((d) => d.Name)]);
+    const stage = pass.Program ? { ...pass, Decls: decls } : undefined;
+    this.stages.unshift({ Source: text, Intermediate: intermediate, Stage: stage });
+    if (this.stages.length > 16) { const old = this.stages.pop(); if (old?.Stage) this.gl.deleteProgram(old.Stage.Program); }
+    return stage;
+  }
+
+  /** iTime, iResolution, the app's uniforms and images for a stage in use. */
+  private Inputs(st: Stage, inputs: ShaderInputs, w: number, h: number): void {
+    const gl = this.gl, U = st.U;
+    gl.uniform1f(U.iTime, inputs.Time);
+    gl.uniform2f(U.iResolution, w, h);
+    let unit = CHILD_UNIT;
+    for (const d of st.Decls) {
+      const at = U[d.Name];
+      if (!at || d.Name === "iTime" || d.Name === "iResolution") continue;
+      if (d.Ty === "shader") {
+        gl.activeTexture(gl.TEXTURE0 + unit); gl.bindSampler(unit, null); gl.bindTexture(gl.TEXTURE_2D, inputs.Image(d.Name));
+        gl.uniform1i(at, unit++);
+        continue;
+      }
+      const kind = Kind(d.Ty), v = inputs.Uniforms.get(d.Name);
+      if (!kind || !v) continue;
+      const [n, ints] = kind, per = n < 0 ? n * n : n;
+      const len = Number(d.Array.replace(/[[\]]/g, "")) || 1;
+      const count = Math.min(Math.floor(v.length / per), len);
+      if (count === 0) continue;
+      const data = v.slice(0, count * per);
+      if (ints) { const iv = new Int32Array(data); [gl.uniform1iv, gl.uniform2iv, gl.uniform3iv, gl.uniform4iv][n - 1].call(gl, at, iv); continue; }
+      const fv = new Float32Array(data);
+      if (n > 0) [gl.uniform1fv, gl.uniform2fv, gl.uniform3fv, gl.uniform4fv][n - 1].call(gl, at, fv);
+      else [gl.uniformMatrix2fv, gl.uniformMatrix3fv, gl.uniformMatrix4fv][-n - 2].call(gl, at, false, fv);
+    }
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   private Ready(): void {
     if (this.last) return;
     this.down = this.Link(PostDownFs, ["u_src", "u_texel", "u_threshold"]);
     this.up = this.Link(PostUpFs, ["u_small", "u_texel", "u_small_gain", "u_level", "u_level_gain"]);
-    this.last = this.Link(PostLastFs, ["u_scene", "u_bloom", "u_strength", "u_tone", "u_exposure", "u_blur", "u_blurred", "u_near", "u_aa", "u_ao_on", "u_ao",
-      "u_shafts_on", "u_shafts", "u_shafts_color", "u_dof_on", "u_dofed", "u_dof_depth", "u_dof_ba", "u_dof_inverse", "u_dof"]);
+    this.last = this.Link(PostLastFs, PostPrograms.LAST);
     this.dof = this.Link(PostDofFs, ["u_scene", "u_dof_depth", "u_dof_ba", "u_dof_inverse", "u_dof"]);
     this.vao = this.gl.createVertexArray();
   }
@@ -80,20 +142,21 @@ export class PostPrograms {
 
   static Free(gl: WebGL2RenderingContext, p: Post3D | undefined): void {
     if (!p) return;
-    for (const l of [...p.Down, ...p.Up, ...(p.Dof ? [p.Dof] : [])]) { gl.deleteFramebuffer(l.Frame); gl.deleteTexture(l.Texture); }
+    for (const l of [...p.Down, ...p.Up, ...p.Extra, ...(p.Dof ? [p.Dof] : [])]) { gl.deleteFramebuffer(l.Frame); gl.deleteTexture(l.Texture); }
     gl.deleteFramebuffer(p.Frame); gl.deleteTexture(p.Color); gl.deleteRenderbuffer(p.Depth); gl.deleteTexture(p.Second);
     gl.deleteFramebuffer(p.Msaa); gl.deleteRenderbuffer(p.MsaaColor); gl.deleteRenderbuffer(p.MsaaDepth); gl.deleteRenderbuffer(p.MsaaSecond);
   }
 
   /** The frames for this size and these effects (made or re-made here), undefined when post is off or cannot draw. */
-  Ensure(old: Post3D | undefined, on: boolean, dof: boolean, w: number, h: number, samples: number): Post3D | undefined {
+  Ensure(old: Post3D | undefined, on: boolean, dof: boolean, chain: PostChain3D | undefined, w: number, h: number, samples: number): Post3D | undefined {
     const gl = this.gl;
-    if (old && (!on || this.NoHalfFloat || old.W !== w || old.H !== h || !!old.Dof !== dof || old.Samples !== samples)) {
+    const depth = dof || !!chain;
+    if (old && (!on || this.NoHalfFloat || old.W !== w || old.H !== h || !!old.Dof !== dof || !!old.Second !== depth || old.Samples !== samples)) {
       PostPrograms.Free(gl, old);
       old = undefined;
     }
     if (!on || this.NoHalfFloat) return undefined;
-    if (old) return old;
+    if (old) { this.Route(old, chain); return old; }
     this.Ready();
     const scene = this.HalfLevel(w, h);
     const Depth = gl.createRenderbuffer()!;
@@ -101,7 +164,7 @@ export class PostPrograms {
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, Depth);
     let Second: WebGLTexture | null = null;
-    if (dof) {
+    if (depth) {
       const s = this.HalfLevel(w, h, true);
       gl.deleteFramebuffer(s.Frame);
       Second = s.Texture;
@@ -116,7 +179,7 @@ export class PostPrograms {
     while (Down.length < BLOOM_LEVELS && sw >= 4 && sh >= 4) { sw >>= 1; sh >>= 1; Down.push(this.HalfLevel(sw, sh)); }
     const Up = Down.slice(0, Math.max(0, Down.length - 1)).map((l) => this.HalfLevel(l.W, l.H));
     const Dof = dof ? this.HalfLevel(Math.max(1, w >> 1), Math.max(1, h >> 1)) : null;
-    const post: Post3D = { W: w, H: h, Frame: scene.Frame, Color: scene.Texture, Depth, Second, Down, Up, Dof, Msaa: null, MsaaColor: null, MsaaDepth: null, MsaaSecond: null, Samples: samples };
+    const post: Post3D = { W: w, H: h, Frame: scene.Frame, Color: scene.Texture, Depth, Second, Down, Up, Dof, Msaa: null, MsaaColor: null, MsaaDepth: null, MsaaSecond: null, Samples: samples, Extra: [] };
     if (samples > 1) {
       const rb = (format: number) => { const r = gl.createRenderbuffer()!; gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, format, w, h); return r; };
       post.Msaa = gl.createFramebuffer();
@@ -125,7 +188,7 @@ export class PostPrograms {
       gl.bindFramebuffer(gl.FRAMEBUFFER, post.Msaa);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, post.MsaaColor);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, post.MsaaDepth);
-      if (dof) {
+      if (depth) {
         post.MsaaSecond = rb(gl.RG16F);
         gl.bindFramebuffer(gl.FRAMEBUFFER, post.Msaa);
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.RENDERBUFFER, post.MsaaSecond);
@@ -138,7 +201,20 @@ export class PostPrograms {
       PostPrograms.Free(gl, post);
       return undefined;
     }
+    this.Route(post, chain);
     return post;
+  }
+
+  /** The chain's images at their sizes (made again only when the sizes change). */
+  private Route(p: Post3D, chain: PostChain3D | undefined): void {
+    if (p.Route === chain) return;
+    const scales = chain?.Scales ?? [];
+    const had = p.Route?.Scales ?? [];
+    if (scales.length !== had.length || scales.some((s, i) => s !== had[i])) {
+      for (const l of p.Extra) { this.gl.deleteFramebuffer(l.Frame); this.gl.deleteTexture(l.Texture); }
+      p.Extra = scales.map((d) => this.HalfLevel(Math.max(1, Math.floor(p.W / d)), Math.max(1, Math.floor(p.H / d))));
+    }
+    p.Route = chain;
   }
 
   /** Resolves the multisampled frame into the scene frame, one target at a time. */
@@ -161,7 +237,8 @@ export class PostPrograms {
   }
 
   /** After the scene is in `p.Frame`: depth of field, the glow's chain down and up, then the last pass into `output`. */
-  Run(p: Post3D, bloomAsked: Bloom | undefined, dof: { Lens: DepthOfField; Inverse: Mat4 } | undefined, tone: number, exposure: number, output: WebGLFramebuffer, aa: boolean): void {
+  Run(p: Post3D, bloomAsked: Bloom | undefined, dof: { Lens: DepthOfField; Inverse: Mat4 } | undefined, chain: PostChain3D | undefined, inputs: ShaderInputs, inverse: Mat4,
+    tone: number, exposure: number, output: WebGLFramebuffer, aa: boolean): void {
     const gl = this.gl;
     const bloom = bloomAsked ?? { Strength: 0, Radius: 0.4, Threshold: 1 };
     const n = bloomAsked ? p.Down.length : 0;
@@ -169,7 +246,7 @@ export class PostPrograms {
     const factor = (i: number) => BLOOM_FACTORS[i] + (1.2 - 2 * BLOOM_FACTORS[i]) * radius;
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
     gl.bindVertexArray(this.vao);
-    for (let unit = 0; unit < 8; unit++) gl.bindSampler(unit, null);
+    for (let unit = 0; unit < 10; unit++) gl.bindSampler(unit, null);
     const into = (f: WebGLFramebuffer, w: number, h: number) => { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, w, h); };
     const bind = (unit: number, t: WebGLTexture | null) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); };
     const lens = dof ? [dof.Lens.FocusDistance, dof.Lens.FocusRange ?? 0.36, dof.Lens.Aperture ?? 0.087, dof.Lens.MaxBlur ?? 0.035].map((v) => Math.max(v, 0)) : undefined;
@@ -214,8 +291,38 @@ export class PostPrograms {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
     }
-    const l = this.last!, L = l.U;
+    // intermediate passes run in linear space; compositing and tone mapping happen once in the last pass; a stage that
+    // does not compile drops the whole chain
+    let previous = p.Color, input = p.Color;
+    let custom: Stage | undefined;
+    if (chain && p.Extra.length === chain.Scales.length) {
+      let valid = true;
+      for (let i = 0; i < chain.Slots.length; i++) {
+        const st = this.Stage(chain.Passes[i].Shader, true);
+        if (!st) { valid = false; break; }
+        const out = p.Extra[chain.Slots[i]];
+        const tap = chain.Inputs[i] < 0 ? p.Color : p.Extra[chain.Inputs[i]].Texture;
+        into(out.Frame, out.W, out.H);
+        gl.useProgram(st.Program);
+        bind(0, p.Color); bind(7, p.Second); bind(8, previous); bind(9, tap);
+        gl.uniform1i(st.U.u_scene, 0); gl.uniform1i(st.U.u_dof_depth, 7); gl.uniform1i(st.U.u_dof_ba, 0);
+        gl.uniformMatrix4fv(st.U.u_dof_inverse, false, inverse);
+        gl.uniform1i(st.U.u_previous, 8); gl.uniform1i(st.U.u_input, 9);
+        this.Inputs(st, inputs, out.W, out.H);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        previous = out.Texture;
+      }
+      const lastInput = chain.Inputs[chain.Inputs.length - 1];
+      input = lastInput >= 0 ? p.Extra[lastInput].Texture : p.Color;
+      if (valid) custom = this.Stage(chain.Passes[chain.Passes.length - 1].Shader, false);
+    }
+    const l = custom ?? this.last!, L = l.U;
     gl.useProgram(l.Program);
+    if (custom) {
+      bind(8, previous); bind(9, input);
+      gl.uniform1i(L.u_previous, 8); gl.uniform1i(L.u_input, 9);
+      this.Inputs(custom, inputs, p.W, p.H);
+    }
     into(output, p.W, p.H);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
     const glow = n >= 2 && p.Up.length > 0;
@@ -232,11 +339,12 @@ export class PostPrograms {
     gl.uniform1i(L.u_ao_on, 0); gl.uniform1i(L.u_shafts_on, 0);
     gl.uniform1i(L.u_dof_on, dofed ? 1 : 0);
     bind(6, dofed);
-    bind(7, dofed ? p.Second : null);
+    bind(7, dofed || custom ? p.Second : null);
     gl.uniform1i(L.u_dofed, 6); gl.uniform1i(L.u_dof_depth, 7); gl.uniform1i(L.u_dof_ba, 0);
-    if (dof && lens) { gl.uniformMatrix4fv(L.u_dof_inverse, false, dof.Inverse); gl.uniform4fv(L.u_dof, lens); }
+    gl.uniformMatrix4fv(L.u_dof_inverse, false, inverse);
+    if (lens) gl.uniform4fv(L.u_dof, lens);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    for (let unit = 0; unit < 8; unit++) bind(unit, null);
+    for (let unit = 0; unit < CHILD_UNIT + 4; unit++) bind(unit, null);
     gl.bindVertexArray(null);
     gl.useProgram(null);
   }

@@ -1,10 +1,11 @@
 // A 3D layer over a 2D game field: many objects, one pass. Port of DrawnUi.Add3d SkiaScene3D (.NET) and drawnui-add3d.
-import { ActionOnTickAnimator, SkiaControl, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
+import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
 import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, type Mat4, type Quat, type Vec3 } from "./math";
 import { Player3D } from "./player";
+import type { PostChain3D } from "./sksl";
 import { INSTANCE_FLOATS, Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { InstancedMesh3D, type MeshInstance3D } from "./instances";
-import { Finish3D, LOCAL, Scene3D, type MaterialOverride, type MorphWeights } from "./scene";
+import { Finish3D, LOCAL, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
 import { CameraViewProj, Look, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D, ToneMapping, type Bloom, type DepthOfField } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
@@ -70,6 +71,9 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private exposure = 1;
   private bloom?: Bloom;
   private dof?: DepthOfField;
+  private chain?: PostChain3D;
+  private readonly shaderUniforms = new Map<string, number[]>();
+  private readonly shaderImages = new Map<string, Image3D>();
   private outlineColor = "#000000";
   private gpuReady = false;
   private queued = false;
@@ -114,6 +118,22 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   /** Depth of field (undefined = all sharp): what is nearer or farther than the focus blurs, as through a lens. */
   get DepthOfField(): DepthOfField | undefined { return this.dof; }
   set DepthOfField(value: DepthOfField | undefined) { this.dof = value ? { ...value } : undefined; this.Redraw(); }
+
+  /**
+   * The app's post passes after the scene (SkSL `half4 post(float2 uv, half4 color)`), as DrawnUI for Rust and .NET's
+   * PostChain3D; undefined = none. A pass reading iTime keeps frames coming.
+   */
+  get PostChain(): PostChain3D | undefined { return this.chain; }
+  set PostChain(value: PostChain3D | undefined) { if (this.chain === value) return; this.chain = value; this.UpdateTicking(); this.Redraw(); }
+
+  /** A uniform the app's SkSL declares (floats, ints, vectors, matrices, arrays as flat values). */
+  SetShaderUniform(name: string, ...values: number[]): void { this.shaderUniforms.set(name, values); this.Redraw(); }
+
+  /** An image for a `uniform shader` the app's SkSL declares (undefined = none). */
+  SetShaderImage(name: string, image: Texture3D | undefined): void {
+    if (image) this.shaderImages.set(name, image.Pixels); else this.shaderImages.delete(name);
+    this.Redraw();
+  }
 
   get Antialias(): boolean { return this.antialias; }
   set Antialias(value: boolean) { if (this.antialias === value) return; this.antialias = value; this.Redraw(); }
@@ -542,6 +562,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private redrawFrame = -1;
 
   private get WantsFrames(): boolean {
+    if (this.chain?.Animated) return true;
     if (!this.playing) return false;
     for (const o of this.objects) if (o.Visible && o.Player.Busy) return true;
     return false;
@@ -664,7 +685,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials; item.Instances = o.Batch?.Stream; item.Morphs = o.Morphs;
     }
     scale = Math.max(scale, 0.1);
-    return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof }, this.ViewProjection(w / scale, h / scale), w, h);
+    return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages }, this.ViewProjection(w / scale, h / scale), w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }

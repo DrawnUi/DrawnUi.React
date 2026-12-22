@@ -10,7 +10,7 @@ DrawnUi.Net-alpha dev/Add3d-features.md, "Model and Scene".
 3. done: morph targets (shape keys: rest weights baked, animated weights in the vertex shader, picking on the morphed surface) and PoseAt
 4. done: external glTF resources (FromGltf / ModelFromGltf), KHR_materials_variants (VariantNames, variant on Model / constructor), KHR_texture_transform on base color, sparse accessors
 5. done: React draws with DrawnUI for Rust's own shader texts (dev/sync-add3d-shaders.mjs, as DrawnUi.Net); metallic, normal / metallic-roughness / emissive / occlusion maps, tangents, alpha mask, clear coat, anisotropy, thin glass (SetMaterialClearcoat / Anisotropy / Transmission)
-6. done in part: Bloom, ToneMapping (AcesFilmic), Exposure, DepthOfField on both controls, through DrawnUI for Rust's post shaders (half-float scene frame, depth in a second target, multisampled resolve of both, FXAA when not multisampled). Open: custom post passes (PostShader, PostChain3D), which need the SkSL-to-GLSL translator of step 7.
+6. done: Bloom, ToneMapping (AcesFilmic), Exposure, DepthOfField and PostChain (PostChain3D of SkSL passes, SetShaderUniform, SetShaderImage, iTime frames) on both controls, through DrawnUI for Rust's post shaders and its SkSL text handling (add3d/src/sksl.ts, check-add3d-sksl).
 7. material shaders (SetMaterialColorShader and the other slots)
 8. Meshopt and Basis decoding
 9. selection outline (Rust only so far)

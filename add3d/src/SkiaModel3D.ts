@@ -1,10 +1,11 @@
 // A glTF 2.0 scene (.glb) drawn in real 3D inside a DrawnUI screen. Port of DrawnUi.Add3d SkiaModel3D (.NET) and
 // drawnui-add3d (Rust): same names, same rules.
-import { ActionOnTickAnimator, SkiaControl, SkiaScroll, Super, VelocityAccumulator, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
+import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, SkiaScroll, Super, VelocityAccumulator, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
 import { Euler, type Mat4, type Quat, type Vec3 } from "./math";
 import { Player3D } from "./player";
+import type { PostChain3D } from "./sksl";
 import { Renderer3D, RenderTarget, type RenderItem } from "./renderer";
-import { Finish3D, LOCAL, Scene3D, type MaterialOverride, type MorphWeights } from "./scene";
+import { Finish3D, LOCAL, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
 import { Look, LoadState3D, type ModelHit, type PointOnScreen, type Texture3D, ToneMapping, type Bloom, type DepthOfField } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
@@ -86,6 +87,9 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   private exposure = 1;
   private bloom?: Bloom;
   private dof?: DepthOfField;
+  private chain?: PostChain3D;
+  private readonly shaderUniforms = new Map<string, number[]>();
+  private readonly shaderImages = new Map<string, Image3D>();
   private outlineColor = "#000000";
   private camera = new Float32Array(16);
   private gpuReady = false;
@@ -335,6 +339,22 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   get DepthOfField(): DepthOfField | undefined { return this.dof; }
   set DepthOfField(value: DepthOfField | undefined) { this.dof = value ? { ...value } : undefined; this.Redraw(); }
 
+  /**
+   * The app's post passes after the scene (SkSL `half4 post(float2 uv, half4 color)`), as DrawnUI for Rust and .NET's
+   * PostChain3D; undefined = none. A pass reading iTime keeps frames coming.
+   */
+  get PostChain(): PostChain3D | undefined { return this.chain; }
+  set PostChain(value: PostChain3D | undefined) { if (this.chain === value) return; this.chain = value; this.UpdateTicking(); this.Redraw(); }
+
+  /** A uniform the app's SkSL declares (floats, ints, vectors, matrices, arrays as flat values). */
+  SetShaderUniform(name: string, ...values: number[]): void { this.shaderUniforms.set(name, values); this.Redraw(); }
+
+  /** An image for a `uniform shader` the app's SkSL declares (undefined = none). */
+  SetShaderImage(name: string, image: Texture3D | undefined): void {
+    if (image) this.shaderImages.set(name, image.Pixels); else this.shaderImages.delete(name);
+    this.Redraw();
+  }
+
   get Antialias(): boolean { return this.antialias; }
   set Antialias(value: boolean) { if (this.antialias === value) return; this.antialias = value; this.Redraw(); }
 
@@ -561,7 +581,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   /** Something that may start or stop the motion changed: frames on or off, and one redraw. */
   private Changed(): void { this.UpdateTicking(); this.Redraw(); }
 
-  private get WantsFrames(): boolean { return !!this.scene && (this.autoRotate !== 0 || this.reset < 1 || this.player.Busy || this.TiltMoving || this.flingYaw !== 0 || this.flingPitch !== 0); }
+  private get WantsFrames(): boolean { return !!this.scene && (this.autoRotate !== 0 || this.reset < 1 || this.player.Busy || this.TiltMoving || this.flingYaw !== 0 || this.flingPitch !== 0 || !!this.chain?.Animated); }
 
   private get TiltMoving(): boolean {
     if (this.tilt <= 0) return false;
@@ -872,7 +892,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     this.gpuReady = true;
     this.ComputePose();
     this.items[0] = { Scene: this.scene!, Pose: this.pose, Hidden: this.hidden, Materials: this.materials, Morphs: this.morphs };
-    return renderer.Draw(this.target, this.items, 1, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof }, this.Camera(w, h), w, h);
+    return renderer.Draw(this.target, this.items, 1, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages }, this.Camera(w, h), w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }

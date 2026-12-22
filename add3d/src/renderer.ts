@@ -8,6 +8,7 @@ import { Invert, MsaaSamples, Normalize, Transform4, type Mat4, type Vec3 } from
 import type { Image3D, Material3D, MaterialOverride, MorphWeights, Scene3D } from "./scene";
 import { Look, type Bloom, type DepthOfField, ToneMapping } from "./types";
 import { PostPrograms, type Post3D } from "./post";
+import type { PostChain3D } from "./sksl";
 import { GlState } from "./glstate";
 import { MainFs, MainVs } from "./shaders.g";
 
@@ -86,6 +87,11 @@ export interface RenderStyle {
   Exposure?: number;
   Bloom?: Bloom;
   DepthOfField?: DepthOfField;
+  /** The app's post passes (SkSL), and what they read: iTime, uniforms, images. */
+  PostChain?: PostChain3D;
+  ShaderTime?: number;
+  ShaderUniforms?: Map<string, number[]>;
+  ShaderImages?: Map<string, Image3D>;
 }
 
 /** A control's frame: the texture it draws into with its depth buffer, and the image CanvasKit shows of it. */
@@ -134,6 +140,8 @@ const TRANSMIT_UNIT = 7, ENV_ROUGH_UNIT = 8, ENV_UNIT = 9, MAP_UNIT = 10, SHADOW
 
 /** A batch's own vertex array: its model's buffers plus its copies' buffer. */
 interface GpuInstances { Vao: WebGLVertexArrayObject; Buffer: WebGLBuffer; Revision: number; Size: number }
+
+const EMPTY_UNIFORMS = new Map<string, number[]>();
 
 const UNIFORMS = {
   Model: "u_model", ViewProj: "u_view_proj", Joints: "u_joints", Color: "u_color", Textured: "u_textured", Texture: "u_texture", Light: "u_light",
@@ -566,7 +574,7 @@ export class Renderer3D {
     // bloom or depth of field: the scene goes into the half-float frame, the last pass into the control's texture
     const dof = !!style.DepthOfField;
     this.post ??= new PostPrograms(gl);
-    const post = target.Post = this.post.Ensure(target.Post, !!style.Bloom || dof, dof, w, h, target.Samples);
+    const post = target.Post = this.post.Ensure(target.Post, !!style.Bloom || dof || !!style.PostChain, dof, style.PostChain, w, h, target.Samples);
     const fb = post ? post.Msaa ?? post.Frame : target.MsaaFrame ?? target.Frame;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
@@ -616,7 +624,10 @@ export class Renderer3D {
     if (post) {
       gl.depthMask(true);
       this.post.Resolve(post);
-      this.post.Run(post, style.Bloom, dof ? { Lens: style.DepthOfField!, Inverse: this.Inverse(viewProj) } : undefined, style.Tone ?? ToneMapping.None, style.Exposure ?? 1,
+      const inverse = this.Inverse(viewProj);
+      const inputs = { Time: style.ShaderTime ?? 0, Uniforms: style.ShaderUniforms ?? EMPTY_UNIFORMS,
+        Image: (name: string) => { const i = style.ShaderImages?.get(name); return i ? this.ImageTexture(i) : null; } };
+      this.post.Run(post, style.Bloom, dof ? { Lens: style.DepthOfField!, Inverse: inverse } : undefined, style.PostChain, inputs, inverse, style.Tone ?? ToneMapping.None, style.Exposure ?? 1,
         target.Frame!, !post.Msaa && style.Samples > 1);
       this.stateTexture = undefined;
       this.current = undefined;
