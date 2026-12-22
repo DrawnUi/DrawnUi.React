@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { Super } from "../src/index.ts";
 import { Scene3D, Sample, ChannelPath } from "../add3d/src/scene.ts";
 import { Player3D } from "../add3d/src/player.ts";
+import { ProgramTexts } from "../add3d/src/renderer.ts";
 
 declare const CanvasKitInit: (o: { locateFile: () => string }) => Promise<any>;
 const ROOT = process.cwd();
@@ -42,6 +43,19 @@ const error = (f: () => unknown) => { try { f(); return ""; } catch (e) { return
   const uv = [...blue.Meshes[0][0].Uvs], want = [0.2, 0.3, 0.2, 0.8, -0.05, 0.3];
   check("the finish's texture transform moves its UVs", uv.every((v, i) => Math.abs(v - want[i]) < 1e-5), uv.map((v) => v.toFixed(3)).join());
   check("an unknown finish is refused", error(() => Scene3D.Load(text(file), undefined, "unknown")).includes("unknown variant"));
+
+  // ---- scene.rs material tests ----
+  const mat = (ext: string, body: string) => Scene3D.Load(text(`{"asset":{"version":"2.0"},"extensionsUsed":["${ext}"],"materials":[{"extensions":{${body}}},{}]}`)).Materials;
+  const coat = mat("KHR_materials_clearcoat", `"KHR_materials_clearcoat":{"clearcoatFactor":0.8,"clearcoatRoughnessFactor":0.1}`);
+  check("a clear-coat material keeps its lacquer", coat[0].Maps!.Clearcoat.join() === "0.8,0.1" && coat[1].Maps!.Clearcoat.join() === "0,0");
+  const brushed = mat("KHR_materials_anisotropy", `"KHR_materials_anisotropy":{"anisotropyStrength":0.6,"anisotropyRotation":1.5}`);
+  check("a brushed material keeps its anisotropy", brushed[0].Maps!.Anisotropy.join() === "0.6,1.5" && brushed[1].Maps!.Anisotropy.join() === "0,0");
+  const glass = Scene3D.Load(text(`{"asset":{"version":"2.0"},"materials":[{"extensions":{"KHR_materials_transmission":{"transmissionFactor":1.0},"KHR_materials_ior":{"ior":1.77},"KHR_materials_volume":{"thicknessFactor":0.002}}},{}]}`)).Materials;
+  check("glass keeps transmission, ior and thickness, and draws blended", glass[0].Maps!.Transmission.join() === "1,1.77,0.002" && glass[0].Blend && glass[1].Maps!.Transmission.join() === "0,1.5,0" && !glass[1].Blend);
+  const plain = Scene3D.Load(text(`{"asset":{"version":"2.0"},"materials":[{"alphaMode":"MASK","pbrMetallicRoughness":{"metallicFactor":0.25},"emissiveFactor":[1,0.5,0],"extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":2}}},{}]}`)).Materials;
+  check("metallic, emissive strength and mask as glTF says", plain[0].Maps!.Metallic === 0.25 && plain[0].Maps!.Emissive.join() === "2,1,0" && plain[0].Mask === 0.5 && plain[1].Maps!.Metallic === 1 && plain[1].Mask === undefined);
+  const texts = ProgramTexts(64, true, true);
+  check("programs take Rust's texts with skin, cut, morphs, instancing and the pan", texts.Vs.includes("#define DUI_SKINNED") && texts.Fs.includes("#define DUI_CUT") && texts.Vs.includes("#define DUI_MORPH") && texts.Vs.includes("dui_batch") && texts.Fs.includes("if (false)") && !texts.Vs.includes("//DUI_SLOTS"));
 
   // ---- morph.rs ----
   const c = { Node: 0, Path: ChannelPath.Weights, Step: false, Times: new Float32Array([0, 1]), Values: new Float32Array([0, 0, 0, 0, 1, 2, 3, 4]) };

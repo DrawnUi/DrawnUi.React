@@ -16,6 +16,8 @@ export class Primitive3D {
   /** Joint indices as floats, empty when not skinned. */
   Joints: Float32Array = new Float32Array(0);
   Weights: Float32Array = new Float32Array(0);
+  /** glTF TANGENT (xyz, w = the bitangent's sign), empty when the file has none. */
+  Tangents: Float32Array = new Float32Array(0);
   Indices: Uint32Array = new Uint32Array(0);
   Material = -1;
   /** The triangles' box tree for rays, made at the first ray; rigid primitives only. */
@@ -37,6 +39,30 @@ export interface Material3D {
   Blend: boolean;
   /** KHR_materials_unlit: drawn in its base color, no light. */
   Unlit?: boolean;
+  /** alphaMode MASK: its cutoff (pixels below it are not drawn); undefined = not masked. */
+  Mask?: number;
+  /** The material's maps and finishes (DrawnUI for Rust scene::Maps); undefined = none (shapes made in code). */
+  Maps?: Maps3D;
+}
+
+/** A material's maps and finishes, as DrawnUI for Rust reads them (textures are image indices). */
+export interface Maps3D {
+  /** Tangent-space normal map and its scale. */
+  Normal?: [number, number];
+  /** Metallic (blue) and roughness (green), times Metallic and the material's roughness. */
+  MetalRough?: number;
+  Metallic: number;
+  /** Light the surface gives off, linear, times EmissiveMap (sRGB) when there is one. */
+  Emissive: [number, number, number];
+  EmissiveMap?: number;
+  /** Ambient occlusion (red) and how much of it shows. */
+  Occlusion?: [number, number];
+  /** KHR_materials_clearcoat: strength (0 = none) and roughness. */
+  Clearcoat: [number, number];
+  /** KHR_materials_anisotropy: strength (0 = none) and the direction's turn from the tangent, radians. */
+  Anisotropy: [number, number];
+  /** KHR_materials_transmission, _ior, _volume: amount (0 = none), index of refraction, thickness in scene units. */
+  Transmission: [number, number, number];
 }
 
 /** Unpremultiplied RGBA pixels. */
@@ -61,8 +87,21 @@ export interface MaterialOverride {
   Image?: Image3D;
   /** 0 glossy .. 1 matte, in place of the file's roughness. */
   Roughness?: number;
+  /** In place of the file's clear coat: strength, roughness. */
+  Clearcoat?: [number, number];
+  /** In place of the file's anisotropy: strength, rotation in radians. */
+  Anisotropy?: [number, number];
+  /** In place of the file's transmission: amount, index of refraction, thickness. */
+  Transmission?: [number, number, number];
 }
 
+/** A finish from code, as DrawnUi.Net Finish3D: non-finite values give none (zeros). */
+export const Finish3D = {
+  Glass: (amount: number, ior: number, depth: number): [number, number, number] =>
+    Number.isFinite(amount) && Number.isFinite(ior) && Number.isFinite(depth) ? [Math.min(Math.max(amount, 0), 1), Math.max(ior, 1), Math.max(depth, 0)] : [0, 0, 0],
+  Clamp: (x: number, y: number, coat: boolean): [number, number] =>
+    Number.isFinite(x) && Number.isFinite(y) ? [Math.min(Math.max(x, 0), 1), coat ? Math.min(Math.max(y, 0), 1) : y] : [0, 0],
+};
 /** Floats per node in a locals array: translation 3, rotation 4, scale 3. */
 export const LOCAL = 10;
 
@@ -832,18 +871,50 @@ class GltfReader {
     });
   }
 
+  /** The image a texture info points to, -1 when none. */
+  private ImageOf(info: any): number {
+    const texture = info?.index;
+    return typeof texture === "number" && texture >= 0 && texture < this.textures.length && typeof this.textures[texture].source === "number" ? this.textures[texture].source : -1;
+  }
+
   private ReadMaterial(m: any): Material3D {
     const pbr = m.pbrMetallicRoughness ?? {};
     const c = pbr.baseColorFactor;
-    const texture = pbr.baseColorTexture?.index;
+    const ext = m.extensions ?? {};
+    const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+    const clamp01 = (v: number) => Math.min(Math.max(v, 0), 1);
+    const image = (info: any) => { const i = this.ImageOf(info); return i >= 0 ? i : undefined; };
+    const normal = image(m.normalTexture), occlusion = image(m.occlusionTexture);
+    const e = Array.isArray(m.emissiveFactor) && m.emissiveFactor.length === 3 ? m.emissiveFactor : [0, 0, 0];
+    const strength = num(ext.KHR_materials_emissive_strength?.emissiveStrength, 1);
+    const coat = ext.KHR_materials_clearcoat, aniso = ext.KHR_materials_anisotropy;
+    const transmission: [number, number, number] = [
+      clamp01(num(ext.KHR_materials_transmission?.transmissionFactor, 0)),
+      Math.max(num(ext.KHR_materials_ior?.ior, 1.5), 1),
+      Math.max(num(ext.KHR_materials_volume?.thicknessFactor, 0), 0),
+    ];
+    const maps: Maps3D = {
+      Normal: normal === undefined ? undefined : [normal, num(m.normalTexture.scale, 1)],
+      MetalRough: image(pbr.metallicRoughnessTexture),
+      Metallic: num(pbr.metallicFactor, 1),
+      Emissive: [e[0] * strength, e[1] * strength, e[2] * strength],
+      EmissiveMap: image(m.emissiveTexture),
+      Occlusion: occlusion === undefined ? undefined : [occlusion, num(m.occlusionTexture.strength, 1)],
+      Clearcoat: coat ? [clamp01(num(coat.clearcoatFactor, 0)), clamp01(num(coat.clearcoatRoughnessFactor, 0))] : [0, 0],
+      Anisotropy: aniso ? [clamp01(num(aniso.anisotropyStrength, 0)), num(aniso.anisotropyRotation, 0)] : [0, 0],
+      Transmission: transmission,
+    };
     return {
       Name: m.name ?? "",
       DoubleSided: m.doubleSided === true,
-      Blend: m.alphaMode === "BLEND",
+      // seen-through surfaces draw with the blended ones, over what is behind them
+      Blend: m.alphaMode === "BLEND" || transmission[0] > 0,
+      Mask: m.alphaMode === "MASK" ? num(m.alphaCutoff, 0.5) : undefined,
+      Maps: maps,
       Unlit: m.extensions?.KHR_materials_unlit !== undefined,
       Color: Array.isArray(c) && c.length === 4 ? [c[0], c[1], c[2], c[3]] : [1, 1, 1, 1],
       Roughness: typeof pbr.roughnessFactor === "number" ? Math.min(Math.max(pbr.roughnessFactor, 0), 1) : 1,
-      Texture: typeof texture === "number" && texture >= 0 && texture < this.textures.length && typeof this.textures[texture].source === "number" ? this.textures[texture].source : -1,
+      Texture: this.ImageOf(pbr.baseColorTexture),
     };
   }
 
@@ -858,6 +929,7 @@ class GltfReader {
       primitive.Positions = this.Accessor(a.POSITION, 3);
       const n = primitive.VertexCount;
       primitive.Normals = typeof a.NORMAL === "number" ? this.Accessor(a.NORMAL, 3) : new Float32Array(0);
+      if (typeof a.TANGENT === "number") { const t = this.Accessor(a.TANGENT, 4); if (t.length === n * 4) primitive.Tangents = t; }
       if (primitive.Normals.length !== n * 3) { primitive.Normals = new Float32Array(n * 3); for (let i = 0; i < n; i++) primitive.Normals[i * 3 + 1] = 1; }
       const material = this.finish[meshIndex]?.[k] ?? (typeof p.material === "number" ? p.material : -1);
       const uv = BaseColorUv(this.root.materials?.[material]);
@@ -920,7 +992,7 @@ class GltfReader {
         if (budget < 0) throw new Error("morph variants exceed memory budget");
         const targets: any[] = sources[k].targets ?? [];
         if (targets.length !== weights.length) throw new Error("morph weight count mismatch");
-        const p = Object.assign(new Primitive3D(), b, { Positions: b.Positions.slice(), Normals: b.Normals.slice(), Tree: undefined, OutlineNormals: undefined });
+        const p = Object.assign(new Primitive3D(), b, { Positions: b.Positions.slice(), Normals: b.Normals.slice(), Tangents: b.Tangents.slice(), Tree: undefined, OutlineNormals: undefined });
         const count = p.VertexCount;
         targets.forEach((t, j) => {
           const w = weights[j];
@@ -930,10 +1002,17 @@ class GltfReader {
             if (!d) continue;
             for (let i = 0; i < d.length; i++) { dst[i] += d[i] * w; if (!Number.isFinite(dst[i])) throw new Error("non-finite morph result"); }
           }
+          // tangent deltas are xyz; the tangents keep their w (the bitangent's sign)
+          const dt = p.Tangents.length ? this.Deltas(t.TANGENT, count) : undefined;
+          if (dt) for (let v = 0; v < count; v++) for (let c = 0; c < 3; c++) p.Tangents[v * 4 + c] += dt[v * 3 + c] * w;
         });
         for (let v = 0; v < count; v++) {
           const at = v * 3, l = Math.hypot(p.Normals[at], p.Normals[at + 1], p.Normals[at + 2]);
           if (l > 0) { p.Normals[at] /= l; p.Normals[at + 1] /= l; p.Normals[at + 2] /= l; }
+        }
+        for (let v = 0; v < p.Tangents.length / 4; v++) {
+          const at = v * 4, l = Math.hypot(p.Tangents[at], p.Tangents[at + 1], p.Tangents[at + 2]);
+          if (l > 0) { p.Tangents[at] /= l; p.Tangents[at + 1] /= l; p.Tangents[at + 2] /= l; }
         }
         return p;
       });

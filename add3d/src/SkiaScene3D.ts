@@ -4,7 +4,7 @@ import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, type Mat4,
 import { Player3D } from "./player";
 import { INSTANCE_FLOATS, Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { InstancedMesh3D, type MeshInstance3D } from "./instances";
-import { LOCAL, Scene3D, type MaterialOverride, type MorphWeights } from "./scene";
+import { Finish3D, LOCAL, Scene3D, type MaterialOverride, type MorphWeights } from "./scene";
 import { CameraViewProj, Look, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
@@ -257,6 +257,27 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     return true;
   }
 
+  /** Thin glass on one material of one object (blended materials); undefined = the file's. False for a batch or an unknown name. */
+  SetMaterialTransmission(name: string, material: string, value: { Amount: number; Ior: number; Thickness: number } | undefined): boolean {
+    return this.Finish(name, material, (m) => { m.Transmission = value ? Finish3D.Glass(value.Amount, value.Ior, value.Thickness) : undefined; });
+  }
+  /** A clear lacquer on one material of one object; undefined = the file's. False for a batch or an unknown name. */
+  SetMaterialClearcoat(name: string, material: string, value: { Strength: number; Roughness: number } | undefined): boolean {
+    return this.Finish(name, material, (m) => { m.Clearcoat = value ? Finish3D.Clamp(value.Strength, value.Roughness, true) : undefined; });
+  }
+  /** Brushed-metal highlights on one material of one object; undefined = the file's. False for a batch or an unknown name. */
+  SetMaterialAnisotropy(name: string, material: string, value: { Strength: number; RotationRadians: number } | undefined): boolean {
+    return this.Finish(name, material, (m) => { m.Anisotropy = value ? Finish3D.Clamp(value.Strength, value.RotationRadians, false) : undefined; });
+  }
+  private Finish(name: string, material: string, set: (m: MaterialOverride) => void): boolean {
+    const o = this.byName.get(name);
+    const i = o?.Model.Scene.MaterialNamed(material) ?? -1;
+    if (!o || o.Batch || i < 0) return false;
+    set(o.Materials[i] ??= {});
+    this.Redraw();
+    return true;
+  }
+
   /** Puts an image on one material of one object; undefined = the file's again. */
   SetMaterialImage(name: string, material: string, image: Texture3D | undefined): boolean {
     const o = this.byName.get(name);
@@ -320,6 +341,8 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     const own = FromTRS(scratchC, [rest[0], rest[1], rest[2]], [rest[3], rest[4], rest[5], rest[6]], [rest[7], rest[8], rest[9]]);
     const rows = old && old.Rows.length >= batch.Count * INSTANCE_FLOATS ? old.Rows : new Float32Array(batch.Count * INSTANCE_FLOATS);
     const copy = { Model: o.Model, X: 0, Y: 0, Size: 1, Facing: 0 } as Object3D;
+    const mi = scene.Meshes[scene.Nodes[0].Mesh]?.[0]?.Material ?? -1;
+    const base = scene.Materials[mi]?.Color ?? [0.8, 0.8, 0.8, 1];
     for (let i = 0; i < batch.Count; i++) {
       const c = batch.Items[i];
       let m: Mat4;
@@ -327,11 +350,12 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       else { copy.X = c.X; copy.Y = c.Y; copy.Size = c.Size; copy.Facing = c.Facing ?? 0; m = Mul(scratchA, this.Placement(copy, placement), own); }
       const at = i * INSTANCE_FLOATS;
       for (let r = 0; r < 3; r++) for (let k = 0; k < 4; k++) rows[at + r * 4 + k] = m[k * 4 + r];
-      const color = c.Color ? ColorLinear(c.Color) : [0, 0, 0, -1];
-      rows.set(color, at + 12);
-      rows[at + 16] = c.World ? 0 : c.X; // foot x, what panning moves and wraps
+      // the copy's color, else the material's (a batch's material keeps the file's color)
+      rows.set(c.Color ? ColorLinear(c.Color) : base, at + 12);
+      rows.fill(0, at + 16, at + INSTANCE_FLOATS);
+      rows[at + 20] = c.World ? 0 : c.X; // foot x, what panning moves and wraps (DrawnUi.Net: the before pose's spare value)
     }
-    const stream = Object.assign(old ?? { Pan: [0, 0, 0] as [number, number, number] }, { Rows: rows, Count: batch.Count, Revision: (old?.Revision ?? 0) + 1, Key: key, Made: batch.Revision });
+    const stream = Object.assign(old ?? { Pan: [0, 0, 0] as [number, number, number] }, { Rows: rows, Count: batch.Count, Revision: (old?.Revision ?? 0) + 1, Key: key, Made: batch.Revision, Spatial: batch.Spatial });
     stream.Pan[0] = batch.Offset; stream.Pan[1] = batch.Left; stream.Pan[2] = batch.Width;
     batch.Stream = stream;
   }

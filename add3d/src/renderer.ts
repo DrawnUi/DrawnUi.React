@@ -5,9 +5,10 @@
 import type { Image, Surface } from "canvaskit-wasm";
 import { Super, type Canvas } from "drawnui-react/core";
 import { Invert, MsaaSamples, Normalize, Transform4, type Mat4, type Vec3 } from "./math";
-import type { Image3D, MaterialOverride, MorphWeights, Scene3D } from "./scene";
+import type { Image3D, Material3D, MaterialOverride, MorphWeights, Scene3D } from "./scene";
 import { Look } from "./types";
 import { GlState } from "./glstate";
+import { MainFs, MainVs } from "./shaders.g";
 
 interface Saved {
   active: number; texture: WebGLTexture | null; sampler: WebGLSampler | null; drawFb: WebGLFramebuffer | null; readFb: WebGLFramebuffer | null; rb: WebGLRenderbuffer | null;
@@ -24,128 +25,38 @@ export function MaxJoints(vertexUniformVectors: number): number {
   return Math.min(256, Math.max(64, Math.floor((vertexUniformVectors - 128) / 4)));
 }
 
-const VS = (maxJoints: number) => `#version 300 es
-#define DUI_MAX_JOINTS ${maxJoints}
-layout(location=0) in vec3 a_pos;
-layout(location=1) in vec3 a_nrm;
-layout(location=2) in vec2 a_uv;
-layout(location=3) in vec4 a_joints;
-layout(location=4) in vec4 a_weights;
-layout(location=5) in vec3 a_outline_nrm;
-// one copy of an instanced batch: its matrix's 3 rows, its color (a < 0: the material's), its foot x in points
-layout(location=6) in vec4 a_i0;
-layout(location=7) in vec4 a_i1;
-layout(location=8) in vec4 a_i2;
-layout(location=9) in vec4 a_icolor;
-layout(location=10) in float a_foot;
-uniform bool u_instanced;
-// a field batch's horizontal pan: offset, wrap left, wrap width (0 = no wrap)
-uniform vec3 u_pan;
-// morph targets (DrawnUi.Rust main_vs.glsl DUI_MORPH): vertex-major RGB deltas, position, normal and tangent per target
-uniform highp sampler2D u_morph_data;
-uniform highp int u_morph_count;
-uniform highp float u_morph_weights[8];
-vec3 dui_delta(int i) { return texelFetch(u_morph_data, ivec2(i % 2048, i / 2048), 0).xyz; }
-uniform mat4 u_model;
-uniform mat4 u_view_proj;
-uniform mat4 u_joints[DUI_MAX_JOINTS];
-uniform bool u_skinned;
-uniform float u_outline;
-uniform vec2 u_viewport;
-out vec3 v_nrm;
-out vec2 v_uv;
-out vec3 v_wpos;
-out vec4 v_icolor;
-void main() {
-    vec3 dui_p = a_pos;
-    vec3 dui_n = a_nrm;
-    vec3 dui_o = a_outline_nrm;
-    for (int j = 0; j < u_morph_count; ++j) {
-        int idx = 3 * (gl_VertexID * u_morph_count + j);
-        float weight = u_morph_weights[j];
-        dui_p += weight * dui_delta(idx);
-        vec3 normalDelta = weight * dui_delta(idx + 1);
-        dui_n += normalDelta;
-        dui_o += normalDelta;
+// Explicit batches keep the foot in the first spare value of their before pose and the pan in the unused draw model
+// (DrawnUi.Net Programs3D.WithInstancePan): applied before both projections, so shadows follow the visible copy.
+const WithInstancePan = (vs: string) => vs.replace("mat4 m = model * skin;", `#ifdef DUI_INSTANCING
+    bool dui_batch = u_instanced && u_model[3].w == 0.0;
+    if (dui_batch) {
+        vec3 pan = u_model[3].xyz;
+        float dx = pan.x;
+        if (pan.z > 0.0) dx -= pan.z * floor((a_i_before0.x + dx - pan.y) / pan.z);
+        model[3] = model[3] + vec4(dx, 0.0, 0.0, 0.0);
     }
-    mat4 skin = mat4(1.0);
-    if (u_skinned) {
-        skin = a_weights.x * u_joints[int(a_joints.x)] + a_weights.y * u_joints[int(a_joints.y)]
-             + a_weights.z * u_joints[int(a_joints.z)] + a_weights.w * u_joints[int(a_joints.w)];
-    }
-    mat4 m = u_model * skin;
-    v_icolor = vec4(-1.0);
-    if (u_instanced) {
-        m = transpose(mat4(a_i0, a_i1, a_i2, vec4(0.0, 0.0, 0.0, 1.0)));
-        float x = a_foot + u_pan.x;
-        if (u_pan.z > 0.0) x = u_pan.y + mod(x - u_pan.y, u_pan.z);
-        m[3].x += x - a_foot;
-        v_icolor = a_icolor;
-    }
-    v_nrm = mat3(m) * dui_n;
-    v_uv = a_uv;
-    vec4 world = m * vec4(dui_p, 1.0);
-    v_wpos = world.xyz;
-    gl_Position = u_view_proj * world;
-    if (u_outline > 0.0) {
-        // The outline pass: the back faces pushed out along their smoothed normals (one per
-        // position, so hard edges do not split), a fixed number of pixels on screen.
-        vec4 n = u_view_proj * vec4(mat3(m) * dui_o, 0.0);
-        vec2 dir = normalize(n.xy + vec2(1e-6));
-        gl_Position.xy += dir * u_outline * 2.0 / u_viewport * gl_Position.w;
-        // A little behind: where it meets a surface at the same depth, the surface wins.
-        gl_Position.z += 0.002 * gl_Position.w;
-    }
-}
-`;
+#endif
+    mat4 m = model * skin;`).replace("v_before = before * vec4(dui_p, 1.0);", `v_before = before * vec4(dui_p, 1.0);
+#ifdef DUI_INSTANCING
+    if (dui_batch) v_before = v_clip;
+#endif`);
 
-const FS = `#version 300 es
-precision highp float;
-in vec3 v_nrm;
-in vec2 v_uv;
-in vec3 v_wpos;
-in vec4 v_icolor;
-uniform vec4 u_color;
-uniform float u_roughness;
-uniform vec4 u_eye;
-uniform bool u_textured;
-uniform sampler2D u_texture;
-uniform vec3 u_light;
-uniform int u_look;
-uniform bool u_outline_pass;
-uniform vec4 u_outline_color;
-uniform bool u_unlit;
-out vec4 o_color;
-void main() {
-    if (u_outline_pass) { o_color = vec4(u_outline_color.rgb * u_outline_color.a, u_outline_color.a); return; }
-    vec4 c = v_icolor.a >= 0.0 ? v_icolor : u_color;
-    // glTF colors are linear; textures are sRGB: light in linear, show in sRGB.
-    if (u_textured) { vec4 t = texture(u_texture, v_uv); c *= vec4(pow(t.rgb, vec3(2.2)), t.a); }
-    if (c.a < 0.02) discard;
-    // KHR_materials_unlit: the base color as it is, no light (dui_unlit in DrawnUI for Rust)
-    if (u_unlit) { o_color = vec4(pow(c.rgb, vec3(1.0 / 2.2)) * c.a, c.a); return; }
-    vec3 n = normalize(v_nrm);
-    if (!gl_FrontFacing) n = -n;
-    float sun = max(dot(n, u_light), 0.0);
-    float sky = 0.5 + 0.5 * n.y;
-    vec3 lit;
-    if (u_look == 2) lit = c.rgb;                                  // flat: the color as it is
-    else if (u_look == 1) lit = c.rgb * (sun > 0.35 ? 1.0 : 0.62);  // toon: lit and shade, two tones
-    else {
-        // Lit (DrawnUI for Rust's render.rs): a key light, a soft fill from the other side, the sky, and a
-        // highlight that only glossy materials get (roughness below 1).
-        float fill = max(dot(n, normalize(vec3(-u_light.x, 0.3, -u_light.z))), 0.0);
-        lit = c.rgb * (0.24 + 0.20 * sky + 0.68 * sun + 0.22 * fill);
-        float gloss = 1.0 - clamp(u_roughness, 0.0, 1.0);
-        if (gloss > 0.01 && sun > 0.0) {
-            vec3 v = u_eye.w > 0.5 ? normalize(u_eye.xyz - v_wpos) : normalize(u_eye.xyz);
-            float s = pow(max(dot(n, normalize(u_light + v)), 0.0), mix(6.0, 90.0, gloss * gloss));
-            lit += 0.55 * gloss * gloss * s;
-        }
-    }
-    o_color = vec4(pow(lit, vec3(1.0 / 2.2)) * c.a, c.a);
+/**
+ * The vertex and fragment texts of one program, as DrawnUI for Rust's GL renderer makes them (render.rs source +
+ * with_slots): every surface drawn with the instanced program, morphs on; skinned meshes and masked materials get their
+ * own variants (`DUI_SKINNED`, `DUI_CUT`), so the others never pay for them. No mirror floor here: its clip is compiled
+ * out, as DrawnUi.Net does for scenes without one.
+ */
+export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean): { Vs: string; Fs: string } {
+  const header = `#version 300 es\n#define DUI_INSTANCING\n#define DUI_MAX_JOINTS ${maxJoints}\n#define DUI_MORPH\n`;
+  const slots = (text: string, insert: string) => {
+    if (!insert) return text;
+    return text.replace("precision mediump float;", "precision highp float;").replace("//DUI_SLOTS\n", insert);
+  };
+  const vs = slots(WithInstancePan(MainVs), skinned ? "#define DUI_SKINNED\n" : "").replace("#version 300 es\n", header);
+  const fs = slots(MainFs.replace("if (u_mirror_fade.x > 0.0)", "if (false)"), cut ? "#define DUI_CUT\n" : "").replace("#version 300 es\n", header);
+  return { Vs: vs, Fs: fs };
 }
-`;
 
 const LIGHT: Vec3 = Normalize([0.4, 0.8, 0.6]);
 
@@ -156,8 +67,9 @@ export interface RenderItem { Scene: Scene3D; Pose: Float32Array; Hidden: ArrayL
  * The copies of an instanced batch for the GPU: INSTANCE_FLOATS per copy (its matrix's 3 rows, its linear color, alpha
  * < 0 = the material's, its foot x), drawn in one call; Revision says when to upload again. Pan moves a field batch.
  */
-export interface InstanceStream3D { Rows: Float32Array; Count: number; Revision: number; Pan: [number, number, number] }
-export const INSTANCE_FLOATS = 20;
+export interface InstanceStream3D { Rows: Float32Array; Count: number; Revision: number; Pan: [number, number, number]; Spatial?: boolean }
+/** Per copy, as DrawnUi.Net and DrawnUI for Rust: matrix rows 12, linear color 4, field 4, before pose 16 (its first value: the foot x). */
+export const INSTANCE_FLOATS = 36;
 
 /** How a control draws its objects: the look, and an outline around every shape. */
 export interface RenderStyle {
@@ -185,6 +97,11 @@ export class RenderTarget {
   Height = 0;
   /** Owns `Color`: deleting it deletes the texture. */
   Image?: Image;
+  /** What seen-through surfaces show behind them: a copy of the frame drawn so far, with mipmaps for rough glass. */
+  Behind: WebGLTexture | null = null;
+  BehindFrame: WebGLFramebuffer | null = null;
+  BehindWidth = 0;
+  BehindHeight = 0;
 }
 
 /**
@@ -203,13 +120,25 @@ export function Eye(viewProj: Mat4): [number, number, number, number] {
 
 interface GpuModel { Vaos: WebGLVertexArrayObject[][]; Counts: number[][]; Textures: WebGLTexture[]; Buffers: (WebGLBuffer | null)[][][]; Morphs: Map<string, WebGLTexture> }
 
-/** The texture unit morph deltas are read from (the material's image is on 0). */
-const MORPH_UNIT = 1;
+/** Texture units, as DrawnUI for Rust's GL renderer: the image on 0, then each sampler its own unit (samplers of different types may not share one). */
+const TRANSMIT_UNIT = 7, ENV_ROUGH_UNIT = 8, ENV_UNIT = 9, MAP_UNIT = 10, SHADOW_UNIT = 14, JOINT_UNIT = 16, MORPH_UNIT = 17;
 
 /** A batch's own vertex array: its model's buffers plus its copies' buffer. */
 interface GpuInstances { Vao: WebGLVertexArrayObject; Buffer: WebGLBuffer; Revision: number; Size: number }
 
-type Uniforms = Record<"Model" | "ViewProj" | "Joints" | "Skinned" | "Color" | "Textured" | "Texture" | "Light" | "Look" | "Outline" | "Viewport" | "OutlinePass" | "OutlineColor" | "Roughness" | "Eye" | "Unlit" | "Instanced" | "Pan" | "MorphData" | "MorphCount" | "MorphWeights", WebGLUniformLocation | null>;
+const UNIFORMS = {
+  Model: "u_model", ViewProj: "u_view_proj", Joints: "u_joints", Color: "u_color", Textured: "u_textured", Texture: "u_texture", Light: "u_light",
+  Look: "u_look", Outline: "u_outline", Viewport: "u_viewport", OutlinePass: "u_outline_pass", OutlineColor: "u_outline_color", Rough: "u_rough",
+  Cut: "u_cut", Eye: "u_eye", Instanced: "u_instanced", MorphData: "u_morph_data", MorphCount: "u_morph_count", MorphWeights: "u_morph_weights[0]",
+  Maps: "u_maps", NormalMap: "u_normal_map", NormalScale: "u_normal_scale", MrMap: "u_mr_map", Metal: "u_metal", Clearcoat: "u_clearcoat",
+  Anisotropy: "u_anisotropy", Transmission: "u_transmission", TransmitMap: "u_transmit_map", TransmitVp: "u_transmit_vp", Emissive: "u_emissive",
+  EmissiveMap: "u_emissive_map", OcclusionMap: "u_occlusion_map", OcclusionStrength: "u_occlusion_strength", Tone: "u_tone", Exposure: "u_exposure",
+  Before: "u_before", Field: "u_field_one", Env: "u_env", EnvRough: "u_env_rough", Shadow0: "u_shadow0", Shadow1: "u_shadow1", JointRows: "u_joint_rows",
+} as const;
+type Uniforms = Record<keyof typeof UNIFORMS, WebGLUniformLocation | null>;
+
+/** One program variant: compiled in the GPU process, its uniform places read at its first draw. */
+interface Program3D { Program: WebGLProgram | null; Vs: WebGLShader | null; Fs: WebGLShader | null; U?: Uniforms }
 
 export class Renderer3D {
   private static readonly renderers = new WeakMap<Canvas, Renderer3D>();
@@ -227,11 +156,13 @@ export class Renderer3D {
     return r;
   }
 
-  private program: WebGLProgram | null = null;
-  private vs: WebGLShader | null = null;
-  private fs: WebGLShader | null = null;
+  /** Program variants by `skinned | cut` (bits 1, 2). */
+  private readonly programs: (Program3D | undefined)[] = [];
+  private maxJoints = 64;
+  private started = false;
   private ready = false;
   private u!: Uniforms;
+  private current?: Program3D;
   private maxSamples = 1;
   private anisotropy = -1;
   private readonly models = new WeakMap<Scene3D, GpuModel>();
@@ -241,7 +172,6 @@ export class Renderer3D {
   // GL state set during one draw, 0 = not set yet
   private stateCull = 0;
   private stateTexture: WebGLTexture | null | undefined = undefined;
-  private stateSkinned = 0;
 
   private readonly state: GlState;
 
@@ -258,60 +188,90 @@ export class Renderer3D {
     return s;
   }
 
+  /** Starts compiling and linking one program variant without asking for its status (drawnui-cross 6bn). */
+  private StartVariant(key: number): Program3D {
+    let v = this.programs[key];
+    if (v) return v;
+    const gl = this.gl, texts = ProgramTexts(this.maxJoints, (key & 1) !== 0, (key & 2) !== 0);
+    v = { Vs: this.Shader(gl.VERTEX_SHADER, texts.Vs), Fs: this.Shader(gl.FRAGMENT_SHADER, texts.Fs), Program: gl.createProgram() };
+    if (v.Program && v.Vs && v.Fs) { gl.attachShader(v.Program, v.Vs); gl.attachShader(v.Program, v.Fs); gl.linkProgram(v.Program); }
+    this.programs[key] = v;
+    return v;
+  }
+
   /**
-   * Starts compiling and linking the shader program without asking for its status: the GPU process does the work in
-   * parallel and the first draw finds it done (drawnui-cross 6bn). True when it started just now.
+   * Starts compiling and linking the shader programs every model needs (plain and skinned) without asking for their
+   * status: the GPU process does the work in parallel and the first draw finds it done (drawnui-cross 6bn). Masked
+   * materials compile theirs at their first draw. True when they started just now.
    */
   StartProgram(): boolean {
-    if (this.program) return false;
+    if (this.started) return false;
+    this.started = true;
     const gl = this.gl;
     // the compile runs in the GPU process; with this extension the page asks whether it is done without waiting
     this.parallel = gl.getExtension("KHR_parallel_shader_compile");
-    const maxJoints = MaxJoints(gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS) as number);
-    this.joints = new Float32Array(maxJoints * 16);
-    this.vs = this.Shader(gl.VERTEX_SHADER, VS(maxJoints));
-    this.fs = this.Shader(gl.FRAGMENT_SHADER, FS);
-    this.program = gl.createProgram();
-    if (!this.program || !this.vs || !this.fs) return false;
-    gl.attachShader(this.program, this.vs);
-    gl.attachShader(this.program, this.fs);
-    gl.linkProgram(this.program);
+    this.maxJoints = MaxJoints(gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS) as number);
+    this.joints = new Float32Array(this.maxJoints * 16);
+    this.StartVariant(0);
+    this.StartVariant(1);
     return true;
   }
 
   private parallel: { COMPLETION_STATUS_KHR: number } | null = null;
 
   /**
-   * The program is compiled and linked: a 3D view draws its first frame only then, so no frame waits for the GPU's
+   * The programs are compiled and linked: a 3D view draws its first frame only then, so no frame waits for the GPU's
    * compile (drawnui-cross 6bn). Starts the compile when it has not started. Without KHR_parallel_shader_compile the
    * browser cannot say: true (the first draw then collects it).
    */
   get ProgramReady(): boolean {
     this.StartProgram();
-    if (this.ready || !this.program || !this.parallel) return true;
-    return this.gl.getProgramParameter(this.program, this.parallel.COMPLETION_STATUS_KHR) === true;
+    if (this.ready || !this.parallel) return true;
+    const done = (v?: Program3D) => !v?.Program || this.gl.getProgramParameter(v.Program, this.parallel!.COMPLETION_STATUS_KHR) === true;
+    return done(this.programs[0]) && done(this.programs[1]);
   }
 
-  /** Starts the 3D program on a canvas's context as early as a 3D control is there (it compiles while the app loads). */
+  /** Starts the 3D programs on a canvas's context as early as a 3D control is there (they compile while the app loads). */
   static Warm(canvas: Canvas | undefined): void { Renderer3D.Of(canvas)?.StartProgram(); }
 
-  /** The program's status and uniform places, read at the first draw. */
+  /** Reads the GPU's limits at the first draw. */
   private FinishProgram(): void {
     this.StartProgram();
     this.ready = true;
-    const gl = this.gl, p = this.program!;
-    this.maxSamples = Math.max(1, gl.getParameter(gl.MAX_SAMPLES) as number);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-      console.warn(`[SkiaModel3D] the shader program did not link: ${gl.getProgramInfoLog(p)} ${gl.getShaderInfoLog(this.vs!)} ${gl.getShaderInfoLog(this.fs!)}`);
+    this.maxSamples = Math.max(1, this.gl.getParameter(this.gl.MAX_SAMPLES) as number);
+  }
+
+  /** The variant `key`, in use, its status read and its fixed uniforms set the first time; undefined when it did not link. */
+  private Use(key: number): Uniforms | undefined {
+    const v = this.StartVariant(key), gl = this.gl;
+    if (!v.Program) return undefined;
+    if (!v.U) {
+      if (!gl.getProgramParameter(v.Program, gl.LINK_STATUS)) {
+        console.warn(`[SkiaModel3D] the shader program did not link: ${gl.getProgramInfoLog(v.Program)} ${gl.getShaderInfoLog(v.Vs!)} ${gl.getShaderInfoLog(v.Fs!)}`);
+        v.Program = null;
+        return undefined;
+      }
+      const u = {} as Uniforms;
+      for (const [k, name] of Object.entries(UNIFORMS)) u[k as keyof Uniforms] = gl.getUniformLocation(v.Program, name);
+      v.U = u;
+      gl.useProgram(v.Program);
+      // every sampler on its own unit: samplers of different types on one unit fail the draw
+      const units: [WebGLUniformLocation | null, number][] = [[u.Texture, 0], [u.TransmitMap, TRANSMIT_UNIT], [u.EnvRough, ENV_ROUGH_UNIT], [u.Env, ENV_UNIT],
+        [u.NormalMap, MAP_UNIT], [u.MrMap, MAP_UNIT + 1], [u.EmissiveMap, MAP_UNIT + 2], [u.OcclusionMap, MAP_UNIT + 3], [u.Shadow0, SHADOW_UNIT],
+        [u.Shadow1, SHADOW_UNIT + 1], [u.JointRows, JOINT_UNIT], [u.MorphData, MORPH_UNIT]];
+      for (const [at, unit] of units) if (at) gl.uniform1i(at, unit);
+      gl.uniform1f(u.Exposure, 1);
+      gl.uniformMatrix4fv(u.Before, false, this.identity);
+      gl.uniformMatrix4fv(u.Field, false, this.identity);
+      this.current = undefined;
     }
-    const at = (name: string) => gl.getUniformLocation(p, name);
-    this.u = {
-      Model: at("u_model"), ViewProj: at("u_view_proj"), Joints: at("u_joints"), Skinned: at("u_skinned"), Color: at("u_color"),
-      Textured: at("u_textured"), Texture: at("u_texture"), Light: at("u_light"), Look: at("u_look"), Outline: at("u_outline"),
-      Viewport: at("u_viewport"), OutlinePass: at("u_outline_pass"), OutlineColor: at("u_outline_color"), Roughness: at("u_roughness"), Eye: at("u_eye"),
-      Unlit: at("u_unlit"), Instanced: at("u_instanced"), Pan: at("u_pan"),
-      MorphData: at("u_morph_data"), MorphCount: at("u_morph_count"), MorphWeights: at("u_morph_weights[0]"),
-    };
+    if (this.current !== v) {
+      this.current = v;
+      this.u = v.U;
+      gl.useProgram(v.Program);
+      this.frameSet.delete(v);
+    }
+    return v.U;
   }
 
   /** How sharp a texture stays seen at a slant (anisotropic filtering, up to 8); 0 when the GPU has none. Asked once. */
@@ -356,7 +316,7 @@ export class Renderer3D {
     return buffer;
   }
 
-  private static readonly AttributeSizes = [3, 3, 2, 4, 4, 3];
+  private static readonly AttributeSizes = [3, 3, 2, 4, 4, 3, 4];
   private readonly instances = new WeakMap<InstanceStream3D, GpuInstances>();
 
   /** A batch's vertex array (its model's first primitive and the copies), its copies uploaded when they changed. */
@@ -373,17 +333,16 @@ export class Renderer3D {
         gl.enableVertexAttribArray(a);
         gl.vertexAttribPointer(a, Renderer3D.AttributeSizes[a], gl.FLOAT, false, 0, 0);
       }
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers[6]);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers[7]);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       const stride = INSTANCE_FLOATS * 4;
-      for (let a = 0; a < 4; a++) {
-        gl.enableVertexAttribArray(6 + a);
-        gl.vertexAttribPointer(6 + a, 4, gl.FLOAT, false, stride, a * 16);
-        gl.vertexAttribDivisor(6 + a, 1);
+      // rows 7-9, color 10, before 11-14 (vec4s), field 15 (vec3), as main_vs.glsl declares them
+      const inputs: [number, number, number][] = [[7, 4, 0], [8, 4, 4], [9, 4, 8], [10, 4, 12], [11, 4, 20], [12, 4, 24], [13, 4, 28], [14, 4, 32], [15, 3, 16]];
+      for (const [a, size, at] of inputs) {
+        gl.enableVertexAttribArray(a);
+        gl.vertexAttribPointer(a, size, gl.FLOAT, false, stride, at * 4);
+        gl.vertexAttribDivisor(a, 1);
       }
-      gl.enableVertexAttribArray(10);
-      gl.vertexAttribPointer(10, 1, gl.FLOAT, false, stride, 64);
-      gl.vertexAttribDivisor(10, 1);
       gl.bindVertexArray(null);
       g = { Vao: vao, Buffer: buffer, Revision: -1, Size: 0 };
       this.instances.set(stream, g);
@@ -422,7 +381,7 @@ export class Renderer3D {
       for (const p of primitives) {
         const vao = gl.createVertexArray()!;
         gl.bindVertexArray(vao);
-        const own = [p.Positions, p.Normals, p.Uvs, p.Joints, p.Weights, p.OutlineDirections()].map((data, a) => this.Attribute(a, data, Renderer3D.AttributeSizes[a]));
+        const own = [p.Positions, p.Normals, p.Uvs, p.Joints, p.Weights, p.OutlineDirections(), p.Tangents].map((data, a) => this.Attribute(a, data, Renderer3D.AttributeSizes[a]));
         const index = gl.createBuffer();
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, index);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, p.Indices, gl.STATIC_DRAW);
@@ -455,6 +414,8 @@ export class Renderer3D {
       target.Frame = gl.createFramebuffer();
       target.Depth = gl.createRenderbuffer();
       target.MsaaFrame = target.MsaaColor = null;
+      target.Behind = target.BehindFrame = null;
+      target.BehindWidth = target.BehindHeight = 0;
       target.Width = target.Height = 0;
     }
     const samples = samplesWanted > 1 ? Math.max(1, MsaaSamples(this.maxSamples)) : 1;
@@ -507,7 +468,10 @@ export class Renderer3D {
       const gl = owner.gl;
       gl.deleteFramebuffer(target.Frame); gl.deleteRenderbuffer(target.Depth);
       if (target.MsaaFrame) { gl.deleteFramebuffer(target.MsaaFrame); gl.deleteRenderbuffer(target.MsaaColor); }
+      if (target.Behind) { gl.deleteTexture(target.Behind); gl.deleteFramebuffer(target.BehindFrame); }
     }
+    target.Behind = target.BehindFrame = null;
+    target.BehindWidth = target.BehindHeight = 0;
     target.Owner = undefined;
     target.Frame = target.Depth = target.MsaaFrame = target.MsaaColor = target.Color = null;
     target.Width = target.Height = 0;
@@ -602,29 +566,30 @@ export class Renderer3D {
     gl.depthFunc(gl.LESS);
     gl.frontFace(gl.CCW);
     gl.cullFace(gl.BACK);
-    gl.useProgram(this.program);
-    const u = this.u;
-    gl.uniformMatrix4fv(u.ViewProj, false, viewProj);
-    gl.uniform3fv(u.Light, LIGHT);
-    gl.uniform4fv(u.Eye, Eye(viewProj));
-    gl.uniform1i(u.Texture, 0);
-    gl.uniform1i(u.Look, style.Look);
-    gl.uniform2f(u.Viewport, w, h);
-    gl.uniform4fv(u.OutlineColor, style.OutlineColor);
     gl.activeTexture(gl.TEXTURE0);
-    // joints and weights of a primitive without a skin: no joint moves it
+    // joints and weights of a primitive without a skin: no joint moves it; no tangents: w 0 says so
     gl.vertexAttrib4f(3, 0, 0, 0, 0);
     gl.vertexAttrib4f(4, 1, 0, 0, 0);
-    this.stateCull = 0; this.stateTexture = undefined; this.stateSkinned = 0;
-    gl.uniform1i(u.Instanced, 0);
-    gl.uniform1i(u.MorphData, MORPH_UNIT);
-    gl.uniform1i(u.MorphCount, 0);
+    gl.vertexAttrib4f(6, 0, 0, 0, 0);
+    this.stateCull = 0; this.stateTexture = undefined;
+    // shadow samplers read a depth texture in compare mode even when no shadow is cast (DrawnUI for Rust no_shadow):
+    // another texture there fails the draw
+    this.noShadow ??= this.DepthTexture();
+    for (let k = 0; k < 2; k++) {
+      gl.activeTexture(gl.TEXTURE0 + SHADOW_UNIT + k);
+      gl.bindSampler(SHADOW_UNIT + k, null);
+      gl.bindTexture(gl.TEXTURE_2D, this.noShadow);
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    this.frame = { ViewProj: viewProj, Eye: Eye(viewProj), Style: style, W: w, H: h, Target: target, Copied: false };
+    this.frameSet.clear();
+    this.current = undefined;
 
     // the outline first (back faces pushed out), then opaque, then blended, each in tree order
     for (let pass = style.Outline > 0 ? 0 : 1; pass < 3; pass++) {
       const outlinePass = pass === 0, blendPass = pass === 2;
-      gl.uniform1i(u.OutlinePass, outlinePass ? 1 : 0);
-      gl.uniform1f(u.Outline, outlinePass ? style.Outline : 0);
+      this.pass = { Outline: outlinePass, Blend: blendPass };
+      for (const v of this.programs) if (v?.U && v.Program) this.passSet.delete(v);
       gl.cullFace(outlinePass ? gl.FRONT : gl.BACK);
       if (blendPass) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
       for (let o = 0; o < count; o++) this.DrawItem(items[o], outlinePass, blendPass);
@@ -639,8 +604,126 @@ export class Renderer3D {
     return target.Image;
   }
 
+  private noShadow?: WebGLTexture;
+
+  /** A 1 x 1 depth texture in compare mode, for shadow samplers with no shadow to read. */
+  private DepthTexture(): WebGLTexture {
+    const gl = this.gl, t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, 1, 1, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+    this.stateTexture = undefined;
+    return t;
+  }
+
+  private frame!: { ViewProj: Mat4; Eye: [number, number, number, number]; Style: RenderStyle; W: number; H: number; Target: RenderTarget; Copied: boolean };
+  private pass = { Outline: false, Blend: false };
+  /** Programs whose frame uniforms (camera, look) and pass uniforms are set. */
+  private readonly frameSet = new Set<Program3D>();
+  private readonly passSet = new Set<Program3D>();
+
+  /** The program for this surface, with this frame's and this pass's uniforms set the first time it is used in them. */
+  private Program(skinned: boolean, cut: boolean): Uniforms | undefined {
+    const u = this.Use((skinned ? 1 : 0) | (cut ? 2 : 0));
+    if (!u) return undefined;
+    const gl = this.gl, v = this.current!, f = this.frame;
+    if (!this.frameSet.has(v)) {
+      this.frameSet.add(v);
+      gl.uniformMatrix4fv(u.ViewProj, false, f.ViewProj);
+      gl.uniformMatrix4fv(u.TransmitVp, false, f.ViewProj);
+      gl.uniform3fv(u.Light, LIGHT);
+      gl.uniform4fv(u.Eye, f.Eye);
+      gl.uniform1i(u.Look, f.Style.Look);
+      gl.uniform2f(u.Viewport, f.W, f.H);
+      gl.uniform4fv(u.OutlineColor, f.Style.OutlineColor);
+      gl.uniform1i(u.Instanced, 0);
+      gl.uniform1i(u.MorphCount, 0);
+    }
+    if (!this.passSet.has(v)) {
+      this.passSet.add(v);
+      gl.uniform1i(u.OutlinePass, this.pass.Outline ? 1 : 0);
+      gl.uniform1f(u.Outline, this.pass.Outline ? f.Style.Outline : 0);
+    }
+    return u;
+  }
+
+  /** Copies the frame drawn so far into the texture seen-through surfaces read (DrawnUI for Rust copy_behind), its mipmaps made. */
+  private CopyBehind(): void {
+    const gl = this.gl, f = this.frame, t = f.Target;
+    if (f.Copied) return;
+    f.Copied = true;
+    gl.activeTexture(gl.TEXTURE0 + TRANSMIT_UNIT);
+    gl.bindSampler(TRANSMIT_UNIT, null);
+    if (!t.Behind) { t.Behind = gl.createTexture(); t.BehindFrame = gl.createFramebuffer(); }
+    gl.bindTexture(gl.TEXTURE_2D, t.Behind);
+    if (t.BehindWidth !== f.W || t.BehindHeight !== f.H) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, f.W, f.H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.BehindFrame);
+      gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.Behind, 0);
+      t.BehindWidth = f.W; t.BehindHeight = f.H;
+    }
+    const frame = t.MsaaFrame ?? t.Frame;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, frame);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.BehindFrame);
+    gl.blitFramebuffer(0, 0, f.W, f.H, 0, 0, f.W, f.H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  /** A material's values and maps (DrawnUI for Rust render.rs, the draw loop's material part). */
+  private Material(u: Uniforms, gpu: GpuModel, material: Material3D | undefined, changed: MaterialOverride | undefined, outlinePass: boolean, blendPass: boolean): void {
+    const gl = this.gl;
+    const color = changed?.Color ?? material?.Color ?? [0.8, 0.8, 0.8, 1];
+    // an image put on the material from code, else the file's own
+    const texture = changed?.Image ? this.ImageTexture(changed.Image)
+      : material && material.Texture >= 0 && material.Texture < gpu.Textures.length ? gpu.Textures[material.Texture] : null;
+    // GL state set only when it changes: a crowd of one model repeats the same state per object
+    const cull = !((material?.DoubleSided ?? false) && !outlinePass);
+    if (this.stateCull !== (cull ? 1 : 2)) { if (cull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE); this.stateCull = cull ? 1 : 2; }
+    gl.uniform4f(u.Color, color[0], color[1], color[2], color[3]);
+    gl.uniform1f(u.Rough, changed?.Roughness ?? material?.Roughness ?? 1);
+    gl.uniform1f(u.Cut, material?.Mask ?? 0);
+    const maps = material?.Maps;
+    const map = (unit: number, image: number | undefined): number => {
+      const t = image !== undefined && image < gpu.Textures.length ? gpu.Textures[image] : undefined;
+      if (!t) return 0;
+      gl.activeTexture(gl.TEXTURE0 + MAP_UNIT + unit);
+      gl.bindSampler(MAP_UNIT + unit, null);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.activeTexture(gl.TEXTURE0);
+      return 1 << unit;
+    };
+    const on = maps ? map(0, maps.Normal?.[0]) | map(1, maps.MetalRough) | map(2, maps.EmissiveMap) | map(3, maps.Occlusion?.[0]) : 0;
+    gl.uniform1i(u.Maps, on | (material?.Unlit ? 16 : 0));
+    gl.uniform1f(u.NormalScale, maps?.Normal?.[1] ?? 1);
+    gl.uniform1f(u.Metal, maps?.Metallic ?? 0);
+    gl.uniform3fv(u.Emissive, maps?.Emissive ?? ZERO3);
+    gl.uniform1f(u.OcclusionStrength, maps?.Occlusion?.[1] ?? 1);
+    const coat = changed?.Clearcoat ?? maps?.Clearcoat ?? ZERO2;
+    gl.uniform2f(u.Clearcoat, coat[0], coat[1]);
+    const aniso = changed?.Anisotropy ?? maps?.Anisotropy ?? ZERO2;
+    gl.uniform3f(u.Anisotropy, aniso[0], Math.cos(aniso[1]), Math.sin(aniso[1]));
+    const trans = changed?.Transmission ?? maps?.Transmission ?? GLASS_NONE;
+    // only blended surfaces are seen through (drawn over what is behind them)
+    const amount = blendPass && !outlinePass ? trans[0] : 0;
+    if (amount > 0) this.CopyBehind();
+    gl.uniform3f(u.Transmission, amount, trans[1], trans[2]);
+    if (this.stateTexture !== texture) { gl.uniform1i(u.Textured, texture ? 1 : 0); gl.bindTexture(gl.TEXTURE_2D, texture); this.stateTexture = texture; }
+    else gl.uniform1i(u.Textured, texture ? 1 : 0);
+  }
+
   private DrawItem(item: RenderItem, outlinePass: boolean, blendPass: boolean): void {
-    const gl = this.gl, u = this.u;
+    const gl = this.gl;
     const scene = item.Scene, gpu = this.Model(scene), nodes = scene.Nodes;
     if (item.Instances) { this.DrawInstances(item, item.Instances, gpu, outlinePass, blendPass); return; }
     for (let i = 0; i < nodes.length; i++) {
@@ -648,37 +731,26 @@ export class Renderer3D {
       if (node.Mesh < 0 || node.Mesh >= gpu.Vaos.length || item.Hidden[i]) continue;
       const skinned = node.Skin >= 0 && node.Skin < scene.Skins.length;
       const primitives = scene.Meshes[node.Mesh], vaos = gpu.Vaos[node.Mesh], counts = gpu.Counts[node.Mesh];
-      let jointsSet = false;
+      let joints = -1;
       for (let k = 0; k < primitives.length; k++) {
         const p = primitives[k];
         const mi = p.Material;
         const material = mi >= 0 && mi < scene.Materials.length ? scene.Materials[mi] : undefined;
         const changed = mi >= 0 ? item.Materials[mi] : undefined;
         if (changed?.Hidden || (material?.Blend ?? false) !== blendPass) continue;
-        if (!jointsSet) {
-          // a skinned mesh is placed by its joints only (glTF ignores its node's transform); the object's place is in
-          // the joints' world matrices
-          jointsSet = true;
-          if (skinned) {
-            const n = scene.JointMatrices(node.Skin, item.Pose, this.joints);
-            if (n < scene.Skins[node.Skin].Joints.length) scene.NoteJointCap(node.Skin, n);
-            gl.uniformMatrix4fv(u.Joints, false, this.joints, 0, n * 16);
-            gl.uniformMatrix4fv(u.Model, false, this.identity);
-          } else gl.uniformMatrix4fv(u.Model, false, item.Pose, i * 16, 16);
+        const skin = skinned && p.Skinned;
+        const u = this.Program(skin, material?.Mask !== undefined);
+        if (!u) continue;
+        // a skinned mesh is placed by its joints only (glTF ignores its node's transform); the object's place is in the
+        // joints' world matrices
+        if (skinned && joints < 0) {
+          joints = scene.JointMatrices(node.Skin, item.Pose, this.joints);
+          if (joints < scene.Skins[node.Skin].Joints.length) scene.NoteJointCap(node.Skin, joints);
         }
-        const color = changed?.Color ?? material?.Color ?? [0.8, 0.8, 0.8, 1];
-        // an image put on the material from code, else the file's own
-        const texture = changed?.Image ? this.ImageTexture(changed.Image)
-          : material && material.Texture >= 0 && material.Texture < gpu.Textures.length ? gpu.Textures[material.Texture] : null;
-        // GL state set only when it changes: a crowd of one model repeats the same state per object
-        const cull = !((material?.DoubleSided ?? false) && !outlinePass);
-        if (this.stateCull !== (cull ? 1 : 2)) { if (cull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE); this.stateCull = cull ? 1 : 2; }
-        gl.uniform4f(u.Color, color[0], color[1], color[2], color[3]);
-        gl.uniform1f(u.Roughness, changed?.Roughness ?? material?.Roughness ?? 1);
-        gl.uniform1i(u.Unlit, material?.Unlit ? 1 : 0);
-        if (this.stateTexture !== texture) { gl.uniform1i(u.Textured, texture ? 1 : 0); gl.bindTexture(gl.TEXTURE_2D, texture); this.stateTexture = texture; }
-        const skin = skinned && p.Skinned ? 1 : 2;
-        if (this.stateSkinned !== skin) { gl.uniform1i(u.Skinned, skin === 1 ? 1 : 0); this.stateSkinned = skin; }
+        if (skin) gl.uniformMatrix4fv(u.Joints, false, this.joints, 0, joints * 16);
+        if (skinned) gl.uniformMatrix4fv(u.Model, false, this.identity);
+        else gl.uniformMatrix4fv(u.Model, false, item.Pose, i * 16, 16);
+        this.Material(u, gpu, material, changed, outlinePass, blendPass);
         const morph = item.Morphs?.get(i), morphTexture = morph ? gpu.Morphs.get(`${node.Mesh}:${k}`) : undefined;
         if (morph && morphTexture) {
           gl.activeTexture(gl.TEXTURE0 + MORPH_UNIT);
@@ -696,29 +768,33 @@ export class Renderer3D {
     }
   }
 
+  /** The unused draw model of an explicit batch: its pan (offset, wrap left, wrap width) and whether it is in world space (DrawnUi.Net InstancedMesh3D.Parameters). */
+  private readonly batchModel = new Float32Array(16);
+
   /** Every copy of a batch (one rigid node, one opaque primitive) in one instanced draw. */
   private DrawInstances(item: RenderItem, stream: InstanceStream3D, gpu: GpuModel, outlinePass: boolean, blendPass: boolean): void {
-    const gl = this.gl, u = this.u, scene = item.Scene, node = scene.Nodes[0];
+    const gl = this.gl, scene = item.Scene, node = scene.Nodes[0];
     if (blendPass || stream.Count === 0 || node.Mesh < 0 || item.Hidden[0]) return;
     const p = scene.Meshes[node.Mesh][0], mi = p.Material;
     const material = mi >= 0 && mi < scene.Materials.length ? scene.Materials[mi] : undefined;
     const changed = mi >= 0 ? item.Materials[mi] : undefined;
     if (changed?.Hidden) return;
+    const u = this.Program(false, material?.Mask !== undefined);
+    if (!u) return;
     const g = this.Instances(stream, gpu, node.Mesh);
-    const color = changed?.Color ?? material?.Color ?? [0.8, 0.8, 0.8, 1];
-    const texture = changed?.Image ? this.ImageTexture(changed.Image)
-      : material && material.Texture >= 0 && material.Texture < gpu.Textures.length ? gpu.Textures[material.Texture] : null;
-    const cull = !((material?.DoubleSided ?? false) && !outlinePass);
-    if (this.stateCull !== (cull ? 1 : 2)) { if (cull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE); this.stateCull = cull ? 1 : 2; }
-    gl.uniform4f(u.Color, color[0], color[1], color[2], color[3]);
-    gl.uniform1f(u.Roughness, changed?.Roughness ?? material?.Roughness ?? 1);
-    gl.uniform1i(u.Unlit, material?.Unlit ? 1 : 0);
-    if (this.stateTexture !== texture) { gl.uniform1i(u.Textured, texture ? 1 : 0); gl.bindTexture(gl.TEXTURE_2D, texture); this.stateTexture = texture; }
-    if (this.stateSkinned !== 2) { gl.uniform1i(u.Skinned, 0); this.stateSkinned = 2; }
+    const m = this.batchModel;
+    m.fill(0);
+    m[0] = stream.Spatial ? 1 : 0;
+    m[12] = stream.Pan[0]; m[13] = stream.Pan[1]; m[14] = stream.Pan[2];
+    gl.uniformMatrix4fv(u.Model, false, m);
+    this.Material(u, gpu, material, changed, outlinePass, blendPass);
     gl.uniform1i(u.Instanced, 1);
-    gl.uniform3fv(u.Pan, stream.Pan);
     gl.bindVertexArray(g.Vao);
     gl.drawElementsInstanced(gl.TRIANGLES, gpu.Counts[node.Mesh][0], gl.UNSIGNED_INT, 0, stream.Count);
     gl.uniform1i(u.Instanced, 0);
   }
 }
+
+const ZERO2: [number, number] = [0, 0];
+const ZERO3: [number, number, number] = [0, 0, 0];
+const GLASS_NONE: [number, number, number] = [0, 1.5, 0];

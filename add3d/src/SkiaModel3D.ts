@@ -4,7 +4,7 @@ import { ActionOnTickAnimator, SkiaControl, SkiaScroll, Super, VelocityAccumulat
 import { Euler, type Mat4, type Quat, type Vec3 } from "./math";
 import { Player3D } from "./player";
 import { Renderer3D, RenderTarget, type RenderItem } from "./renderer";
-import { LOCAL, Scene3D, type MaterialOverride, type MorphWeights } from "./scene";
+import { Finish3D, LOCAL, Scene3D, type MaterialOverride, type MorphWeights } from "./scene";
 import { Look, LoadState3D, type ModelHit, type PointOnScreen, type Texture3D } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
@@ -491,6 +491,27 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     const i = this.Material(name);
     if (i < 0) return false;
     this.Override(i).Roughness = roughness === undefined ? undefined : Math.min(Math.max(roughness, 0), 1); this.Redraw();
+    return true;
+  }
+  /** Thin glass seen through (screen-space, on blended materials); undefined puts back the file's. False when there is no such material. */
+  SetMaterialTransmission(material: string, value: { Amount: number; Ior: number; Thickness: number } | undefined): boolean {
+    const i = this.Material(material);
+    if (i < 0) return false;
+    this.Override(i).Transmission = value ? Finish3D.Glass(value.Amount, value.Ior, value.Thickness) : undefined; this.Redraw();
+    return true;
+  }
+  /** A clear lacquer over the surface (Lit look); undefined puts back the file's. False when there is no such material. */
+  SetMaterialClearcoat(material: string, value: { Strength: number; Roughness: number } | undefined): boolean {
+    const i = this.Material(material);
+    if (i < 0) return false;
+    this.Override(i).Clearcoat = value ? Finish3D.Clamp(value.Strength, value.Roughness, true) : undefined; this.Redraw();
+    return true;
+  }
+  /** Brushed-metal highlights (Lit look); undefined puts back the file's. False when there is no such material. */
+  SetMaterialAnisotropy(material: string, value: { Strength: number; RotationRadians: number } | undefined): boolean {
+    const i = this.Material(material);
+    if (i < 0) return false;
+    this.Override(i).Anisotropy = value ? Finish3D.Clamp(value.Strength, value.RotationRadians, false) : undefined; this.Redraw();
     return true;
   }
   /** Shows or hides every surface with this material. False when there is none such. */
