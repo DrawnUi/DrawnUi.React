@@ -1,5 +1,6 @@
 // A glTF 2.0 scene (.glb) drawn in real 3D inside a DrawnUI screen. Port of DrawnUi.Add3d SkiaModel3D (.NET) and
 // drawnui-add3d (Rust): same names, same rules.
+import { EnvLook, type Environment3D } from "./environment";
 import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, SkiaScroll, Super, VelocityAccumulator, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
 import { Euler, Invert, Mul, TransformDir, type Mat4, type Quat, type Vec3 } from "./math";
 import { MovedBounds, OWN_LIGHT, ShadowsOf } from "./shadows";
@@ -89,6 +90,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   private bloom?: Bloom;
   private fog?: Fog;
   private ao?: AmbientOcclusion;
+  private environment?: Environment3D;
   private shadowsOn = false;
   private groundShadow = 0.35;
   private shadowSoftness = 0.5;
@@ -342,6 +344,10 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   set Exposure(value: number) { value = Math.max(0, value); if (this.exposure === value) return; this.exposure = value; this.Redraw(); }
 
   /** A glow around the bright parts (undefined = none): brighter than white parts glow, as fire, lamps or emissive materials. */
+  /** An HDR panorama that lights it from all around and that its polished parts mirror (none by default); Background also draws it behind. */
+  get Environment(): Environment3D | undefined { return this.environment; }
+  set Environment(value: Environment3D | undefined) { this.environment = value; this.Redraw(); }
+
   /** Ambient occlusion (none by default): surfaces close to others get less of the sky's light. */
   get AmbientOcclusion(): AmbientOcclusion | undefined { return this.ao; }
   set AmbientOcclusion(value: AmbientOcclusion | undefined) { this.ao = value; this.Redraw(); }
@@ -1020,7 +1026,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
       Invert(this.groundToWorld, field);
       shadows = ShadowsOf(TransformDir(field, OWN_LIGHT), lo, hi, this.shadowSoftness, this.groundShadow, this.groundToWorld, w, h, this.shadowReach > 0 ? [viewProj, this.shadowReach] : undefined);
     }
-    return renderer.Draw(this.target, this.items, 1, { Shadows: shadows, Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(this.scene!.BoundsMax[0] - this.scene!.BoundsMin[0], this.scene!.BoundsMax[1] - this.scene!.BoundsMin[1], this.scene!.BoundsMax[2] - this.scene!.BoundsMin[2]) } : undefined }, viewProj, w, h);
+    return renderer.Draw(this.target, this.items, 1, { Shadows: shadows, Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(this.scene!.BoundsMax[0] - this.scene!.BoundsMin[0], this.scene!.BoundsMax[1] - this.scene!.BoundsMin[1], this.scene!.BoundsMax[2] - this.scene!.BoundsMin[2]) } : undefined }, viewProj, w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }
@@ -1056,6 +1062,12 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
    * parents composite again, nothing is measured or laid out again (as SkiaLottie). Update() would re-measure up to the
    * root on every frame of an animation.
    */
+  /** The environment as the renderer takes it, once its panorama is read (redrawn then). */
+  private EnvironmentStyle() {
+    const e = this.environment, data = e?.Image.Data(() => this.Redraw());
+    return e && data ? { Data: data, Look: EnvLook(e, data), Background: !!e.Background } : undefined;
+  }
+
   private Redraw(): void {
     this.stale = true;
     // once per frame: the later changes of the same frame are drawn by the same redraw

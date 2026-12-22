@@ -7,3 +7,5 @@ export { InstancedMesh3D, WorldInstance, type MeshInstance3D } from "./instances
 export { Renderer3D } from "./renderer";
 export { Codecs3D } from "./codecs";
 export { PostChain3D, type PostPass3D } from "./sksl";
+
+export { EnvironmentImage, type Environment3D } from "./environment";

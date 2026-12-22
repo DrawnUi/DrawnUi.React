@@ -17,6 +17,7 @@ DrawnUi.Net-alpha dev/Add3d-features.md, "Model and Scene".
 10. done: Fog (Linear / Exp2, after tone mapping) on both controls, Rust's fog uniforms.
 11. done: shadow maps of the key light on both controls (Shadows, GroundShadow, ShadowSoftness, ShadowReach): Rust's casters, field spaces, depth pass, shadow floor and map reuse while nothing moves. ShadowQuality3D (Off / Blob / Maps), Add3dSettings.Shadows and SetBlobShadow on SkiaScene3D (blob discs as Rust blobs_of). Not yet: casters of app lights (no app lights in React yet); not compared pixel for pixel with Rust.
 12. done: AmbientOcclusion (Radius, Intensity) on both controls: Rust's half-size AO pass and its row / column blur, read by the last pass. Light shafts wait for app lights (their sun is the first directional app light).
+13. done: Environment (EnvironmentImage.FromHdr: Radiance .hdr read off the frame, levels, diffuse harmonics; blurred levels and rough bands drawn on the GPU with env_prefilter_fs as DrawnUi.Net in the browser; Intensity, Rotation, Background). Not yet: the CPU filter fallback for GPUs without float targets (environment stays off there, logged once).
 
 ## Found on the way (not chased)
 

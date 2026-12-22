@@ -2,6 +2,8 @@
 // It draws on CanvasKit's own WebGL2 context: each control's objects in one pass into its own texture (an FBO), which
 // CanvasKit then shows as an image; CanvasKit's GL state is reset after the GL calls, as CanvasKit does after its own
 // texture uploads. The shaders are those of DrawnUI for Rust and .NET, so every engine draws the same.
+import { BAND_H, BAND_SAMPLES, BAND_W, BandRough, LevelRough, LevelSamples, ROUGH_BANDS, type EnvData } from "./environment";
+import { EnvBackgroundFs, EnvPrefilterFs, PostVs } from "./shaders.g";
 import type { Image, Surface } from "canvaskit-wasm";
 import { ColorSrgb } from "./colors";
 import { Super, type Canvas } from "drawnui-react/core";
@@ -138,6 +140,8 @@ export interface RenderStyle {
   Fog?: Fog;
   /** Shadow maps of the look's own light, and the floor showing them (shadows.ts ShadowsOf). */
   Shadows?: Shadows3D;
+  /** An environment that is read: it lights from all around, polished parts mirror it, Background draws it behind. */
+  Environment?: { Data: EnvData; Look: [number, number, number, number]; Background: boolean };
   /** Ambient occlusion and its radius in world units. */
   AmbientOcclusion?: { Intensity: number; Radius: number };
   /** Blob shadows: discs on the ground (shadows.ts BlobStrip), the ground's height, ground to world. */
@@ -292,7 +296,7 @@ const UNIFORMS = {
   Maps: "u_maps", NormalMap: "u_normal_map", NormalScale: "u_normal_scale", MrMap: "u_mr_map", Metal: "u_metal", Clearcoat: "u_clearcoat",
   Anisotropy: "u_anisotropy", Transmission: "u_transmission", TransmitMap: "u_transmit_map", TransmitVp: "u_transmit_vp", Emissive: "u_emissive",
   EmissiveMap: "u_emissive_map", OcclusionMap: "u_occlusion_map", OcclusionStrength: "u_occlusion_strength", Pick: "u_pick", ShadowVp: "u_shadow_vp[0]", ShadowLight: "u_shadow_light[0]", ShadowBias: "u_shadow_bias[0]", ShadowSoft: "u_shadow_soft", Tone: "u_tone", Exposure: "u_exposure", Fog: "u_fog", FogColor: "u_fog_color", FogRange: "u_fog_range", Hdr: "u_hdr", Velocity: "u_velocity",
-  Before: "u_before", Field: "u_field_one", Env: "u_env", EnvRough: "u_env_rough", Shadow0: "u_shadow0", Shadow1: "u_shadow1", JointRows: "u_joint_rows",
+  Before: "u_before", Field: "u_field_one", Env: "u_env", EnvRough: "u_env_rough", EnvOn: "u_env_on", EnvSh: "u_env_sh", EnvLook: "u_env_look", Shadow0: "u_shadow0", Shadow1: "u_shadow1", JointRows: "u_joint_rows",
 } as const;
 type Uniforms = Record<keyof typeof UNIFORMS, WebGLUniformLocation | null>;
 
@@ -745,6 +749,8 @@ export class Renderer3D {
     const ao = !!style.AmbientOcclusion;
     const post = target.Post = this.post.Ensure(target.Post, !!style.Bloom || dof || !!style.PostChain || ao, dof, style.PostChain, ao, w, h, target.Samples);
     const fb = post ? post.Msaa ?? post.Frame : target.MsaaFrame ?? target.Frame;
+    // a new panorama's levels are drawn first: that pass sets its own frame, viewport and state
+    const env = style.Environment ? this.EnvTextures(style.Environment.Data) : undefined;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.viewport(0, 0, w, h);
@@ -775,6 +781,8 @@ export class Renderer3D {
       gl.bindSampler(SHADOW_UNIT + k, null);
       gl.bindTexture(gl.TEXTURE_2D, this.noShadow);
     }
+    gl.activeTexture(gl.TEXTURE0 + ENV_UNIT); gl.bindSampler(ENV_UNIT, null); gl.bindTexture(gl.TEXTURE_2D, env?.[0] ?? null);
+    gl.activeTexture(gl.TEXTURE0 + ENV_ROUGH_UNIT); gl.bindSampler(ENV_ROUGH_UNIT, null); gl.bindTexture(gl.TEXTURE_2D, env?.[1] ?? null);
     gl.activeTexture(gl.TEXTURE0);
     this.frame = { ViewProj: viewProj, Eye: Eye(viewProj), Style: style, W: w, H: h, Target: target, Copied: false, Fb: fb!, Post: post, Pick: 0 };
     const shadows = style.Shadows?.Casters.length ? style.Shadows : undefined;
@@ -783,6 +791,8 @@ export class Renderer3D {
     this.frameSet.clear();
     this.current = undefined;
     this.Waiting = false;
+    this.envOn = !!env;
+    if (env && style.Environment!.Background) this.EnvBackground(style.Environment!.Look, viewProj, style, !!post);
 
     // the outline first (back faces pushed out), then opaque, then blended, each in tree order
     for (let pass = style.Outline > 0 ? 0 : 1; pass < 3; pass++) {
@@ -885,6 +895,130 @@ export class Renderer3D {
       gl.bindTexture(gl.TEXTURE_2D, t.ShadowDepths[k]);
     }
     gl.activeTexture(gl.TEXTURE0);
+  }
+
+  private envOn = false;
+  /** The panoramas on this context by their id: levels as mipmaps and the rough bands; null = could not be made. */
+  // ponytail: kept for the context's life; free them when an app swaps many panoramas.
+  private readonly envs = new Map<number, [WebGLTexture, WebGLTexture] | null>();
+  private envPrefilter?: { Program: WebGLProgram | null; U: Record<string, WebGLUniformLocation | null> };
+  private envBack?: { Program: WebGLProgram | null; U: Record<string, WebGLUniformLocation | null> };
+  private postVao?: WebGLVertexArrayObject;
+
+  /** A program drawing over the whole target (post's full-screen triangle) and its uniforms' places. */
+  private ScreenProgram(fsText: string, names: string[], what: string): { Program: WebGLProgram | null; U: Record<string, WebGLUniformLocation | null> } {
+    const gl = this.gl;
+    this.postVao ??= gl.createVertexArray()!;
+    const vs = this.Shader(gl.VERTEX_SHADER, PostVs), fs = this.Shader(gl.FRAGMENT_SHADER, fsText), p = gl.createProgram();
+    if (p && vs && fs) { gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p); }
+    const ok = !!p && gl.getProgramParameter(p, gl.LINK_STATUS);
+    if (!ok) console.warn(`[SkiaModel3D] ${what} did not link: ${p ? gl.getProgramInfoLog(p) : ""} ${fs ? gl.getShaderInfoLog(fs) : ""}`);
+    const U: Record<string, WebGLUniformLocation | null> = {};
+    if (ok) for (const name of names) U[name] = gl.getUniformLocation(p!, name);
+    return { Program: ok ? p : null, U };
+  }
+
+  /** A panorama texture with these levels (RGBA16F, around in x, clamped in y): the levels `filled` takes from their pixels, the others left for a draw. */
+  private EnvTexture(levels: { W: number; H: number; Px: Float32Array | null }[], filled: (k: number) => boolean): WebGLTexture {
+    const gl = this.gl, t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    levels.forEach((l, k) => gl.texImage2D(gl.TEXTURE_2D, k, gl.RGBA16F, l.W, l.H, 0, gl.RGBA, gl.FLOAT, filled(k) ? l.Px : null));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, levels.length > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, levels.length - 1);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return t;
+  }
+
+  /**
+   * A panorama's textures, made the first time: the blurred levels and rough bands drawn on the GPU (env_prefilter_fs, the CPU
+   * filter's sums, as DrawnUi.Net does in the browser and three.js' PMREMGenerator); undefined where the GPU cannot draw half floats.
+   */
+  private EnvTextures(raw: EnvData): [WebGLTexture, WebGLTexture] | undefined {
+    if (this.envs.has(raw.Id)) return this.envs.get(raw.Id) ?? undefined;
+    const gl = this.gl;
+    this.post ??= new PostPrograms(gl);
+    this.envPrefilter ??= this.ScreenProgram(EnvPrefilterFs, ["u_src", "u_rough", "u_samples", "u_texel", "u_last", "u_size", "u_y0"], "the environment prefilter");
+    const pf = this.envPrefilter;
+    if (this.post.NoHalfFloat || !pf.Program) {
+      console.warn("[SkiaModel3D] this GPU cannot draw into half-float targets; the environment is off");
+      this.envs.set(raw.Id, null);
+      return undefined;
+    }
+    const levels = raw.Levels;
+    const src = this.EnvTexture(levels, () => true);
+    const mirror = this.EnvTexture(levels, (k) => k === 0 || k > raw.RoughMip);
+    const rough = this.EnvTexture([{ W: BAND_W, H: BAND_H * ROUGH_BANDS, Px: null }], () => false);
+    const frame = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+    gl.colorMask(true, true, true, true);
+    gl.useProgram(pf.Program);
+    this.current = undefined;
+    gl.bindVertexArray(this.postVao!);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindSampler(0, null);
+    gl.bindTexture(gl.TEXTURE_2D, src);
+    gl.uniform1i(pf.U.u_src, 0);
+    gl.uniform1f(pf.U.u_texel, (4 * Math.PI) / (levels[0].W * levels[0].H));
+    gl.uniform1f(pf.U.u_last, levels.length - 1);
+    let complete = true;
+    const draw = (texture: WebGLTexture, level: number, y: number, w: number, h: number, r: number, samples: number) => {
+      if (!complete) return;
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, level);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { complete = false; return; }
+      gl.viewport(0, y, w, h);
+      gl.uniform1f(pf.U.u_rough, r);
+      gl.uniform1i(pf.U.u_samples, samples);
+      gl.uniform2f(pf.U.u_size, w, h);
+      gl.uniform1f(pf.U.u_y0, y);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+    for (let k = 1; k <= raw.RoughMip; k++) draw(mirror, k, 0, levels[k].W, levels[k].H, LevelRough(levels[k].W), LevelSamples(levels[k].W));
+    for (let b = 0; b < ROUGH_BANDS; b++) draw(rough, 0, b * BAND_H, BAND_W, BAND_H, BandRough(b), BAND_SAMPLES);
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(frame);
+    gl.deleteTexture(src);
+    gl.enable(gl.DEPTH_TEST);
+    if (!complete) {
+      console.warn("[SkiaModel3D] this GPU cannot draw into half-float targets; the environment is off");
+      gl.deleteTexture(mirror); gl.deleteTexture(rough);
+      this.envs.set(raw.Id, null);
+      return undefined;
+    }
+    const made: [WebGLTexture, WebGLTexture] = [mirror, rough];
+    this.envs.set(raw.Id, made);
+    return made;
+  }
+
+  /** The panorama behind the scene: a full-screen pass writing no depth, the scene drawn over it. */
+  private EnvBackground(look: [number, number, number, number], viewProj: Mat4, style: RenderStyle, hdr: boolean): void {
+    const gl = this.gl;
+    this.envBack ??= this.ScreenProgram(EnvBackgroundFs, ["u_env", "u_env_look", "u_inverse", "u_hdr", "u_tone", "u_exposure"], "the environment background");
+    const g = this.envBack;
+    if (!g.Program) return;
+    gl.useProgram(g.Program);
+    this.current = undefined;
+    gl.bindVertexArray(this.postVao!);
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.uniform1i(g.U.u_env, ENV_UNIT);
+    gl.uniform4fv(g.U.u_env_look, look);
+    const inverse = new Float32Array(16); Invert(inverse, viewProj);
+    gl.uniformMatrix4fv(g.U.u_inverse, false, inverse);
+    gl.uniform1i(g.U.u_hdr, hdr ? 1 : 0);
+    gl.uniform1i(g.U.u_tone, style.Tone ?? ToneMapping.None);
+    gl.uniform1f(g.U.u_exposure, style.Exposure ?? 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
   }
 
   private blob?: { Program: WebGLProgram | null; Vao: WebGLVertexArrayObject; Vbo: WebGLBuffer; U: Record<string, WebGLUniformLocation | null> };
@@ -1014,6 +1148,8 @@ export class Renderer3D {
       gl.uniform1i(u.Hdr, f.Post ? 1 : 0);
       gl.uniform1i(u.Tone, f.Style.Tone ?? ToneMapping.None);
       gl.uniform1f(u.Exposure, f.Style.Exposure ?? 1);
+      gl.uniform1i(u.EnvOn, this.envOn ? 1 : 0);
+      if (this.envOn) { gl.uniform4fv(u.EnvSh, f.Style.Environment!.Data.Sh); gl.uniform4fv(u.EnvLook, f.Style.Environment!.Look); }
       if (v.Size) this.SlotInputs(v);
     }
     if (!this.passSet.has(v)) {

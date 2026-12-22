@@ -1,4 +1,5 @@
 // A 3D layer over a 2D game field: many objects, one pass. Port of DrawnUi.Add3d SkiaScene3D (.NET) and drawnui-add3d.
+import { EnvLook, type Environment3D } from "./environment";
 import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
 import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, TransformDir, TransformPoint, type Mat4, type Quat, type Vec3 } from "./math";
 import { Frustum, MovedBounds, OWN_LIGHT, PushBlob, ShadowsOf } from "./shadows";
@@ -77,6 +78,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private bloom?: Bloom;
   private fog?: Fog;
   private ao?: AmbientOcclusion;
+  private environment?: Environment3D;
   private shadowsOn = false;
   private groundShadow = 0.35;
   private shadowSoftness = 0.5;
@@ -144,6 +146,10 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
 
   private Quality(): ShadowQuality3D { return this.shadowsOn ? this.shadowQuality ?? Add3dSettings.Shadows : ShadowQuality3D.Off; }
   private Blobbed(o: Object3D, q: ShadowQuality3D): boolean { return q === ShadowQuality3D.Blob || (q === ShadowQuality3D.Maps && !!o.Blob); }
+
+  /** An HDR panorama that lights it from all around and that its polished parts mirror (none by default); Background also draws it behind. */
+  get Environment(): Environment3D | undefined { return this.environment; }
+  set Environment(value: Environment3D | undefined) { this.environment = value; this.Redraw(); }
 
   /** Ambient occlusion (none by default): surfaces close to others get less of the sky's light. */
   get AmbientOcclusion(): AmbientOcclusion | undefined { return this.ao; }
@@ -691,6 +697,12 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
    * What it shows changed, not its size (objects moved or turned, a frame of their animations, a material): drawn
    * again, cached parents composite again, nothing is measured or laid out again (as SkiaLottie).
    */
+  /** The environment as the renderer takes it, once its panorama is read (redrawn then). */
+  private EnvironmentStyle() {
+    const e = this.environment, data = e?.Image.Data(() => this.Redraw());
+    return e && data ? { Data: data, Look: EnvLook(e, data), Background: !!e.Background } : undefined;
+  }
+
   private Redraw(): void {
     // once per frame: a game moving a hundred objects asks for one redraw, not two hundred
     const frame = this.Superview?.FrameTimeNanos ?? -1;
@@ -906,7 +918,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     }
     // a selection outlines its object only (none when it is hidden)
     const outline = sel ? (target ? sel.Width : 0) : this.outlineWidth;
-    return renderer.Draw(this.target, this.items, count, { Shadows: shadows, Blobs: blobs, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(w, h) / scale } : undefined }, viewProj, w, h);
+    return renderer.Draw(this.target, this.items, count, { Shadows: shadows, Blobs: blobs, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(w, h) / scale } : undefined }, viewProj, w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }
