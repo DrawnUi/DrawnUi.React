@@ -3,10 +3,11 @@
 // CanvasKit then shows as an image; CanvasKit's GL state is reset after the GL calls, as CanvasKit does after its own
 // texture uploads. The shaders are those of DrawnUI for Rust and .NET, so every engine draws the same.
 import type { Image, Surface } from "canvaskit-wasm";
+import { ColorSrgb } from "./colors";
 import { Super, type Canvas } from "drawnui-react/core";
 import { Invert, MsaaSamples, Normalize, Transform4, type Mat4, type Vec3 } from "./math";
 import type { Image3D, Material3D, MaterialOverride, MorphWeights, Scene3D } from "./scene";
-import { Look, type Bloom, type DepthOfField, ToneMapping } from "./types";
+import { Look, type Bloom, type DepthOfField, ToneMapping, FogKind, type Fog } from "./types";
 import { PostPrograms, type Post3D } from "./post";
 import { GlslDeclarations, Kind, Slot, SkslPrelude, SlotCode, type Decl, type PostChain3D } from "./sksl";
 import { GlState } from "./glstate";
@@ -126,6 +127,7 @@ export interface RenderStyle {
   ShaderTime?: number;
   ShaderUniforms?: Map<string, number[]>;
   ShaderImages?: Map<string, Image3D>;
+  Fog?: Fog;
   /** SkSL per surface slot (glow, color, normal, movement, alpha), and the slots' virtual size (fragCoord = uv * size). */
   Slots?: readonly (string | undefined)[];
   ShaderSize?: [number, number];
@@ -186,7 +188,7 @@ const UNIFORMS = {
   Cut: "u_cut", Eye: "u_eye", Instanced: "u_instanced", MorphData: "u_morph_data", MorphCount: "u_morph_count", MorphWeights: "u_morph_weights[0]",
   Maps: "u_maps", NormalMap: "u_normal_map", NormalScale: "u_normal_scale", MrMap: "u_mr_map", Metal: "u_metal", Clearcoat: "u_clearcoat",
   Anisotropy: "u_anisotropy", Transmission: "u_transmission", TransmitMap: "u_transmit_map", TransmitVp: "u_transmit_vp", Emissive: "u_emissive",
-  EmissiveMap: "u_emissive_map", OcclusionMap: "u_occlusion_map", OcclusionStrength: "u_occlusion_strength", Tone: "u_tone", Exposure: "u_exposure", Hdr: "u_hdr", Velocity: "u_velocity",
+  EmissiveMap: "u_emissive_map", OcclusionMap: "u_occlusion_map", OcclusionStrength: "u_occlusion_strength", Tone: "u_tone", Exposure: "u_exposure", Fog: "u_fog", FogColor: "u_fog_color", FogRange: "u_fog_range", Hdr: "u_hdr", Velocity: "u_velocity",
   Before: "u_before", Field: "u_field_one", Env: "u_env", EnvRough: "u_env_rough", Shadow0: "u_shadow0", Shadow1: "u_shadow1", JointRows: "u_joint_rows",
 } as const;
 type Uniforms = Record<keyof typeof UNIFORMS, WebGLUniformLocation | null>;
@@ -742,6 +744,14 @@ export class Renderer3D {
       gl.uniform1i(u.Look, f.Style.Look);
       gl.uniform2f(u.Viewport, f.W, f.H);
       gl.uniform4fv(u.OutlineColor, f.Style.OutlineColor);
+      // fog color linear, as DrawnUI for Rust (sRGB ^ 2.2)
+      const fog = f.Style.Fog;
+      gl.uniform1i(u.Fog, fog?.Kind ?? 0);
+      if (fog?.Kind) {
+        const c = ColorSrgb(fog.Color);
+        gl.uniform3f(u.FogColor, c[0] ** 2.2, c[1] ** 2.2, c[2] ** 2.2);
+        gl.uniform2f(u.FogRange, fog.Kind === FogKind.Linear ? fog.Near ?? 0 : fog.Density ?? 0, fog.Kind === FogKind.Linear ? fog.Far ?? 0 : 0);
+      }
       gl.uniform1i(u.Instanced, 0);
       gl.uniform1i(u.MorphCount, 0);
       gl.uniform1i(u.Hdr, f.Post ? 1 : 0);

@@ -6,7 +6,7 @@ import { Player3D } from "./player";
 import { Slot, type PostChain3D } from "./sksl";
 import { Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { Finish3D, LOCAL, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
-import { Look, LoadState3D, type ModelHit, type PointOnScreen, type Texture3D, ToneMapping, type Bloom, type DepthOfField } from "./types";
+import { Look, LoadState3D, type ModelHit, type PointOnScreen, type Texture3D, ToneMapping, type Bloom, type Fog, type DepthOfField } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
 import { ColorLinear, ColorSrgb } from "./colors";
@@ -86,6 +86,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   private tone = ToneMapping.None;
   private exposure = 1;
   private bloom?: Bloom;
+  private fog?: Fog;
   private dof?: DepthOfField;
   private chain?: PostChain3D;
   private slots: readonly (string | undefined)[] = [];
@@ -335,6 +336,9 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   set Exposure(value: number) { value = Math.max(0, value); if (this.exposure === value) return; this.exposure = value; this.Redraw(); }
 
   /** A glow around the bright parts (undefined = none): brighter than white parts glow, as fire, lamps or emissive materials. */
+  /** Far surfaces fade into the air's color, after tone mapping (none by default). */
+  get Fog(): Fog | undefined { return this.fog; }
+  set Fog(value: Fog | undefined) { this.fog = value?.Kind ? value : undefined; this.Redraw(); }
   get Bloom(): Bloom | undefined { return this.bloom; }
   set Bloom(value: Bloom | undefined) { this.bloom = value ? { Strength: value.Strength ?? 1, Radius: value.Radius ?? 0.4, Threshold: value.Threshold ?? 1 } : undefined; this.Redraw(); }
 
@@ -967,7 +971,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     this.gpuReady = true;
     this.ComputePose();
     this.items[0] = { Scene: this.scene!, Pose: this.pose, Hidden: this.hidden, Materials: this.materials, Morphs: this.morphs };
-    return renderer.Draw(this.target, this.items, 1, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize }, this.Camera(w, h), w, h);
+    return renderer.Draw(this.target, this.items, 1, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog }, this.Camera(w, h), w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }

@@ -108,6 +108,21 @@ export enum ToneMapping {
  */
 export interface Bloom { Strength: number; Radius: number; Threshold: number }
 
+/** The kinds of Fog. */
+export const enum FogKind { None = 0, Linear = 1, Exp2 = 2 }
+
+/**
+ * Distance fog (three.js Fog / FogExp2): far surfaces fade toward the fog color, as air does over a city or a
+ * landscape, after tone mapping. Linear: clear up to Near, fully the color from Far on. Exp2: thicker with distance,
+ * 1 - exp(-(Density * distance)^2). Distances in scene units from the camera. As DrawnUi.Net and DrawnUI for Rust Fog.
+ */
+export interface Fog { Kind: FogKind; Color: string; Near?: number; Far?: number; Density?: number }
+export const Fog = {
+  None: undefined as Fog | undefined,
+  Linear: (color: string, near: number, far: number): Fog => ({ Kind: FogKind.Linear, Color: color, Near: near, Far: far }),
+  Exp2: (color: string, density: number): Fog => ({ Kind: FogKind.Exp2, Color: color, Density: density }),
+};
+
 /**
  * Depth of field: what is nearer or farther than the focus blurs, as through a camera lens. FocusDistance and FocusRange
  * (the sharp depth around it, 0.36 by default) in scene units; Aperture (0.087) and MaxBlur (0.035) as parts of the

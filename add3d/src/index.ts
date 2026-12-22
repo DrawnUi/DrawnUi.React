@@ -2,7 +2,7 @@
 export { SkiaModel3D } from "./SkiaModel3D";
 export { SkiaScene3D } from "./SkiaScene3D";
 export { Mesh3D, Model3D } from "./shapes";
-export { CameraViewProj, FollowCamera, Look, LoadState3D, Texture3D, ToneMapping, type Bloom, type DepthOfField, type Camera3D, type ModelHit, type PointOnScreen, type SceneHit, type SceneAnimationEnded } from "./types";
+export { CameraViewProj, FollowCamera, Look, LoadState3D, Texture3D, ToneMapping, Fog, FogKind, type Bloom, type DepthOfField, type Camera3D, type ModelHit, type PointOnScreen, type SceneHit, type SceneAnimationEnded } from "./types";
 export { InstancedMesh3D, WorldInstance, type MeshInstance3D } from "./instances";
 export { Renderer3D } from "./renderer";
 export { Codecs3D } from "./codecs";

@@ -14,6 +14,7 @@ DrawnUi.Net-alpha dev/Add3d-features.md, "Model and Scene".
 7. done: SkSL slots (GlowShader, ColorShader, NormalShader, MovementShader, AlphaShader, ShaderWidth / ShaderHeight, ShaderError, SetMaterial*Shader) on both controls, Rust's slot programs (compiled in the GPU process, surfaces wait, a failed slot draws plain). Not ported: the app lights slot (lights are not in React yet).
 8. done: Meshopt (EXT_ / KHR_meshopt_compression) and KTX2 (KHR_texture_basisu) through decoders the app gives (`Codecs3D.Meshopt` = meshoptimizer's decodeGltfBuffer, `Codecs3D.Ktx2` = a Basis transcoder), as Rust's optional ktx2 / meshopt features; same checks and errors as Rust meshopt.rs / basis.rs. The package ships no decoder.
 9. done: SkiaScene3D.SetSelectionOutline({ Object, Node? }, width, color): the outline pass limited to one object or one mesh node of it, as Rust set_selection_outline (Rust only; .NET has none yet).
+10. done: Fog (Linear / Exp2, after tone mapping) on both controls, Rust's fog uniforms.
 
 ## Found on the way (not chased)
 
