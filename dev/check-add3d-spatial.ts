@@ -23,6 +23,9 @@ const near = (a: number | undefined, b: number) => a !== undefined && Math.abs(a
 
   check("AddXyz places objects", m.AddXyz("band", "strap", [0, 0, 0.5]) && m.AddXyz("watch", "base", [-1, 0, 0]));
   check("an unknown node is refused", !m.Attach("band", "watch", "unknown"));
+  check("selection outline: an object and a mesh node of it", m.SetSelectionOutline({ Object: "watch", Node: "socket" }, 2) && m.SetSelectionOutline({ Object: "band" }, 2));
+  check("selection outline: unknown object, unknown node or no width refused", !m.SetSelectionOutline({ Object: "nope" }) && !m.SetSelectionOutline({ Object: "watch", Node: "nope" }) && !m.SetSelectionOutline({ Object: "watch" }, 0));
+  check("selection outline: undefined puts back the layer's outline", m.SetSelectionOutline(undefined));
   check("attach to a node", m.Attach("band", "watch", "socket"));
   check("a loop is refused", !m.Attach("watch", "band"));
   check("a scale of 0 is refused", !m.SetTransform("band", [0, 0, 0], [0, 0, 0], [0, 0, 0]));

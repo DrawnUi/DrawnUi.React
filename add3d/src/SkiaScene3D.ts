@@ -217,6 +217,28 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   get OutlineColor(): string { return this.outlineColor; }
   set OutlineColor(value: string | undefined) { this.outlineColor = value ?? "#000000"; this.Redraw(); }
 
+  private selection?: { Name: string; Node?: number; Width: number; Color: string };
+
+  /**
+   * Outlines one object only, or one mesh node of it, `width` points in `color` (a selection, as DrawnUI for Rust);
+   * undefined puts back the layer's own outline. False, and the selection unchanged, for an unknown object or node or
+   * a width that is not positive. Removing the object drops its selection.
+   */
+  SetSelectionOutline(target: { Object: string; Node?: string } | undefined, width = 2, color = "#ffffff"): boolean {
+    if (!target) { this.selection = undefined; this.Redraw(); return true; }
+    if (!Number.isFinite(width) || width <= 0) return false;
+    const o = this.byName.get(target.Object);
+    if (!o) return false;
+    let node: number | undefined;
+    if (target.Node !== undefined) {
+      node = o.Model.Scene.Nodes.findIndex((n) => n.Name === target.Node && n.Mesh >= 0);
+      if (node < 0) return false;
+    }
+    this.selection = { Name: target.Object, Node: node, Width: width, Color: color };
+    this.Redraw();
+    return true;
+  }
+
   /** Plays every animation of the layer (on by default); off stops them where they are. */
   get IsPlaying(): boolean { return this.playing; }
   set IsPlaying(value: boolean) { this.playing = value; this.Changed(); }
@@ -304,12 +326,13 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     this.DetachChildren(name);
     this.byName.delete(name);
     this.objects.splice(this.objects.indexOf(obj), 1);
+    if (this.selection?.Name === name) this.selection = undefined;
     this.Changed();
     return true;
   }
 
   /** Removes every object. */
-  ClearObjects(): void { this.objects.length = 0; this.byName.clear(); this.Changed(); }
+  ClearObjects(): void { this.objects.length = 0; this.byName.clear(); this.selection = undefined; this.Changed(); }
 
   /** Moves an object: where it stands, in the layer's points. */
   SetPosition(name: string, x: number, y: number): boolean {
@@ -751,15 +774,19 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
 
   private Render3D(renderer: Renderer3D, w: number, h: number, scale: number) {
     this.gpuReady = true;
-    let count = 0;
+    let count = 0, target: [number, number | undefined] | undefined;
+    const sel = this.selection;
     for (const o of this.objects) {
       if (!this.Shown(o)) continue;
+      if (sel && o.Name === sel.Name) target = [count, sel.Node];
       if (o.Batch) this.PrepareInstances(o); else this.Pose(o);
       const item = (this.items[count++] ??= { Scene: o.Model.Scene, Pose: o.Pose, Hidden: o.Hidden, Materials: o.Materials });
       item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials; item.Instances = o.Batch?.Stream; item.Morphs = o.Morphs;
     }
     scale = Math.max(scale, 0.1);
-    return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize }, this.ViewProjection(w / scale, h / scale), w, h);
+    // a selection outlines its object only (none when it is hidden)
+    const outline = sel ? (target ? sel.Width : 0) : this.outlineWidth;
+    return renderer.Draw(this.target, this.items, count, { Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize }, this.ViewProjection(w / scale, h / scale), w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }

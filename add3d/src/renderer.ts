@@ -112,6 +112,8 @@ export interface RenderStyle {
   Outline: number;
   /** Outline color, sRGB RGBA 0..1, premultiplied by the shader. */
   OutlineColor: [number, number, number, number];
+  /** Only this item (and, when given, only this node of it) gets the outline (DrawnUI for Rust Style.outline_target). */
+  OutlineTarget?: [number, number | undefined];
   /** Samples per pixel asked for (smooth edges); 1 or 0 = none. The renderer uses at most what the GPU offers. */
   Samples: number;
   /** Tone mapping and exposure (three.js toneMapping / toneMappingExposure). */
@@ -677,7 +679,8 @@ export class Renderer3D {
       for (const v of this.programs.values()) if (v.U && v.Program) this.passSet.delete(v);
       gl.cullFace(outlinePass ? gl.FRONT : gl.BACK);
       if (blendPass) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
-      for (let o = 0; o < count; o++) this.DrawItem(items[o], outlinePass, blendPass);
+      const target = outlinePass ? style.OutlineTarget : undefined;
+      for (let o = 0; o < count; o++) if (!target || target[0] === o) this.DrawItem(items[o], outlinePass, blendPass, target?.[1]);
     }
 
     if (post) {
@@ -872,13 +875,13 @@ export class Renderer3D {
     else gl.uniform1i(u.Textured, texture ? 1 : 0);
   }
 
-  private DrawItem(item: RenderItem, outlinePass: boolean, blendPass: boolean): void {
+  private DrawItem(item: RenderItem, outlinePass: boolean, blendPass: boolean, onlyNode?: number): void {
     const gl = this.gl;
     const scene = item.Scene, gpu = this.Model(scene), nodes = scene.Nodes;
-    if (item.Instances) { this.DrawInstances(item, item.Instances, gpu, outlinePass, blendPass); return; }
+    if (item.Instances) { if (onlyNode === undefined || onlyNode === 0) this.DrawInstances(item, item.Instances, gpu, outlinePass, blendPass); return; }
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
-      if (node.Mesh < 0 || node.Mesh >= gpu.Vaos.length || item.Hidden[i]) continue;
+      if (node.Mesh < 0 || node.Mesh >= gpu.Vaos.length || item.Hidden[i] || (onlyNode !== undefined && onlyNode !== i)) continue;
       const skinned = node.Skin >= 0 && node.Skin < scene.Skins.length;
       const primitives = scene.Meshes[node.Mesh], vaos = gpu.Vaos[node.Mesh], counts = gpu.Counts[node.Mesh];
       let joints = -1;
