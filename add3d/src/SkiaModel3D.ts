@@ -7,7 +7,7 @@ import { Player3D } from "./player";
 import { Slot, type PostChain3D } from "./sksl";
 import { Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { Finish3D, LOCAL, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
-import { Look, LoadState3D, type ModelHit, type PointOnScreen, type Texture3D, ToneMapping, type Bloom, type Fog, type DepthOfField } from "./types";
+import { Look, LoadState3D, type ModelHit, type PointOnScreen, type Texture3D, ToneMapping, type Bloom, type Fog, type AmbientOcclusion, type DepthOfField } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
 import { ColorLinear, ColorSrgb } from "./colors";
@@ -88,6 +88,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   private exposure = 1;
   private bloom?: Bloom;
   private fog?: Fog;
+  private ao?: AmbientOcclusion;
   private shadowsOn = false;
   private groundShadow = 0.35;
   private shadowSoftness = 0.5;
@@ -341,6 +342,9 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   set Exposure(value: number) { value = Math.max(0, value); if (this.exposure === value) return; this.exposure = value; this.Redraw(); }
 
   /** A glow around the bright parts (undefined = none): brighter than white parts glow, as fire, lamps or emissive materials. */
+  /** Ambient occlusion (none by default): surfaces close to others get less of the sky's light. */
+  get AmbientOcclusion(): AmbientOcclusion | undefined { return this.ao; }
+  set AmbientOcclusion(value: AmbientOcclusion | undefined) { this.ao = value; this.Redraw(); }
   /** Objects cast shadows from the key light onto themselves and onto a floor under them (off by default). */
   get Shadows(): boolean { return this.shadowsOn; }
   set Shadows(value: boolean) { this.shadowsOn = value; this.Redraw(); }
@@ -1016,7 +1020,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
       Invert(this.groundToWorld, field);
       shadows = ShadowsOf(TransformDir(field, OWN_LIGHT), lo, hi, this.shadowSoftness, this.groundShadow, this.groundToWorld, w, h, this.shadowReach > 0 ? [viewProj, this.shadowReach] : undefined);
     }
-    return renderer.Draw(this.target, this.items, 1, { Shadows: shadows, Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog }, viewProj, w, h);
+    return renderer.Draw(this.target, this.items, 1, { Shadows: shadows, Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(this.scene!.BoundsMax[0] - this.scene!.BoundsMin[0], this.scene!.BoundsMax[1] - this.scene!.BoundsMin[1], this.scene!.BoundsMax[2] - this.scene!.BoundsMin[2]) } : undefined }, viewProj, w, h);
   }
 
   get GpuReady(): boolean { return this.gpuReady; }

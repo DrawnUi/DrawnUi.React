@@ -2,7 +2,7 @@
 // of field the scene is drawn into a half-float frame (light brighter than white kept, its depth in a second target),
 // the bright parts blurred over a chain of smaller frames, the depth of field gathered at half size, then the last pass
 // adds the glow, mixes the blur by each pixel's circle, tone maps and writes the control's texture.
-import { PostDofFs, PostDownFs, PostLastFs, PostUpFs, PostVs } from "./shaders.g";
+import { PostDofFs, PostDownFs, PostLastFs, PostUpFs, PostVs, PostAoBlurFs, PostAoFs } from "./shaders.g";
 import type { Bloom, DepthOfField } from "./types";
 import type { Mat4 } from "./math";
 import { GlslDeclarations, Kind, SkslPrelude, SlotCode, type Decl, type PostChain3D } from "./sksl";
@@ -30,6 +30,8 @@ export interface Post3D {
   Second: WebGLTexture | null;
   Down: Level[]; Up: Level[];
   Dof: Level | null;
+  /** Ambient occlusion at half size: the raw shade and the blur's middle step; null without it. */
+  Ao: [Level, Level] | null;
   /** Smooth edges: the multisampled frame drawn into, resolved into Frame (both targets). */
   Msaa: WebGLFramebuffer | null; MsaaColor: WebGLRenderbuffer | null; MsaaDepth: WebGLRenderbuffer | null; MsaaSecond: WebGLRenderbuffer | null;
   Samples: number;
@@ -43,7 +45,7 @@ interface Pass { Program: WebGLProgram; U: Record<string, WebGLUniformLocation |
 
 /** Per WebGL context: the post programs, made the first time a control asks for post. */
 export class PostPrograms {
-  private down?: Pass; private up?: Pass; private last?: Pass; private dof?: Pass;
+  private down?: Pass; private up?: Pass; private last?: Pass; private dof?: Pass; private ao?: Pass; private aoBlur?: Pass;
   private vao: WebGLVertexArrayObject | null = null;
   /** The app's post stages by text, recent first, failures kept so a bad text compiles once (DrawnUI for Rust: 16). */
   private readonly stages: { Source: string; Intermediate: boolean; Stage?: Stage }[] = [];
@@ -124,6 +126,8 @@ export class PostPrograms {
     this.up = this.Link(PostUpFs, ["u_small", "u_texel", "u_small_gain", "u_level", "u_level_gain"]);
     this.last = this.Link(PostLastFs, PostPrograms.LAST);
     this.dof = this.Link(PostDofFs, ["u_scene", "u_dof_depth", "u_dof_ba", "u_dof_inverse", "u_dof"]);
+    this.ao = this.Link(PostAoFs, ["u_depth", "u_inverse", "u_radius", "u_intensity", "u_ba", "u_y_down"]);
+    this.aoBlur = this.Link(PostAoBlurFs, ["u_ao", "u_apart", "u_dir"]);
     this.vao = this.gl.createVertexArray();
   }
 
@@ -142,16 +146,16 @@ export class PostPrograms {
 
   static Free(gl: WebGL2RenderingContext, p: Post3D | undefined): void {
     if (!p) return;
-    for (const l of [...p.Down, ...p.Up, ...p.Extra, ...(p.Dof ? [p.Dof] : [])]) { gl.deleteFramebuffer(l.Frame); gl.deleteTexture(l.Texture); }
+    for (const l of [...p.Down, ...p.Up, ...p.Extra, ...(p.Dof ? [p.Dof] : []), ...(p.Ao ?? [])]) { gl.deleteFramebuffer(l.Frame); gl.deleteTexture(l.Texture); }
     gl.deleteFramebuffer(p.Frame); gl.deleteTexture(p.Color); gl.deleteRenderbuffer(p.Depth); gl.deleteTexture(p.Second);
     gl.deleteFramebuffer(p.Msaa); gl.deleteRenderbuffer(p.MsaaColor); gl.deleteRenderbuffer(p.MsaaDepth); gl.deleteRenderbuffer(p.MsaaSecond);
   }
 
   /** The frames for this size and these effects (made or re-made here), undefined when post is off or cannot draw. */
-  Ensure(old: Post3D | undefined, on: boolean, dof: boolean, chain: PostChain3D | undefined, w: number, h: number, samples: number): Post3D | undefined {
+  Ensure(old: Post3D | undefined, on: boolean, dof: boolean, chain: PostChain3D | undefined, ao: boolean, w: number, h: number, samples: number): Post3D | undefined {
     const gl = this.gl;
-    const depth = dof || !!chain;
-    if (old && (!on || this.NoHalfFloat || old.W !== w || old.H !== h || !!old.Dof !== dof || !!old.Second !== depth || old.Samples !== samples)) {
+    const depth = dof || !!chain || ao;
+    if (old && (!on || this.NoHalfFloat || old.W !== w || old.H !== h || !!old.Dof !== dof || !!old.Ao !== ao || !!old.Second !== depth || old.Samples !== samples)) {
       PostPrograms.Free(gl, old);
       old = undefined;
     }
@@ -179,7 +183,8 @@ export class PostPrograms {
     while (Down.length < BLOOM_LEVELS && sw >= 4 && sh >= 4) { sw >>= 1; sh >>= 1; Down.push(this.HalfLevel(sw, sh)); }
     const Up = Down.slice(0, Math.max(0, Down.length - 1)).map((l) => this.HalfLevel(l.W, l.H));
     const Dof = dof ? this.HalfLevel(Math.max(1, w >> 1), Math.max(1, h >> 1)) : null;
-    const post: Post3D = { W: w, H: h, Frame: scene.Frame, Color: scene.Texture, Depth, Second, Down, Up, Dof, Msaa: null, MsaaColor: null, MsaaDepth: null, MsaaSecond: null, Samples: samples, Extra: [] };
+    const Ao: [Level, Level] | null = ao ? [this.HalfLevel(Math.max(1, w >> 1), Math.max(1, h >> 1)), this.HalfLevel(Math.max(1, w >> 1), Math.max(1, h >> 1))] : null;
+    const post: Post3D = { W: w, H: h, Frame: scene.Frame, Color: scene.Texture, Depth, Second, Down, Up, Dof, Ao, Msaa: null, MsaaColor: null, MsaaDepth: null, MsaaSecond: null, Samples: samples, Extra: [] };
     if (samples > 1) {
       const rb = (format: number) => { const r = gl.createRenderbuffer()!; gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, format, w, h); return r; };
       post.Msaa = gl.createFramebuffer();
@@ -238,7 +243,7 @@ export class PostPrograms {
 
   /** After the scene is in `p.Frame`: depth of field, the glow's chain down and up, then the last pass into `output`. */
   Run(p: Post3D, bloomAsked: Bloom | undefined, dof: { Lens: DepthOfField; Inverse: Mat4 } | undefined, chain: PostChain3D | undefined, inputs: ShaderInputs, inverse: Mat4,
-    tone: number, exposure: number, output: WebGLFramebuffer, aa: boolean): void {
+    tone: number, exposure: number, output: WebGLFramebuffer, aa: boolean, ao?: { Intensity: number; Radius: number }): void {
     const gl = this.gl;
     const bloom = bloomAsked ?? { Strength: 0, Radius: 0.4, Threshold: 1 };
     const n = bloomAsked ? p.Down.length : 0;
@@ -250,6 +255,29 @@ export class PostPrograms {
     const into = (f: WebGLFramebuffer, w: number, h: number) => { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, w, h); };
     const bind = (unit: number, t: WebGLTexture | null) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); };
     const lens = dof ? [dof.Lens.FocusDistance, dof.Lens.FocusRange ?? 0.36, dof.Lens.Aperture ?? 0.087, dof.Lens.MaxBlur ?? 0.035].map((v) => Math.max(v, 0)) : undefined;
+    // ambient occlusion: the light reaching each pixel at half size, then blurred along rows and columns (DrawnUI for Rust)
+    let occlusion: WebGLTexture | null = null;
+    if (ao && p.Ao && p.Second) {
+      const [raw, blurred] = p.Ao, a = this.ao!, b = this.aoBlur!, radius = Math.max(ao.Radius, 1e-6);
+      gl.useProgram(a.Program);
+      into(raw.Frame, raw.W, raw.H);
+      bind(0, p.Second);
+      gl.uniform1i(a.U.u_depth, 0); gl.uniform1i(a.U.u_ba, 0); gl.uniform1i(a.U.u_y_down, 0);
+      gl.uniformMatrix4fv(a.U.u_inverse, false, inverse);
+      gl.uniform1f(a.U.u_radius, radius);
+      gl.uniform1f(a.U.u_intensity, Math.max(ao.Intensity, 0));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.useProgram(b.Program);
+      gl.uniform1i(b.U.u_ao, 0);
+      gl.uniform1f(b.U.u_apart, radius * 0.5);
+      for (const [from, to, d] of [[raw, blurred, [1, 0]], [blurred, raw, [0, 1]]] as [Level, Level, number[]][]) {
+        into(to.Frame, to.W, to.H);
+        bind(0, from.Texture);
+        gl.uniform2f(b.U.u_dir, d[0], d[1]);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      occlusion = raw.Texture;
+    }
     // depth of field: the scene gathered over each pixel's blur circle, at half size
     let dofed: WebGLTexture | null = null;
     if (dof && lens && p.Dof && p.Second) {
@@ -336,7 +364,8 @@ export class PostPrograms {
     gl.uniform1i(L.u_blur, 0);
     gl.uniform1i(L.u_blurred, 2); gl.uniform1i(L.u_near, 3); gl.uniform1i(L.u_ao, 4); gl.uniform1i(L.u_shafts, 5);
     gl.uniform1i(L.u_aa, aa ? 1 : 0);
-    gl.uniform1i(L.u_ao_on, 0); gl.uniform1i(L.u_shafts_on, 0);
+    gl.uniform1i(L.u_ao_on, occlusion ? 1 : 0); gl.uniform1i(L.u_shafts_on, 0);
+    bind(4, occlusion);
     gl.uniform1i(L.u_dof_on, dofed ? 1 : 0);
     bind(6, dofed);
     bind(7, dofed || custom ? p.Second : null);

@@ -16,6 +16,7 @@ DrawnUi.Net-alpha dev/Add3d-features.md, "Model and Scene".
 9. done: SkiaScene3D.SetSelectionOutline({ Object, Node? }, width, color): the outline pass limited to one object or one mesh node of it, as Rust set_selection_outline (Rust only; .NET has none yet).
 10. done: Fog (Linear / Exp2, after tone mapping) on both controls, Rust's fog uniforms.
 11. done: shadow maps of the key light on both controls (Shadows, GroundShadow, ShadowSoftness, ShadowReach): Rust's casters, field spaces, depth pass, shadow floor and map reuse while nothing moves. ShadowQuality3D (Off / Blob / Maps), Add3dSettings.Shadows and SetBlobShadow on SkiaScene3D (blob discs as Rust blobs_of). Not yet: casters of app lights (no app lights in React yet); not compared pixel for pixel with Rust.
+12. done: AmbientOcclusion (Radius, Intensity) on both controls: Rust's half-size AO pass and its row / column blur, read by the last pass. Light shafts wait for app lights (their sun is the first directional app light).
 
 ## Found on the way (not chased)
 

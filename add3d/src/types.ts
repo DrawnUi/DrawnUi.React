@@ -137,6 +137,13 @@ export const Add3dSettings = {
   Follow(layer: { Redraw(): void }): void { layers.add(new WeakRef(layer)); },
 };
 
+/**
+ * Ambient occlusion: surfaces close to others get less of the sky's light (corners, folds, where objects meet). Radius:
+ * how far a surface shades the ones around it, a part of the scene's size (0.05 by default); Intensity: how dark (1 by
+ * default, up to about 3). As DrawnUi.Net and DrawnUI for Rust AmbientOcclusion.
+ */
+export interface AmbientOcclusion { Radius?: number; Intensity?: number }
+
 /** The kinds of Fog. */
 export const enum FogKind { None = 0, Linear = 1, Exp2 = 2 }
 

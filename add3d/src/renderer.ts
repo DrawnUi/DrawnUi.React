@@ -138,6 +138,8 @@ export interface RenderStyle {
   Fog?: Fog;
   /** Shadow maps of the look's own light, and the floor showing them (shadows.ts ShadowsOf). */
   Shadows?: Shadows3D;
+  /** Ambient occlusion and its radius in world units. */
+  AmbientOcclusion?: { Intensity: number; Radius: number };
   /** Blob shadows: discs on the ground (shadows.ts BlobStrip), the ground's height, ground to world. */
   Blobs?: { Strip: Float32Array; Z: number; GroundToWorld: Mat4 };
   /** SkSL per surface slot (glow, color, normal, movement, alpha), and the slots' virtual size (fragCoord = uv * size). */
@@ -740,7 +742,8 @@ export class Renderer3D {
     // bloom or depth of field: the scene goes into the half-float frame, the last pass into the control's texture
     const dof = !!style.DepthOfField;
     this.post ??= new PostPrograms(gl);
-    const post = target.Post = this.post.Ensure(target.Post, !!style.Bloom || dof || !!style.PostChain, dof, style.PostChain, w, h, target.Samples);
+    const ao = !!style.AmbientOcclusion;
+    const post = target.Post = this.post.Ensure(target.Post, !!style.Bloom || dof || !!style.PostChain || ao, dof, style.PostChain, ao, w, h, target.Samples);
     const fb = post ? post.Msaa ?? post.Frame : target.MsaaFrame ?? target.Frame;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
@@ -802,7 +805,7 @@ export class Renderer3D {
       const inputs = { Time: style.ShaderTime ?? 0, Uniforms: style.ShaderUniforms ?? EMPTY_UNIFORMS,
         Image: (name: string) => { const i = style.ShaderImages?.get(name); return i ? this.ImageTexture(i) : null; } };
       this.post.Run(post, style.Bloom, dof ? { Lens: style.DepthOfField!, Inverse: inverse } : undefined, style.PostChain, inputs, inverse, style.Tone ?? ToneMapping.None, style.Exposure ?? 1,
-        target.Frame!, !post.Msaa && style.Samples > 1);
+        target.Frame!, !post.Msaa && style.Samples > 1, style.AmbientOcclusion);
       this.stateTexture = undefined;
       this.current = undefined;
     } else if (target.MsaaFrame) {
