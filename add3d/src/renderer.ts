@@ -1368,7 +1368,7 @@ export class Renderer3D {
         const mi = p.Material;
         const material = mi >= 0 && mi < scene.Materials.length ? scene.Materials[mi] : undefined;
         const changed = mi >= 0 ? item.Materials[mi] : undefined;
-        const slots = MergeSlots(this.frame.Style.Slots, changed?.Slots);
+        const slots = (changed?.OwnSlots ? changed.Slots : MergeSlots(this.frame.Style.Slots, changed?.Slots));
         // an alpha slot blends its surfaces
         if (changed?.Hidden || ((material?.Blend ?? false) || !!slots?.[Slot.Alpha]) !== blendPass) continue;
         const skin = skinned && p.Skinned;
@@ -1432,7 +1432,7 @@ export class Renderer3D {
     const material = mi >= 0 && mi < scene.Materials.length ? scene.Materials[mi] : undefined;
     const changed = mi >= 0 ? item.Materials[mi] : undefined;
     if (changed?.Hidden) return;
-    const slots = MergeSlots(this.frame.Style.Slots, changed?.Slots);
+    const slots = (changed?.OwnSlots ? changed.Slots : MergeSlots(this.frame.Style.Slots, changed?.Slots));
     if (slots?.[Slot.Alpha]) return;
     const u = this.Program(false, material?.Mask !== undefined, slots);
     if (u) gl.uniformMatrix4fv(u.Field, false, item.Field ?? this.identity);

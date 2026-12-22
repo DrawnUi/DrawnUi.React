@@ -1,8 +1,9 @@
 // A 3D layer over a 2D game field: many objects, one pass. Port of DrawnUi.Add3d SkiaScene3D (.NET) and drawnui-add3d.
+import { BuildParticleSets, FaceParticles, MergedParticleUniforms, type BuiltParticles, type Particles3D } from "./particles";
 import { ShaftsOf, type Light3D } from "./lights";
 import { EnvLook, type Environment3D } from "./environment";
 import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
-import { Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, TransformDir, TransformPoint, type Mat4, type Quat, type Vec3 } from "./math";
+import { Invert, Euler, Mul, OrthographicGl, QuatAxisAngle, FromTRS, Radians, TransformDir, TransformPoint, type Mat4, type Quat, type Vec3 } from "./math";
 import { Frustum, MirrorOf, MovedBounds, OWN_LIGHT, PushBlob, ShadowsOf } from "./shadows";
 import { Player3D } from "./player";
 import { Slot, type PostChain3D } from "./sksl";
@@ -84,6 +85,10 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private shafts?: LightShafts;
   private mirror?: MirrorFloor;
   private motion?: MotionBlur;
+  /** Snow, rain, confetti, fire or smoke, and their sets made ready to draw. */
+  private particles?: Particles3D;
+  private readonly builtParticles: BuiltParticles[] = [];
+  private readonly particleUniforms: { App?: Map<string, number[]>; Map?: Map<string, number[]> } = {};
   /** Motion blur: the camera of the frame before, and the count of frames drawn with it (each object keeps the pose of the last). */
   private cameraBefore?: Float32Array;
   private motionFrame = 0;
@@ -167,6 +172,16 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   /** An HDR panorama that lights it from all around and that its polished parts mirror (none by default); Background also draws it behind. */
   get Environment(): Environment3D | undefined { return this.environment; }
   set Environment(value: Environment3D | undefined) { this.environment = value; this.Redraw(); }
+
+  /** Snow, rain, confetti, fire or smoke over it (none by default), falling through the box around the scene: Particles3D.Snow(4000).Wind(20, 0). */
+  get Particles(): Particles3D | undefined { return this.particles; }
+  set Particles(value: Particles3D | undefined) {
+    if (value === this.particles) return;
+    this.particles = value;
+    if (!value) this.builtParticles.length = 0;
+    // they fall with time: frames keep coming
+    this.SlotsChanged();
+  }
 
   /** Motion blur (none by default): what moves on screen between two frames is smeared along its path. */
   get MotionBlur(): MotionBlur | undefined { return this.motion; }
@@ -268,7 +283,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private slotsAnimate = false;
   private SlotsChanged(): void {
     const reads = (list?: readonly (string | undefined)[]) => !!list?.some((s) => s?.includes("iTime"));
-    this.slotsAnimate = reads(this.slots) || this.MaterialSlotLists().some(reads);
+    this.slotsAnimate = reads(this.slots) || this.MaterialSlotLists().some(reads) || !!this.particles;
     this.UpdateTicking();
     this.Redraw();
   }
@@ -908,7 +923,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     super.Paint(ctx);
     const dest = ctx.Destination;
     const w = Math.round(dest.Width), h = Math.round(dest.Height);
-    if (w <= 0 || h <= 0 || this.objects.length === 0) return;
+    if (w <= 0 || h <= 0 || (this.objects.length === 0 && !this.particles)) return;
     this.painted = true;
     this.drawn = true;
     this.redrawFrame = -1;
@@ -960,8 +975,19 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     }
     // a selection outlines its object only (none when it is hidden)
     const outline = sel ? (target ? sel.Width : 0) : this.outlineWidth;
+    // snow or rain over the field: x across, y the height over the ground, z down the field (points); by default from a
+    // height of half the layer, over every ground point that shows (DrawnUI for Rust layer.rs)
+    let uniforms = this.shaderUniforms;
+    if (this.particles) {
+      const fw = w / scale, fh = h / scale, height = fh * 0.5 / 1.25;
+      const ground = this.GroundToWorld(), place = Mul(new Float32Array(16), ground, SWAP_YZ), field = new Float32Array(16);
+      Invert(field, ground);
+      BuildParticleSets(this.builtParticles, this.particles, [0, 0, 0], [fw, height, fh + height * 1.25 * Math.cos(this.tilt * Math.PI / 180)], (b) => { b.Pose.set(place); FaceParticles(b, viewProj); });
+      uniforms = MergedParticleUniforms(this.particleUniforms, this.shaderUniforms, this.builtParticles);
+      for (const b of this.builtParticles) this.items[count++] = { Scene: b.Scene, Pose: b.Pose, Hidden: b.Hidden, Materials: b.Materials, Field: field };
+    }
     const before = this.motion ? this.cameraBefore : undefined;
-    const image = renderer.Draw(this.target, this.items, count, { MotionBlur: this.motion, Before: before, Shadows: shadows, Blobs: blobs, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Mirror: this.mirror && count > 0 ? this.MirrorStyle(placement) : undefined, LightShafts: this.shafts ? { On: true, Sun: ShaftsOf(this.shafts, this.lights, this.GroundToWorld(), viewProj) } : undefined, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(w, h) / scale } : undefined }, viewProj, w, h);
+    const image = renderer.Draw(this.target, this.items, count, { MotionBlur: this.motion, Before: before, Shadows: shadows, Blobs: blobs, Look: this.look, Outline: outline * scale, OutlineColor: ColorSrgb(sel ? sel.Color : this.outlineColor), OutlineTarget: target, Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: uniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Mirror: this.mirror && count > 0 ? this.MirrorStyle(placement) : undefined, LightShafts: this.shafts ? { On: true, Sun: ShaftsOf(this.shafts, this.lights, this.GroundToWorld(), viewProj) } : undefined, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(w, h) / scale } : undefined }, viewProj, w, h);
     if (this.motion) {
       let moved = !!before && !SameValues(before, viewProj);
       this.motionFrame++;
@@ -1017,3 +1043,6 @@ function SameValues(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
 }
+
+/** x, height, ground y to the world's x, y, z: the particles' box on the layer's ground. */
+const SWAP_YZ = new Float32Array([1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1]);

@@ -1,5 +1,6 @@
 // A glTF 2.0 scene (.glb) drawn in real 3D inside a DrawnUI screen. Port of DrawnUi.Add3d SkiaModel3D (.NET) and
 // drawnui-add3d (Rust): same names, same rules.
+import { BuildParticleSets, FaceParticles, MergedParticleUniforms, type BuiltParticles, type Particles3D } from "./particles";
 import { ShaftsOf, type Light3D } from "./lights";
 import { EnvLook, type Environment3D } from "./environment";
 import { ActionOnTickAnimator, SkiaControl, SkiaShaderEffect, SkiaScroll, Super, VelocityAccumulator, type DrawingContext, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "drawnui-react/core";
@@ -94,6 +95,10 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   private shafts?: LightShafts;
   private mirror?: MirrorFloor;
   private motion?: MotionBlur;
+  /** Snow, rain, confetti, fire or smoke, and their sets made ready to draw. */
+  private particles?: Particles3D;
+  private readonly builtParticles: BuiltParticles[] = [];
+  private readonly particleUniforms: { App?: Map<string, number[]>; Map?: Map<string, number[]> } = {};
   /** Motion blur: the camera and the pose of the frame before. */
   private before?: { ViewProj: Float32Array; Pose: Float32Array };
   private environment?: Environment3D;
@@ -362,6 +367,16 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   get Environment(): Environment3D | undefined { return this.environment; }
   set Environment(value: Environment3D | undefined) { this.environment = value; this.Redraw(); }
 
+  /** Snow, rain, confetti, fire or smoke over it (none by default), falling through the box around the scene: Particles3D.Snow(4000).Wind(20, 0). */
+  get Particles(): Particles3D | undefined { return this.particles; }
+  set Particles(value: Particles3D | undefined) {
+    if (value === this.particles) return;
+    this.particles = value;
+    if (!value) this.builtParticles.length = 0;
+    // they fall with time: frames keep coming
+    this.SlotsChanged();
+  }
+
   /** Motion blur (none by default): what moves on screen between two frames is smeared along its path. */
   get MotionBlur(): MotionBlur | undefined { return this.motion; }
   set MotionBlur(value: MotionBlur | undefined) { this.motion = value; this.Redraw(); }
@@ -462,7 +477,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   private slotsAnimate = false;
   private SlotsChanged(): void {
     const reads = (list?: readonly (string | undefined)[]) => !!list?.some((s) => s?.includes("iTime"));
-    this.slotsAnimate = reads(this.slots) || this.MaterialSlotLists().some(reads);
+    this.slotsAnimate = reads(this.slots) || this.MaterialSlotLists().some(reads) || !!this.particles;
     this.UpdateTicking();
     this.Redraw();
   }
@@ -1063,7 +1078,14 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
       Invert(this.groundToWorld, field);
       shadows = ShadowsOf(this.lights, TransformDir(field, OWN_LIGHT), lo, hi, this.shadowSoftness, this.groundShadow, this.groundToWorld, w, h, this.shadowReach > 0 ? [viewProj, this.shadowReach] : undefined);
     }
-    const image = renderer.Draw(this.target, this.items, 1, { MotionBlur: this.motion, Before: was?.ViewProj, Shadows: shadows, Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: this.shaderUniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Mirror: this.mirror ? this.MirrorStyle(field) : undefined, LightShafts: this.shafts ? { On: true, Sun: ShaftsOf(this.shafts, this.lights, Invert(this.groundToWorld, field) ? this.groundToWorld : field, viewProj) } : undefined, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(this.scene!.BoundsMax[0] - this.scene!.BoundsMin[0], this.scene!.BoundsMax[1] - this.scene!.BoundsMin[1], this.scene!.BoundsMax[2] - this.scene!.BoundsMin[2]) } : undefined }, viewProj, w, h);
+    // snow, rain, fire...: one more object per kind over the scene, falling through the box around it
+    let count = 1, uniforms = this.shaderUniforms;
+    if (this.particles) {
+      BuildParticleSets(this.builtParticles, this.particles, this.scene!.BoundsMin, this.scene!.BoundsMax, (b) => FaceParticles(b, viewProj));
+      uniforms = MergedParticleUniforms(this.particleUniforms, this.shaderUniforms, this.builtParticles);
+      for (const b of this.builtParticles) this.items[count++] = { Scene: b.Scene, Pose: b.Pose, Hidden: b.Hidden, Materials: b.Materials, Field: field };
+    }
+    const image = renderer.Draw(this.target, this.items, count, { MotionBlur: this.motion, Before: was?.ViewProj, Shadows: shadows, Look: this.look, Outline: this.outlineWidth * scale, OutlineColor: ColorSrgb(this.outlineColor), Samples: this.antialias ? 4 : 1, Tone: this.tone, Exposure: this.exposure, Bloom: this.bloom, DepthOfField: this.dof, PostChain: this.chain, ShaderTime: SkiaShaderEffect.GetShaderTime(performance.now()), ShaderUniforms: uniforms, ShaderImages: this.shaderImages, Slots: this.slots, ShaderSize: this.shaderSize, Fog: this.fog, Mirror: this.mirror ? this.MirrorStyle(field) : undefined, LightShafts: this.shafts ? { On: true, Sun: ShaftsOf(this.shafts, this.lights, Invert(this.groundToWorld, field) ? this.groundToWorld : field, viewProj) } : undefined, Lights: this.lights, Environment: this.EnvironmentStyle(), AmbientOcclusion: this.ao ? { Intensity: this.ao.Intensity ?? 1, Radius: (this.ao.Radius ?? 0.05) * Math.hypot(this.scene!.BoundsMax[0] - this.scene!.BoundsMin[0], this.scene!.BoundsMax[1] - this.scene!.BoundsMin[1], this.scene!.BoundsMax[2] - this.scene!.BoundsMin[2]) } : undefined }, viewProj, w, h);
     if (this.motion) {
       const b = (this.before ??= { ViewProj: new Float32Array(16), Pose: new Float32Array(0) });
       b.ViewProj.set(viewProj);

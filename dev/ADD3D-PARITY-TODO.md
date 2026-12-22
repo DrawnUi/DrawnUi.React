@@ -23,8 +23,11 @@ DrawnUi.Net-alpha dev/Add3d-features.md, "Model and Scene".
 16. done: MirrorFloor (Strength, Fade) on both controls: Rust mirror_of, the mirrored pass first with the fade program variant, the environment background under it.
 17. done: MotionBlur (Shutter, Samples) on both controls: the move since the frame before written with the scene (Rust u_before, second target RG16F or RGBA16F with the depth in .ba), Rust's tiles / near / gather passes, one more frame once a move stops. Batch copies: the camera's move only (copies moved by a new revision count as still).
 18. done: SkiaModel3D.NodePosition.
+19. done: Particles (Particles3D Snow / Rain / Confetti / Fire / Smoke, And, Area, Speed, Wind, Size, Color, Opacity) on both controls: Rust's particles.rs, its movement / alpha / color / glow slots verbatim, one mesh per kind, faced per frame (dev/check-add3d-particles.ts ports its tests).
 
 ## Found on the way (not chased)
+
+- Levels of detail (Rust lod.rs, .NET Lod3D): simpler index lists from meshoptimizer's simplifier when a model is small on screen. Needs a simplifier the app gives (as Codecs3D.Meshopt); not ported.
 
 - Rust hides an attached child when its parent is hidden (layer.rs effective_visibility); .NET SkiaScene3D does not.
   React follows Rust. Tell drawnui-smart.

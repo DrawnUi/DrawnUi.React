@@ -21,5 +21,6 @@ export { InstancedMesh3D, WorldInstance, type MeshInstance3D } from "./instances
 export { Codecs3D } from "./codecs";
 export { PostChain3D, type PostPass3D } from "./sksl";
 export { EnvironmentImage, type Environment3D } from "./environment";
+export { Particles3D, ParticleKind, MAX_PARTICLE_KINDS } from "./particles";
 export { Light, LightKind, LIGHTS_SKSL, type Light3D } from "./lights";
 export type { SkiaModel3DCtrl, SkiaScene3DCtrl };

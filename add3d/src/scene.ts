@@ -96,6 +96,8 @@ export interface MaterialOverride {
   Transmission?: [number, number, number];
   /** SkSL per slot (glow, color, normal, movement, alpha) over the control's; undefined = the control's. */
   Slots?: (string | undefined)[];
+  /** The slots replace the control's instead of adding to them (particles). */
+  OwnSlots?: boolean;
 }
 
 /** A finish from code, as DrawnUi.Net Finish3D: non-finite values give none (zeros). */
