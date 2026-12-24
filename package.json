@@ -176,6 +176,7 @@
     "check:skew-sign": "node dev/check.mjs dev/check-skew-sign.ts",
     "check:styles-code": "node dev/check.mjs dev/check-styles-code.ts",
     "check:composite-removed": "node dev/check.mjs dev/check-composite-removed.ts",
+    "check:composite-moved": "node dev/check.mjs dev/check-composite-moved.ts",
     "audit:a11y": "node dev/audit-a11y.mjs",
     "bench:relayout": "node dev/check.mjs dev/bench-relayout.ts",
     "site:extras": "node dev/site-extras.mjs dist/demo",
