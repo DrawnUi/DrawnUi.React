@@ -70,6 +70,27 @@ const element = {
     }
   }
 
+  // RangeMin is in value units: the dragged thumb stops that far from the other one, whatever the step and the width
+  for (const step of [10, 1, 0]) {
+    for (const dragEnd of [true, false]) {
+      const failed: string[] = [];
+      for (const width of [180, 260, 340]) {
+        const root = new SkiaLayer(); root.WidthRequest = W; root.HeightRequest = H;
+        const slider = new SkiaSlider();
+        slider.Min = 0; slider.Max = 400; slider.Step = step; slider.EnableRange = true; slider.RangeMin = 50; slider.WidthRequest = width;
+        slider.Start = 80; slider.End = 240;
+        root.AddSubView(slider);
+        canvas.Content = root;
+        frame(); frame();
+        const x = slider.DrawingRect.Left + (dragEnd ? slider.EndThumbX : slider.StartThumbX) + slider.SliderHeight / 2;
+        drag(x, x + (dragEnd ? -170 : 170), (slider.DrawingRect.Top + slider.DrawingRect.Bottom) / 2);
+        const ok = dragEnd ? slider.Start === 80 && Math.abs(slider.End - 130) < 0.01 : slider.End === 240 && Math.abs(slider.Start - 190) < 0.01;
+        if (!ok) failed.push(`${width}: ${slider.Start} - ${slider.End}`);
+      }
+      check(`Step ${step}, RangeMin 50: ${dragEnd ? "End" : "Start"} stops 50 from the other`, failed.length === 0, failed.join("; "));
+    }
+  }
+
   console.log(failures ? `${failures} FAILED` : "all ok");
   process.exit(failures ? 1 : 0);
 })();

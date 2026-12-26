@@ -104,12 +104,14 @@ export class SkiaSlider extends SkiaControl {
     this.Update();
   }
 
+  /** RangeMin as a distance between the thumbs in points (C# RangeMin / StepValue, the value of one point). */
+  private get RangeGap(): number { return this.Max > this.Min ? (this.RangeMin / (this.Max - this.Min)) * this.TotalLength : 0; }
   private SetStartOffsetClamped(x: number): void {
-    const max = this.EnableRange ? this.EndThumbX - this.RangeMin / (this.Step || 1) : this.TotalLength;
+    const max = this.EnableRange ? this.EndThumbX - this.RangeGap : this.TotalLength;
     this.StartThumbX = Math.max(0, Math.min(max, x));
   }
   private SetEndOffsetClamped(x: number): void {
-    const min = this.EnableRange ? this.StartThumbX + this.RangeMin / (this.Step || 1) : 0;
+    const min = this.EnableRange ? this.StartThumbX + this.RangeGap : 0;
     this.EndThumbX = Math.max(min, Math.min(this.TotalLength, x));
   }
 
