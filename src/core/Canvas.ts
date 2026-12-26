@@ -324,6 +324,9 @@ export class Canvas {
     this.surface = this.CreateSurface(w, h);
     if (!this.surface) throw new Error("DrawnUi: cannot create surface");
     this.DrawNow();
+    // a phone turned with the keyboard up: its new edge came before or after this size, the focused field is placed again
+    this.ApplyKeyboard();
+    this.keyboardScroll?.AdaptToKeyboard();
   }
 
   /**
@@ -1569,4 +1572,4 @@ function IsInside(control: SkiaControl, ancestor: SkiaControl): boolean {
 }
 
 /** What the canvas needs from a SkiaScroll to keep a field above the keyboard (core does not import the controls). */
-interface KeyboardScroll extends SkiaControl { AdaptToKeyboardAuto: boolean; AdaptToKeyboardFor?: SkiaControl; AdaptToKeyboardSize: number }
+interface KeyboardScroll extends SkiaControl { AdaptToKeyboardAuto: boolean; AdaptToKeyboardFor?: SkiaControl; AdaptToKeyboardSize: number; AdaptToKeyboard(): void }

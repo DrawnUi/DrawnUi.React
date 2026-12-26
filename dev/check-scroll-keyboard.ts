@@ -25,16 +25,17 @@ g.ResizeObserver = class { observe() {} disconnect() {} };
 g.getComputedStyle = () => ({ overflowX: "visible", overflowY: "visible" });
 g.PointerEvent = class { constructor(public type: string, o: object) { Object.assign(this, o); } };
 g.MouseEvent = g.PointerEvent;
+const box = { w: W, h: H }; // the canvas element's size
 const element = {
-  clientWidth: W, clientHeight: H, width: 0, height: 0, style: style(),
+  get clientWidth() { return box.w; }, get clientHeight() { return box.h; }, width: 0, height: 0, style: style(),
   addEventListener: (t: string, f: (e: unknown) => void) => on(`el:${t}`, f), removeEventListener() {}, setPointerCapture() {},
-  getBoundingClientRect: () => ({ left: 0, top: 0, width: W, height: H, right: W, bottom: H }),
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: box.w, height: box.h, right: box.w, bottom: box.h }),
 } as unknown as HTMLCanvasElement;
 
 (async () => {
   const CK = await CanvasKitInit({ locateFile: () => `${ROOT}/node_modules/canvaskit-wasm/bin/full/canvaskit.wasm` });
   (Super as unknown as { CK: unknown }).CK = CK;
-  CK.MakeSWCanvasSurface = () => CK.MakeSurface(W, H);
+  CK.MakeSWCanvasSurface = () => CK.MakeSurface(box.w, box.h);
   const canvas = new Canvas(element, (c) => { c.RenderingMode = "Default"; c.Gestures = "Lock"; });
   const frame = () => (canvas as unknown as { DrawNow(): void }).DrawNow();
   const settle = async () => { for (let i = 0; i < 30; i++) { await sleep(15); frame(); } };
@@ -87,6 +88,24 @@ const element = {
     scroll.AdaptToKeyboardFor = first; scroll.AdaptToKeyboardSize = KEYBOARD;
     await sleep(200); await settle();
     check("a field already above the keyboard does not move", Math.abs(before - 140) <= 1 && Math.abs(bottom(first) - before) <= 1, `${before} -> ${bottom(first)}`);
+  }
+
+  for (const keyboardFirst of [true, false]) {
+    // the phone turns with the keyboard up: the browser tells the keyboard's new edge before or after the canvas' new size
+    const { field } = await form(true);
+    Object.assign(field, { IsFocused: true, CursorPosition: 0 });
+    const inner = canvas as unknown as { focusedChild?: SkiaControl; ApplyKeyboard(): void; OnResized(): void };
+    inner.focusedChild = field;
+    const win = g.window as Record<string, unknown>;
+    const keyboard = (h: number, visible: number) => { win.innerHeight = h; win.visualViewport = { offsetTop: 0, height: visible, scale: 1, addEventListener() {}, removeEventListener() {} }; inner.ApplyKeyboard(); };
+    keyboard(H, 500); await sleep(200); await settle();
+    for (const [w, h, visible] of [[800, 400, 200], [W, H, 500]]) {
+      if (keyboardFirst) { keyboard(h, visible); await sleep(200); await settle(); }
+      box.w = w; box.h = h; inner.OnResized(); await sleep(200); await settle();
+      if (!keyboardFirst) { keyboard(h, visible); await sleep(200); await settle(); }
+      check(`turned to ${w} x ${h}, keyboard ${keyboardFirst ? "first" : "last"}: the field is above it`, Math.abs(bottom(field) - (visible - 8)) <= 2, `${bottom(field)}`);
+    }
+    inner.focusedChild = undefined; win.visualViewport = undefined; box.w = W; box.h = H; inner.OnResized();
   }
 
   console.log(failures ? `FAIL: ${failures} checks` : "OK: a scroll set to follow the keyboard lifts its fields above it");
