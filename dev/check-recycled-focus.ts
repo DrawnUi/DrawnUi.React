@@ -143,6 +143,31 @@ const W = 300, H = 400;
     check("added above: the focus follows item 5 to its new row", h.itemOf(h.mgr.FocusedNode) === 5 && h.itemOf(h.dom) === 5, `focused ${h.itemOf(h.mgr.FocusedNode)}`);
   }
 
+  // 4. End from item 2: during the scroll to the last item, Enter after every frame activates item 2 (while its row still
+  // shows it) or the last item, never the item a recycled row shows meanwhile; an arrow during the move goes on from its target
+  {
+    const h = make(300);
+    await h.frames(4);
+    h.focus(h.rowOf(2)!);
+    activated.length = 0;
+    SkiaAccessibilityManager.Key(h.dom!, "End");
+    const wrongEnter: number[] = [];
+    for (let f = 0; f < 60; f++) {
+      await h.frames(1);
+      if (h.dom) h.mgr.NotifyFocused(h.dom);
+      activated.length = 0;
+      h.enter();
+      for (const n of activated) if (n !== 2 && n !== 299) wrongEnter.push(n);
+    }
+    check("End: Enter during the move never activates another item", wrongEnter.length === 0, `wrong ${[...new Set(wrongEnter)].join(",")}`);
+    check("End: the last item has the focus", h.itemOf(h.mgr.FocusedNode) === 299, `focused ${h.itemOf(h.mgr.FocusedNode)}`);
+    // Home, then Down while the move is still on the way
+    if (h.dom) SkiaAccessibilityManager.Key(h.dom, "Home");
+    await h.frames(2);
+    await h.key("ArrowDown");
+    check("an arrow during the move goes on from its target: Home then Down = item 1", h.itemOf(h.mgr.FocusedNode) === 1, `focused ${h.itemOf(h.mgr.FocusedNode)}`);
+  }
+
   console.log(failures ? `FAIL ${failures}` : "OK");
   process.exit(failures ? 1 : 0);
 })();

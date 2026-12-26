@@ -332,7 +332,7 @@ export class SkiaAccessibilityManager {
    */
   private CheckFocusedItem(scale: number, w: number, h: number): void {
     const node = this.FocusedNode;
-    if (!node || this.groupRequest) return; // the keyboard is moving to another item: it takes the focus once drawn
+    if (!node) return;
     if (this.focusItem?.Node !== node) { const f = SkiaAccessibilityManager.ItemFocus(node); this.focusItem = f && { ...f, Node: node }; }
     const tracked = this.focusItem;
     if (!tracked) return;
@@ -340,13 +340,15 @@ export class SkiaAccessibilityManager {
     if (cell && cell.BindingContext === tracked.Item && !node.IsDisposed) return;
     this.focusItem = undefined;
     const index = asLayout(tracked.Holder)?.ItemsSource?.indexOf(tracked.Item) ?? -1;
-    const row = index >= 0 ? ItemAt(tracked.Holder, index) : undefined;
+    // a keyboard move on the way (End, Page): the target takes the focus once drawn, the old row only lets it go
+    const moving = this.groupRequest?.Group === tracked.Holder;
+    const row = index >= 0 && !moving ? ItemAt(tracked.Holder, index) : undefined;
     const target = row && IsDrawn(row) ? FindTarget(row) : undefined;
     if (target) { this.FocusFromKeyboard(target, scale, w, h); return; }
     this.FocusedNode = undefined;
     for (const cb of this.keyboardFocusRequested) cb(undefined);
     this.dirty = true;
-    if (index >= 0) this.Remember({ Group: tracked.Group, Holder: tracked.Holder, Item: tracked.Item });
+    if (index >= 0 || moving) this.Remember({ Group: tracked.Group, Holder: tracked.Holder, Item: tracked.Item });
   }
 
   private Remember(item: { Group: SkiaControl; Holder: SkiaControl; Item: unknown }): void {
@@ -365,7 +367,8 @@ export class SkiaAccessibilityManager {
     const r = this.remembered;
     if (!r || KeyboardManager.IsOwnedByElement(e) || e.defaultPrevented) return false;
     if (r.Holder.IsDisposed) { this.Forget(); return false; }
-    const index = asLayout(r.Holder)?.ItemsSource?.indexOf(r.Item) ?? -1;
+    const pending = this.groupRequest?.Group === r.Holder ? this.groupRequest.Index : -1; // an arrow during a move goes on from its target
+    const index = pending >= 0 ? pending : asLayout(r.Holder)?.ItemsSource?.indexOf(r.Item) ?? -1;
     if (index < 0) { this.Forget(); return false; } // the item was removed from the list
     if (!this.MoveByIndex(r.Group, r.Holder, undefined, index, key)) return false;
     this.Forget();
@@ -542,6 +545,7 @@ export class SkiaAccessibilityManager {
   }
 
   private Focus(node: SkiaControl): void {
+    this.Forget();
     this.NoteFocus(node);
     this.FocusedNode = node;
     for (const cb of this.keyboardFocusRequested) cb(node);

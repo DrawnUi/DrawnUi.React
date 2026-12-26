@@ -11,6 +11,11 @@ import {
   SkiaAccessibilityManager, Aria, SKRect, Thickness, SkiaEditor, KeyboardManager, SkiaProgress, type SkiaControl, type AnimatorBase,
 } from "../src/index.ts";
 
+// Node has no window events: the page keyboard listener a list attaches while its focused item has no row is not needed
+const win = globalThis as unknown as { window?: Record<string, unknown> };
+win.window ??= {};
+for (const k of ["addEventListener", "removeEventListener", "focus"]) (win.window as Record<string, unknown>)[k] ??= () => {};
+
 declare const CanvasKitInit: (o: { locateFile: () => string }) => Promise<any>;
 const ROOT = process.cwd();
 const W = 400, H = 900, SCALE = 1;
