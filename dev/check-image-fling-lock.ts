@@ -13,7 +13,11 @@ const ROOT = process.cwd();
 const W = 200, H = 400;
 let failures = 0;
 const check = (name: string, ok: boolean, detail = "") => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? ` (${detail})` : ""}`); };
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// The page clock moves with the test: 16 ms a frame and what each sleep asks for. A frame that is slow to draw on a busy
+// machine would else let a whole fling pass between two frames.
+let clock = performance.now();
+performance.now = () => clock;
+const sleep = (ms: number) => { clock += ms; return new Promise((r) => setTimeout(r, ms)); };
 
 class FakeCanvas {
   readonly AccessibilityManager = new SkiaAccessibilityManager();
@@ -59,10 +63,9 @@ class ImageRow extends SkiaImage {
     stack.ItemsSource = Array.from({ length: 400 }, (_, i) => `rows/${i}.png`);
     scroll.Content = stack;
     scroll._superview = fake as unknown as Canvas;
-    // frame time on the page clock (performance.now, as the wheel's glide reads it), at least 16 ms a frame
-    let ms = performance.now();
+    let ms = clock;
     const frame = () => {
-      ms = Math.max(ms + 16, performance.now()); fake.FrameTimeNanos = Math.round(ms * 1_000_000);
+      ms = clock += 16; fake.FrameTimeNanos = Math.round(ms * 1_000_000);
       for (const a of [...fake.AnimatingControls.values()]) if (!a.IsPaused) a.TickFrame(Math.round(ms * 1_000_000));
       const surface = CK.MakeSurface(W, H);
       scroll.Measure(W, H, 1); scroll.Arrange(new SKRect(0, 0, W, H), W, H, 1);
