@@ -113,14 +113,16 @@ export class SkiaSlider extends SkiaControl {
     this.EndThumbX = Math.max(min, Math.min(this.TotalLength, x));
   }
 
-  /** C# RecalculateValues: positions -> stepped values, raising the *Changed callbacks. */
+  /** C# RecalculateValues: the moved thumb's position -> its stepped value, raising its *Changed callback; the other value stays. */
   private RecalculateValues(): void {
-    if (this.EnableRange) {
+    if (this.EnableRange && this.touchArea !== "End") {
       const s = this.AdjustToStep(this.ValueFromPosition(this.StartThumbX));
       if (s !== this.start) { this.start = this.Clamp(s); this.StartChanged?.(this, this.start); }
     }
-    const e = this.AdjustToStep(this.ValueFromPosition(this.EndThumbX));
-    if (e !== this.end) { this.end = this.Clamp(e); this.EndChanged?.(this, this.end); this.NotifyAccessibility(); }
+    if (!this.EnableRange || this.touchArea !== "Start") {
+      const e = this.AdjustToStep(this.ValueFromPosition(this.EndThumbX));
+      if (e !== this.end) { this.end = this.Clamp(e); this.EndChanged?.(this, this.end); this.NotifyAccessibility(); }
+    }
     this.Update();
   }
 

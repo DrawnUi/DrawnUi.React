@@ -137,6 +137,7 @@
     "check:openlink-nonstop": "node dev/check.mjs dev/check-openlink-nonstop.ts",
     "check:scroll-size": "node dev/check.mjs dev/check-scroll-size.ts",
     "check:ripple-primary": "node dev/check.mjs dev/check-ripple-primary.ts",
+    "check:slider-range": "node dev/check.mjs dev/check-slider-range.ts",
     "check:stack-margins": "node dev/check.mjs dev/check-stack-margins.ts",
     "check:fallback-single": "node dev/check.mjs dev/check-fallback-single.ts",
     "check:composite-effect": "node dev/check.mjs dev/check-composite-effect.ts",
