@@ -18,7 +18,9 @@ export class SkiaShape extends SkiaLayout {
   set CornerRadius(v: CornerRadius | number) { this.cornerRadius = typeof v === "number" ? new CornerRadius(v) : v; this.Update(); }
   /** Points; a negative value means device pixels. 0 = no stroke. */
   StrokeWidth = 0;
+  /** Color of the outline. Default: Gray. */
   StrokeColor: Color = Colors.Gray;
+  /** Ends of open lines and dashes: Round (default), Butt or Square. */
   StrokeCap: StrokeCap = "Round";
   /** Gradient along the outline, used instead of StrokeColor. */
   StrokeGradient?: SkiaGradient;

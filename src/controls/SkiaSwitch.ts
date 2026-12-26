@@ -12,7 +12,9 @@ export class SkiaSwitch extends SkiaToggle {
   static AnimationSpeed = 200;
   static override DefaultAccessibilityRole?: string = "switch";
 
+  /** Shape drawn as the switch's track. */
   Track!: SkiaShape;
+  /** Shape drawn as the switch's thumb, moved when it toggles. */
   Thumb!: SkiaShape;
 
   private static readonly DefaultAccent = DefaultAccent;

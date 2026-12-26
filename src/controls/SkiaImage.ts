@@ -10,26 +10,40 @@ import { type BlendMode, type SkiaImageEffect, SkiaImageEffects } from "../core/
  * (default AspectCover = fill and crop) and alignment. Content larger than the box is clipped.
  */
 export class SkiaImage extends SkiaControl {
+  /** How the picture fits the control. Default: AspectCover, fills it and crops. */
   Aspect: TransformAspect = "AspectCover";
+  /** Horizontal place of the picture when it does not fill the width. Default: Center. */
   HorizontalAlignment: DrawImageAlignment = "Center";
+  /** Vertical place of the picture when it does not fill the height. Default: Center. */
   VerticalAlignment: DrawImageAlignment = "Center";
 
   // ---- effects (DrawnUi SkiaImage: AddEffect + parameters, same defaults) ----
   AddEffect: SkiaImageEffect = "None";
+  /** Color for the Tint effect. */
   ColorTint: Color = Colors.Transparent;
+  /** How the tint color blends with the picture. Default: SrcIn. */
   EffectBlendMode: BlendMode = "SrcIn";
+  /** Amount for the Darken effect. Default: 5. */
   Darken = 5;
+  /** Amount for the Lighten effect. Default: 5. */
   Lighten = 5;
+  /** Amount for the Contrast effect. 1 = unchanged. */
   Contrast = 1;
+  /** Amount for the Brightness effect. 1 = unchanged. */
   Brightness = 1;
+  /** Amount for the Gamma effect. 1 = unchanged. */
   Gamma = 1;
   /** Blur sigma (points); 0 = off. */
   Blur = 0;
+  /** Amount for the Saturation effect. 0 = gray. */
   Saturation = 0;
+  /** Horizontal zoom of the picture inside the control. 1 = unchanged. */
   ZoomX = 1;
+  /** Vertical zoom of the picture inside the control. 1 = unchanged. */
   ZoomY = 1;
   /** Points, shifts the drawn image inside the box. */
   HorizontalOffset = 0;
+  /** Points, shifts the drawn image up or down inside the box. */
   VerticalOffset = 0;
 
   /**
@@ -37,6 +51,7 @@ export class SkiaImage extends SkiaControl {
    * instead of Blur. You create them and delete them.
    */
   PaintColorFilter?: ColorFilter;
+  /** Your own CanvasKit image filter, used instead of Blur. You create it and delete it. */
   PaintImageFilter?: ImageFilter;
 
   /** C# PaintColorFilter selection (null = no filter). */
@@ -64,6 +79,7 @@ export class SkiaImage extends SkiaControl {
 
   /** Fired after the image decoded and the control invalidated. */
   Success?: (sender: SkiaImage, source: string) => void;
+  /** Called when the picture could not be loaded. */
   Error?: (sender: SkiaImage, error: Error) => void;
 
   /** Decoded image currently shown. */
@@ -88,6 +104,7 @@ export class SkiaImage extends SkiaControl {
     SkiaImageManager.Instance.Hold(image);
     SkiaImageManager.Instance.Free(old);
   }
+  /** True while the picture loads. */
   IsLoading = false;
   /** Where the scaled image was drawn last frame, canvas pixels. */
   DisplayRect: SKRect = SKRect.Empty;

@@ -87,6 +87,7 @@ export class SkiaLayout extends SkiaControl {
    * instead.
    */
   Type: LayoutType | ShapeType = "Absolute";
+  /** Space between children in points, for Column, Row and Wrap. */
   Spacing = 0;
   private padding: Thickness = Thickness.Zero;
   /** Space inside the layout around its children (points); a number is the same on every side (`Thickness.From`). */
@@ -95,12 +96,15 @@ export class SkiaLayout extends SkiaControl {
 
   // ---- grid (same names as DrawnUi; definitions as "*, 2*, Auto, 100" or an array) ----
   ColumnDefinitions?: string | GridLength[];
+  /** Rows of a Grid, for example "Auto,*,40". */
   RowDefinitions?: string | GridLength[];
   /** Size of a grid column that a child uses but no definition describes. Default: Auto. */
   DefaultColumnDefinition: GridLength = "Auto";
   /** Size of a grid row that a child uses but no definition describes. Default: Auto. */
   DefaultRowDefinition: GridLength = "Auto";
+  /** Space between grid columns in points. */
   ColumnSpacing = 0;
+  /** Space between grid rows in points. */
   RowSpacing = 0;
   /** Structure computed by the last measure; cells are arranged from it. */
   GridStructure?: SkiaGridStructure;
@@ -136,7 +140,9 @@ export class SkiaLayout extends SkiaControl {
   MeasureItemsStrategy: MeasuringStrategy = "MeasureAll";
   /** Realized views per item (Disabled) or a recycled pool for the visible range (Enabled). */
   readonly ChildrenFactory = new ViewsAdapter(this);
+  /** Index of the first item on screen. -1 = none. */
   FirstVisibleIndex = -1;
+  /** Index of the last item on screen. -1 = none. */
   LastVisibleIndex = -1;
 
   private itemsSource?: readonly unknown[];
@@ -173,6 +179,7 @@ export class SkiaLayout extends SkiaControl {
   /** Index of the last item measured by the background pass (DrawnUi LastMeasuredIndex); -1 = none. */
   get LastMeasuredIndex(): number { return this.mvMeasured - 1; }
 
+  /** Items to show with ItemTemplate, one view per item. */
   get ItemsSource(): readonly unknown[] | undefined { return this.itemsSource; }
   set ItemsSource(value: readonly unknown[] | undefined) {
     if (this.itemsSource === value) return;
@@ -297,6 +304,7 @@ export class SkiaLayout extends SkiaControl {
     this.ApplyItemsSource();
   }
 
+  /** True when both ItemTemplate and ItemsSource are set. */
   get IsTemplated(): boolean { return !!this.itemTemplate && !!this.itemsSource; }
   /** The virtualized list case: a templated single-column Column. */
   private get IsTemplatedList(): boolean { return this.IsTemplated && this.Type === "Column" && this.Split <= 1; }

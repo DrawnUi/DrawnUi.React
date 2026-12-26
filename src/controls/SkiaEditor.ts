@@ -24,41 +24,54 @@ export class SkiaEditor extends SkiaShape {
   static Focused?: SkiaEditor;
   static DefaultAccessibilityRole?: string = "textbox";
 
+  /** Called with the new text after every change. */
   TextChanged?: (sender: SkiaEditor, text: string) => void;
+  /** Called when the editor gets or loses the keyboard. */
   FocusChanged?: (sender: SkiaEditor, focused: boolean) => void;
+  /** Called when the cursor moves. */
   CursorMoved?: (sender: SkiaEditor) => void;
+  /** Called with the text when the user presses Enter to submit. */
   TextSubmitted?: (sender: SkiaEditor, text: string) => void;
 
   // ---- text / look (same names as C#) ----
   private text = "";
   private placeholderText = "";
+  /** Color of the placeholder text. */
   PlaceholderColor: Color = "#9AA0A6";
+  /** Horizontal place of the placeholder. Default: Start. */
   PlaceholderHorizontalAlignment: DrawTextAlignment = "Start";
   private fontSize = 12;
   private fontFamily = "";
   private fontWeight = 0;
   private textColor: Color = Colors.Black;
+  /** Gradient for the text, used instead of TextColor. */
   TextGradient?: SkiaGradient;
   private lineHeight = 1;
   private horizontalTextAlignment: DrawTextAlignment = "Start";
   private verticalTextAlignment: TextAlignment = "Start";
   private maxLines = 1;
+  /** A multiline editor grows with its text. Default: false. */
   AutoHeight = false;
   private isPassword = false;
   /** Enter on a multiline editor: Send submits, anything else inserts a line break. */
   ReturnType: ReturnType = "Done";
+  /** Kind of keyboard a phone shows, for example Numeric or Email. */
   KeyboardType: SkiaEditorKeyboard = "Default";
   private fontFamilyFallback = "";
   /** Fallback font aliases for glyphs the main font lacks (symbols, emoji), forwarded to the text and placeholder labels. */
   get FontFamilyFallback(): string { return this.fontFamilyFallback; }
   set FontFamilyFallback(v: string) { if (this.fontFamilyFallback !== v) { this.fontFamilyFallback = v ?? ""; this.UpdateLabel(); } }
+  /** Lets the browser check spelling. Default: true. */
   IsSpellCheckEnabled = true;
   /** @internal Reserved. The editor shows plain text with full Unicode support. */
   UseMarkdown = false;
   /** @internal Reserved. The editor shows plain text with full Unicode support. */
   UseUnicode = true;
+  /** Color of the cursor. Default: Black. */
   CursorColor: Color = Colors.Black;
+  /** Shows the cursor while the editor has the keyboard. Default: true. */
   CanShowCursor = true;
+  /** Color behind selected text. */
   SelectionColor: Color = "#5590CFFE";
   private cursorPosition = 0;
   /** A caret position was given (by the app, a tap, a selection): focusing keeps it; otherwise focusing puts the caret at the end. */
@@ -126,29 +139,41 @@ export class SkiaEditor extends SkiaShape {
     TextInputProxy.Sync(this);
     this.TextChanged?.(this, value);
   }
+  /** Text shown while the editor is empty. */
   get PlaceholderText(): string { return this.placeholderText; }
   set PlaceholderText(v: string) { if (this.placeholderText !== v) { this.placeholderText = v ?? ""; this.UpdateLabel(); } }
+  /** Size of the text in points. */
   get FontSize(): number { return this.fontSize; }
   set FontSize(v: number) { if (this.fontSize !== v) { this.fontSize = v; this.UpdateLabel(); } }
+  /** Name of a registered font. Empty = the default font. */
   get FontFamily(): string { return this.fontFamily; }
   set FontFamily(v: string) { if (this.fontFamily !== v) { this.fontFamily = v ?? ""; this.UpdateLabel(); } }
+  /** Weight of the font, 100 to 900. */
   get FontWeight(): number { return this.fontWeight; }
   set FontWeight(v: number) { if (this.fontWeight !== v) { this.fontWeight = v; this.UpdateLabel(); } }
+  /** Color of the text. */
   get TextColor(): Color { return this.textColor; }
   set TextColor(v: Color) { if (this.textColor !== v) { this.textColor = v; this.UpdateLabel(); } }
+  /** Height of a line, as a multiple of the font's line height. */
   get LineHeight(): number { return this.lineHeight; }
   set LineHeight(v: number) { if (this.lineHeight !== v) { this.lineHeight = v; this.UpdateLabel(); } }
+  /** Horizontal place of the text. Default: Start. */
   get HorizontalTextAlignment(): DrawTextAlignment { return this.horizontalTextAlignment; }
   set HorizontalTextAlignment(v: DrawTextAlignment) { if (this.horizontalTextAlignment !== v) { this.horizontalTextAlignment = v; this.UpdateLabel(); } }
+  /** Vertical place of the text inside the editor. */
   get VerticalTextAlignment(): TextAlignment { return this.verticalTextAlignment; }
   set VerticalTextAlignment(v: TextAlignment) { if (this.verticalTextAlignment !== v) { this.verticalTextAlignment = v; this.UpdateLabel(); } }
   /** 1 = single line (default); anything else = multiline, -1 unbounded. */
   get MaxLines(): number { return this.maxLines; }
   set MaxLines(v: number) { if (this.maxLines !== v) { this.maxLines = v; this.UpdateLabel(); } }
+  /** Shows dots instead of the letters. */
   get IsPassword(): boolean { return this.isPassword; }
   set IsPassword(v: boolean) { if (this.isPassword !== v) { this.isPassword = v; this.UpdateLabel(); } }
+  /** True when MaxLines allows more than one line. */
   get IsMultiline(): boolean { return this.maxLines !== 1; }
+  /** True when some text is selected. */
   get HasSelection(): boolean { return this.selectionLength > 0; }
+  /** True when Enter submits a multiline editor: ReturnType is Send. */
   get ShouldSubmitOnEnter(): boolean { return this.IsMultiline && this.ReturnType === "Send"; }
 
   /** Caret index (UTF-16 units) = the left edge of the selection when one exists. */
@@ -163,6 +188,7 @@ export class SkiaEditor extends SkiaShape {
     this.cursorPosition = p;
     this.OnCursorMoved();
   }
+  /** Number of selected characters. */
   get SelectionLength(): number { return this.selectionLength; }
   set SelectionLength(v: number) {
     const l = Math.max(0, Math.min(this.text.length - this.cursorPosition, SkiaEditor.Whole(v)));
@@ -188,6 +214,7 @@ export class SkiaEditor extends SkiaShape {
     this.InvalidateCache(); this.RepaintComposition();
   }
 
+  /** True while the editor has the keyboard. */
   get IsFocused(): boolean { return this.isFocused; }
   set IsFocused(v: boolean) {
     if (this.isFocused === v) return;
@@ -216,6 +243,7 @@ export class SkiaEditor extends SkiaShape {
     this.InvalidateCache(); this.RepaintComposition();
   }
 
+  /** Platform look of the editor. Values you set yourself always win. */
   get ControlStyle(): PrebuiltControlStyle { return this.controlStyle; }
   set ControlStyle(v: PrebuiltControlStyle) { if (this.controlStyle !== v) { this.controlStyle = v; this.ApplyControlStyleVisuals(); this.Update(); } }
 

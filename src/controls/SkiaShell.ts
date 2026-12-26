@@ -359,6 +359,7 @@ export class SkiaShell extends SkiaLayer {
   set NavBarHeight(v: number) { this.navBarHeight = v; this.RenderChrome(); }
 
   private navBarColor = "#212529";
+  /** Background color of the built-in navigation bar. */
   get NavBarColor(): string { return this.navBarColor; }
   set NavBarColor(v: string) { this.navBarColor = v; this.RenderChrome(); }
 
@@ -368,10 +369,12 @@ export class SkiaShell extends SkiaLayer {
   set PageBackgroundColor(v: string) { this.pageBackgroundColor = v; this.RenderChrome(); }
 
   private tabBarHeight = 56;
+  /** Height of the tab bar in points, without the bottom inset. */
   get TabBarHeight(): number { return this.tabBarHeight; }
   set TabBarHeight(v: number) { this.tabBarHeight = v; this.RenderChrome(); }
 
   private tabBarColor = "#212529";
+  /** Background color of the built-in tab bar. */
   get TabBarColor(): string { return this.tabBarColor; }
   set TabBarColor(v: string) { this.tabBarColor = v; this.RenderChrome(); }
 
@@ -467,9 +470,11 @@ export class SkiaShell extends SkiaLayer {
   get Route(): string { const s = this.Stack; return s[s.length - 1]?.Route ?? ""; }
   /** Arguments of the current page (query + explicit). */
   get Arguments(): ShellArguments { const s = this.Stack; const top = s[s.length - 1]; return { ...SplitRoute(top?.Route ?? "").args, ...top?.Memory }; }
+  /** Number of popups open now. */
   get PopupsCount(): number { return this.popups.length; }
   /** Open modals; a modal sliding out has left the stack. */
   get ModalsCount(): number { return this.modals.filter((m) => !m.left).length; }
+  /** Number of toasts shown now. */
   get ToastsCount(): number { return this.toasts.length; }
   /** Something to go back from: a popup, a modal or a pushed page. */
   get CanGoBack(): boolean { return this.Stack.length > 0 || this.popups.length > 0 || this.ModalsCount > 0; }

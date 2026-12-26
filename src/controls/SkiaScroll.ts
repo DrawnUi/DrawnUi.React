@@ -30,18 +30,29 @@ export class SkiaScroll extends SkiaControl {
   static ThesholdSwipeOnUp = 20;
   static ScrollVelocityThreshold = 5;
 
+  /** Direction the content scrolls: Vertical (default), Horizontal or Both. */
   Orientation: ScrollOrientation = "Vertical";
+  /** Content springs back after it is pulled past an edge. Default: true. */
   Bounces = true;
+  /** Damping of the spring back from an edge. Default: 0.55. */
   RubberDamping = 0.55;
+  /** How far content follows a pull past an edge. Default: 0.55. */
   RubberEffect = 0.55;
   /** 0.1..1, lower = longer fling. */
   FrictionScrolled = 0.3;
+  /** Multiplies the speed of a fling. Default: 1.33. */
   ChangeVelocityScrolled = 1.33;
+  /** Multiplies the distance content moves with the finger. Default: 1. */
   ChangeDistancePanned = 1;
+  /** Highest fling speed in points per second. Default: 3000. */
   MaxVelocity = 3000;
+  /** Highest speed when content springs back from an edge. Default: 500. */
   MaxBounceVelocity = 500;
+  /** Time in milliseconds of automatic scrolls, such as snapping. Default: 600. */
   AutoScrollingSpeedMs = 600;
+  /** Time in milliseconds of an animated ScrollToIndex. Default: 400. */
   ScrollingSpeedMs = 400;
+  /** Lets a drag across the scroll direction go to the parent. Default: false. */
   IgnoreWrongDirection = false;
   private respondsToGestures = true;
   /**
@@ -84,6 +95,7 @@ export class SkiaScroll extends SkiaControl {
   /** Custom vertical bar (IScrollBar control); `Tag="ScrollBar"` on a JSX child sets it. */
   get ScrollBar(): (IScrollBar & SkiaControl) | undefined { return this.scrollBar; }
   set ScrollBar(v: (IScrollBar & SkiaControl) | undefined) { if (this.scrollBar === v) return; if (this.scrollBar) { this.scrollBar.Parent = undefined; this.scrollBar.Dispose(); } this.scrollBar = v; if (v) { v.Parent = this; this.ApplyScrollBarColors(v); } this.scrollBarLast = undefined; this.Repaint(); }
+  /** Scroll bar shown for horizontal scrolling. */
   get ScrollBarHorizontal(): (IScrollBar & SkiaControl) | undefined { return this.scrollBarHorizontal; }
   set ScrollBarHorizontal(v: (IScrollBar & SkiaControl) | undefined) { if (this.scrollBarHorizontal === v) return; if (this.scrollBarHorizontal) { this.scrollBarHorizontal.Parent = undefined; this.scrollBarHorizontal.Dispose(); } this.scrollBarHorizontal = v; if (v) { v.Parent = this; this.ApplyScrollBarColors(v); } this.scrollBarHLast = undefined; this.Repaint(); }
   private scrollBarThumbColor?: Color;
@@ -91,6 +103,7 @@ export class SkiaScroll extends SkiaControl {
   /** Color of the default scroll bar's thumb; ScrollBarTrackColor colors its track. */
   get ScrollBarThumbColor(): Color | undefined { return this.scrollBarThumbColor; }
   set ScrollBarThumbColor(v: Color | undefined) { this.scrollBarThumbColor = v; if (this.scrollBar) this.ApplyScrollBarColors(this.scrollBar); if (this.scrollBarHorizontal) this.ApplyScrollBarColors(this.scrollBarHorizontal); }
+  /** Color of the default scroll bar's track. */
   get ScrollBarTrackColor(): Color | undefined { return this.scrollBarTrackColor; }
   set ScrollBarTrackColor(v: Color | undefined) { this.scrollBarTrackColor = v; if (this.scrollBar) this.ApplyScrollBarColors(this.scrollBar); if (this.scrollBarHorizontal) this.ApplyScrollBarColors(this.scrollBarHorizontal); }
   private scrollBarLast?: string;
@@ -146,6 +159,7 @@ export class SkiaScroll extends SkiaControl {
   private isRefreshing = false;
   private wasRefreshing = false;
   private scrollLocked = false;
+  /** True while the refresh indicator shows. Set it to false when your data is loaded. */
   get IsRefreshing(): boolean { return this.isRefreshing; }
   set IsRefreshing(v: boolean) { if (this.isRefreshing === v) return; this.SetIsRefreshing(v, false); }
   private get UsingRefreshDistanceLimit(): number { return Math.max(this.RefreshDistanceLimit, this.RefreshShowDistance); }
@@ -201,6 +215,7 @@ export class SkiaScroll extends SkiaControl {
   TrackIndexPositionOffset = 8;
   /** Index of the content child at the tracked position, -1 when none. */
   CurrentIndex = -1;
+  /** Called with the new CurrentIndex. */
   CurrentIndexChanged?: (sender: SkiaScroll, index: number) => void;
   private isSnapping = false;
   private snapped = false;
@@ -269,7 +284,9 @@ export class SkiaScroll extends SkiaControl {
   LoadMoreCommand?: (sender: SkiaScroll) => void;
   /** Called when scrolling within LoadMoreTopOffset points of the start (top / left). */
   LoadMoreTopCommand?: (sender: SkiaScroll) => void;
+  /** Distance in points from the end at which LoadMoreCommand is called. */
   LoadMoreOffset = 0;
+  /** Distance in points from the start at which LoadMoreTopCommand is called. */
   LoadMoreTopOffset = 0;
   /**
    * Milliseconds a page takes to arrive after LoadMoreCommand asked for it; 0 = measured from the pages this scroll got.
@@ -323,20 +340,27 @@ export class SkiaScroll extends SkiaControl {
     }
   }
 
+  /** True while the user drags the content. */
   IsUserPanning = false;
   /** This press moved the content (set when panning starts, cleared on Down; C# _pannedThisPress). */
   private pannedThisPress = false;
   /** This press landed on a list still flinging: it stops it and taps nothing, as native lists (C# _stoppedFlingThisPress). */
   private stoppedFlingThisPress = false;
+  /** True while a finger or the mouse is down on the scroll. */
   IsUserFocused = false;
+  /** True while the content moves, by the user or by an animation. */
   IsScrolling = false;
+  /** Size of the content. */
   ContentSize: ScaledSize = ScaledSize.Default;
   /** Points: Left/Top = most negative allowed offset, Right/Bottom = 0. */
   ContentOffsetBounds: SKRect = SKRect.Empty;
+  /** How far the content is pulled past its edges, in points. */
   OverscrollDistance = SKPoint.Empty;
+  /** True while the content is pulled past an edge. */
   get OverScrolled(): boolean { return this.OverscrollDistance.X !== 0 || this.OverscrollDistance.Y !== 0; }
 
   private content?: SkiaControl;
+  /** The control that scrolls. */
   get Content(): SkiaControl | undefined { return this.content; }
   set Content(value: SkiaControl | undefined) {
     if (this.content === value) return;
@@ -356,8 +380,10 @@ export class SkiaScroll extends SkiaControl {
   // ---- offsets (points) ----
   private offsetX = 0;
   private offsetY = 0;
+  /** Horizontal scroll position in points. */
   get ViewportOffsetX(): number { return this.offsetX; }
   set ViewportOffsetX(value: number) { if (this.offsetX !== value) { this.offsetX = value; this.OnScrolled(); this.OffsetJumped(); } }
+  /** Vertical scroll position in points. */
   get ViewportOffsetY(): number { return this.offsetY; }
   set ViewportOffsetY(value: number) { if (this.offsetY !== value) { this.offsetY = value; this.OnScrolled(); this.OffsetJumped(); } }
   /** An offset set without a glide or a pan (a jump, a touchpad step): the controls under a still mouse changed. */
