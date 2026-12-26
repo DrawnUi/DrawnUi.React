@@ -142,6 +142,7 @@
     "check:composite-effect": "node dev/check.mjs dev/check-composite-effect.ts",
     "check:keyboard-contextmenu": "node dev/check.mjs dev/check-keyboard-contextmenu.ts",
     "check:editor-font": "node dev/check.mjs dev/check-editor-font.ts",
+    "check:shell-font": "node dev/check.mjs dev/check-shell-font.ts",
     "check:editor-window": "node dev/check.mjs dev/check-editor-window.ts",
     "check:system-theme": "node dev/check.mjs dev/check-system-theme.ts",
     "check:designer-actions": "node dev/check.mjs dev/check-designer-actions.tsx",
