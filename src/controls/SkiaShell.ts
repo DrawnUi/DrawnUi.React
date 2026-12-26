@@ -423,6 +423,8 @@ export class SkiaShell extends SkiaLayer {
   /** The tab bar is the app's (TabBarTemplate), with what it built. */
   private customTabBar = false;
   private tabBarContent?: ShellContent;
+  /** What the app's styles give a label: the font of the tabs not selected (C# _tabFont). */
+  private tabFont = "";
   private tabCells: { cell: SkiaLayer; label: SkiaLabel; marker?: SkiaShape }[] = [];
   private selected = 0;
   /** The page sliding out during a pop. */
@@ -633,6 +635,9 @@ export class SkiaShell extends SkiaLayer {
     const bar = this.Create(SkiaLayer, this.TabBarProps(insets));
     bar.InsertChild(this.Create(SkiaLayer, { HeightRequest: 1, BackgroundColor: "#343A40" }));
     const grid = this.Create(SkiaGrid, { ColumnDefinitions: this.tabs!.map(() => "*").join(","), HorizontalOptions: "Fill", VerticalOptions: "Fill" });
+    const plain = this.Create(SkiaLabel, {});
+    this.tabFont = plain.FontFamily;
+    plain.Dispose();
     this.tabCells = this.tabs!.map((t, i) => {
       const cell = this.Create(SkiaLayer, { Column: i, HorizontalOptions: "Fill", VerticalOptions: "Fill", AnimationTapped: "Ripple", Tapped: () => void this.SelectTabAsync(i), HoverChanged: (c: SkiaControl, on: boolean) => this.Tint(c, on ? ShellDefaults.TabHoverColor : undefined), AccessibilityRole: "button", AccessibilityLabel: t.title });
       const label = this.Create(SkiaLabel, this.TabLabelProps(t, i));
@@ -655,7 +660,7 @@ export class SkiaShell extends SkiaLayer {
   }
   private TabLabelProps(t: ShellTab, i: number): ControlProps {
     const selected = i === this.selected;
-    return { Text: t.title, FontSize: 13, FontFamily: selected ? "FontTextBold" : undefined, TextColor: selected ? ShellDefaults.TabSelectedColor : ShellDefaults.TabColor, HorizontalOptions: "Center", VerticalOptions: "Center", AccessibilityRole: "presentation" };
+    return { Text: t.title, FontSize: 13, FontFamily: selected ? "FontTextBold" : this.tabFont, TextColor: selected ? ShellDefaults.TabSelectedColor : ShellDefaults.TabColor, HorizontalOptions: "Center", VerticalOptions: "Center", AccessibilityRole: "presentation" };
   }
   private RenderTabBar(): void {
     if (!this.tabBar || !this.tabs) return;
@@ -1296,7 +1301,7 @@ export class SkiaShell extends SkiaLayer {
       if (this.IsDisposed) return;
       const id = this.nextId++;
       const body: ShellContent = typeof content === "string"
-        ? this.Create(SkiaRichLabel, { Text: content, TextColor: ShellDefaults.ToastTextColor, FontFamily: ShellDefaults.ToastTextFont || undefined, FontSize: ShellDefaults.ToastTextSize, Margin: new Thickness(ShellDefaults.ToastTextMargins), HorizontalOptions: "Fill" })
+        ? this.Create(SkiaRichLabel, { Text: content, TextColor: ShellDefaults.ToastTextColor, ...(ShellDefaults.ToastTextFont ? { FontFamily: ShellDefaults.ToastTextFont } : undefined), FontSize: ShellDefaults.ToastTextSize, Margin: new Thickness(ShellDefaults.ToastTextMargins), HorizontalOptions: "Fill" })
         : Built(content)!;
       const entry = { id, body } as Overlay;
       entry.ctrl = this.Create(SkiaLayer, { HorizontalOptions: "Fill", VerticalOptions: "End", ZIndex: ShellDefaults.ZIndexToasts + id, BackgroundColor: ShellDefaults.ToastBackgroundColor, BlockGesturesBelow: true, UseCache: "Operations", Opacity: 0 });
