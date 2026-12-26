@@ -1,5 +1,5 @@
 import { type CSSProperties, type FC, type ReactNode, type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
-import { type AccessibilityNode, SkiaAccessibilityManager } from "../core/Accessibility";
+import { Aria, type AccessibilityNode, SkiaAccessibilityManager } from "../core/Accessibility";
 import { KeyboardManager } from "../core/KeyboardManager";
 import { TextInputProxy } from "../core/TextInputProxy";
 import { Canvas as CanvasView } from "../core/Canvas";
@@ -284,6 +284,15 @@ function valueAttributes(n: AccessibilityNode) {
   return { "aria-valuenow": v.Now, "aria-valuemin": v.Min, "aria-valuemax": v.Max, "aria-valuetext": v.Text || undefined, "aria-orientation": n.Role === "slider" ? ("horizontal" as const) : undefined };
 }
 
+/** The node's state on the attributes its role is read from, also while it takes no input (a disabled check box is still checked). */
+function stateAttributes(n: AccessibilityNode) {
+  const pressed = Aria.PressedStateAttribute(n.Role);
+  return {
+    [pressed]: pressed !== "aria-pressed" || n.Role === "button" ? n.IsPressed : undefined, "aria-expanded": n.Expanded,
+    "aria-haspopup": n.Expanded !== undefined && n.Role === "menuitem" ? ("menu" as const) : undefined,
+  };
+}
+
 function AccessibilityOverlay({ view }: { view: CanvasView }) {
   const [nodes, setNodes] = useState<AccessibilityNode[]>(() => view.AccessibilityManager.Snapshot);
   // the pre-rendered copy of the page (drawnui-react/prerender) is for crawlers until the live overlay has nodes
@@ -375,10 +384,7 @@ function AccessibilityOverlay({ view }: { view: CanvasView }) {
         const pos: CSSProperties = { left: n.Rect.Left, top: n.Rect.Top, width: n.Rect.Width, height: n.Rect.Height };
         const activate = () => SkiaAccessibilityManager.Activate(n.Source);
         return n.CanInteract ? (
-          <div key={n.Id} data-a11y-id={n.Id} role={n.Role} aria-label={n.Label} title={n.Hint} {...valueAttributes(n)}
-            aria-pressed={n.Role === "button" ? n.IsPressed : undefined}
-            aria-expanded={n.Expanded} aria-haspopup={n.Expanded !== undefined && n.Role === "menuitem" ? "menu" : undefined}
-            aria-checked={n.Role === "switch" || n.Role === "checkbox" || n.Role === "radio" ? n.IsPressed : undefined}
+          <div key={n.Id} data-a11y-id={n.Id} role={n.Role} aria-label={n.Label} title={n.Hint} {...valueAttributes(n)} {...stateAttributes(n)}
             aria-live={n.Live as "polite" | "assertive" | undefined}
             tabIndex={view.AccessibilityManager.IsTabStop(n.Source) ? 0 : -1} className="drawnui-a11y-node" style={{ ...pos, fontSize: 0, userSelect: "none" }}
             onClick={activate}
@@ -417,7 +423,7 @@ function AccessibilityOverlay({ view }: { view: CanvasView }) {
           </div>
         ) : (
           // static text is exposed as real (transparent) text content; aria-label only for roles that need a name
-          <div key={n.Id} role={n.Role} aria-label={n.Role === "text" ? undefined : n.Label} title={n.Hint} {...valueAttributes(n)} aria-disabled={n.Disabled || undefined} aria-live={n.Live as "polite" | "assertive" | undefined} className="drawnui-a11y-node" style={pos}>
+          <div key={n.Id} role={n.Role} aria-label={n.Role === "text" ? undefined : n.Label} title={n.Hint} {...valueAttributes(n)} {...stateAttributes(n)} aria-disabled={n.Disabled || undefined} aria-live={n.Live as "polite" | "assertive" | undefined} className="drawnui-a11y-node" style={pos}>
             {n.Label}
           </div>
         );

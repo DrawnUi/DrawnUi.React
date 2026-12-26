@@ -42,6 +42,14 @@ export const Aria = {
       || role === "slider" || role === "spinbutton" || role === "textbox" || role === "searchbox" || role === "combobox"
       || role === "option" || role === "tab" || role === "menuitem" || role === "menuitemcheckbox" || role === "menuitemradio";
   },
+  /**
+   * The ARIA attribute that carries a node's pressed state (AccessibilityIsPressed) for its role (C#
+   * Aria.PressedStateAttribute): browsers read a switch's state only from aria-checked.
+   */
+  PressedStateAttribute(role?: string): "aria-checked" | "aria-selected" | "aria-pressed" {
+    return role === "checkbox" || role === "switch" || role === "radio" || role === "menuitemcheckbox" || role === "menuitemradio" ? "aria-checked"
+      : role === "option" || role === "tab" ? "aria-selected" : "aria-pressed";
+  },
 } as const;
 
 /** What the group logic reads from a layout and a scroll, by shape: core modules never import the controls (load order). */
