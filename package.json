@@ -123,7 +123,6 @@
     "check:image-fling-lock": "node dev/check.mjs dev/check-image-fling-lock.ts",
     "check:split-shown-child": "node dev/check.mjs dev/check-split-shown-child.ts",
     "check:popups-tooltips": "node dev/check.mjs dev/check-popups-tooltips.ts",
-    "check:carousel-rapid": "node dev/check.mjs dev/check-carousel-rapid.ts",
     "check:carousel-loop": "node dev/check.mjs dev/check-carousel-loop.ts",
     "check:release": "node dev/check.mjs dev/check-release.tsx",
     "check:designer-dev": "node dev/check.mjs dev/check-designer-dev.tsx",

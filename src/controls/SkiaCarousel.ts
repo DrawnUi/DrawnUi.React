@@ -45,8 +45,8 @@ export class SkiaCarousel extends SnappingLayout {
   private cellSize = { W: 0, H: 0 };
   /** Slide size in points (C# CellSize). */
   protected get CellSize(): { W: number; H: number } { return this.cellSize; }
-  protected panningOffset = SKPoint.Empty;
-  protected panningStart = SKPoint.Empty;
+  private panningOffset = SKPoint.Empty;
+  private panningStart = SKPoint.Empty;
   private wrongDirection = false;
   private snapIfNoPanOnUp = false;
   private hadDown = false;
@@ -221,22 +221,18 @@ export class SkiaCarousel extends SnappingLayout {
     const t = this.SnapVelocityThreshold;
     velocity = new SKPoint(Math.abs(velocity.X) < t ? 0 : velocity.X, Math.abs(velocity.Y) < t ? 0 : velocity.Y);
     const home = this.releaseHome;
-    if (home && this.SnapPoints.length > 1) {
-      // a finger release: one slide at most from the slide the gesture started on, which is the slide a running snap goes
-      // to when the finger caught it. A flick goes one slide its way, a slow drag to the nearest of that slide and its two
-      // neighbours. Counted from the slide nearest the release instead, a swipe that caught a snap halfway was lost. A
-      // flick against the finger's own drag takes the drag back: it stays. Looped: along the strip, so across the edge it
-      // is the virtual slot next to it; otherwise the first and the last slide are the ends (C# carousel-swipe-during-snap)
-      const axis = (p: SKPoint) => (this.IsVertical ? p.Y : p.X);
+    if (this.ApplyLoopedLogic && home && this.SnapPoints.length > 1) {
+      // a finger release on a looped carousel: one slide at most from the slide the gesture started on, counted along the
+      // strip, so across the edge it is the virtual slot next to it. A flick goes one slide its way, a slow drag to the
+      // nearest of that slide and its two neighbours. Measured from the slide nearest the release instead, a drag past
+      // the middle went the wrong way at the wrap (C# 11196529)
       const step = new SKPoint(this.SnapPoints[1].X - this.SnapPoints[0].X, this.SnapPoints[1].Y - this.SnapPoints[0].Y);
-      const stepAxis = axis(step);
-      const homeIndex = this.SnapPoints.findIndex((p) => Math.abs(p.X - home.X) <= 1 && Math.abs(p.Y - home.Y) <= 1);
-      if (stepAxis !== 0 && (this.ApplyLoopedLogic || homeIndex >= 0)) {
-        const vel = axis(velocity), dragged = axis(this.panningOffset) - axis(this.panningStart);
-        const k = vel === 0 ? Math.max(-1, Math.min(1, Math.round((axis(location) - axis(home)) / stepAxis)))
-          : vel * dragged < 0 ? 0 : Math.sign(vel) * Math.sign(stepAxis);
-        const target = this.ApplyLoopedLogic ? new SKPoint(home.X + step.X * k, home.Y + step.Y * k)
-          : this.SnapPoints[Math.max(0, Math.min(this.SnapPoints.length - 1, homeIndex + k))];
+      const stepAxis = this.IsVertical ? step.Y : step.X;
+      if (stepAxis !== 0) {
+        const vel = this.IsVertical ? velocity.Y : velocity.X;
+        const moved = this.IsVertical ? location.Y - home.Y : location.X - home.X;
+        const k = vel !== 0 ? Math.sign(vel) * Math.sign(stepAxis) : Math.max(-1, Math.min(1, Math.round(moved / stepAxis)));
+        const target = new SKPoint(home.X + step.X * k, home.Y + step.Y * k);
         if (SnappingLayout.Dist(location, target) >= 0.5) this.ScrollToOffset(target, velocity, this.CanAnimate);
         else this.UpdateReportedPosition();
         return;
