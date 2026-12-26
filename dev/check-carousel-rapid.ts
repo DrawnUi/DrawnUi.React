@@ -89,14 +89,14 @@ class FakeCanvas {
       check(`${name}: a swipe right after GoNext counts from its target`, t.carousel.SelectedIndex === 2, `slide ${t.carousel.SelectedIndex}`);
       t.carousel.Parent?.Dispose();
     }
-    {
-      const t = create(looped);
+    for (const shader of [false, true]) {
+      const t = create(looped, undefined, shader);
       t.carousel.ScrollTo(2, false); t.frames(4);
       t.send("Pressed", 380, 0); for (let x = 368; x >= 128; x -= 12) t.send("Moved", x, 16);
       for (let x = 140; x <= 164; x += 12) t.send("Moved", x, 8);
       t.send("Released", 164, 2);
       t.frames(80);
-      check(`${name}: a flick back after a drag past the middle returns to the start`, t.carousel.SelectedIndex === 2, `slide ${t.carousel.SelectedIndex}`);
+      check(`${name}${shader ? ", shader carousel" : ""}: a flick back after a drag past the middle returns to the start`, t.carousel.SelectedIndex === 2, `slide ${t.carousel.SelectedIndex}`);
       t.carousel.Parent?.Dispose();
     }
   }

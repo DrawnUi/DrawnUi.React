@@ -45,8 +45,8 @@ export class SkiaCarousel extends SnappingLayout {
   private cellSize = { W: 0, H: 0 };
   /** Slide size in points (C# CellSize). */
   protected get CellSize(): { W: number; H: number } { return this.cellSize; }
-  private panningOffset = SKPoint.Empty;
-  private panningStart = SKPoint.Empty;
+  protected panningOffset = SKPoint.Empty;
+  protected panningStart = SKPoint.Empty;
   private wrongDirection = false;
   private snapIfNoPanOnUp = false;
   private hadDown = false;

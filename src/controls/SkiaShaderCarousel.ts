@@ -183,7 +183,9 @@ export class SkiaShaderCarousel extends SkiaCarousel {
       const vel = axis(velocity);
       const disp = axis(this.CurrentPosition) - axis(this.gestureFrom);
       let k: number;
-      if (Math.abs(vel) >= 100) k = Math.sign(vel) * Math.sign(stepAxis);
+      // a flick against the finger's own drag takes the drag back and stays (C# 4b4a11de9)
+      const dragged = axis(this.panningOffset) - axis(this.panningStart);
+      if (Math.abs(vel) >= 100) k = vel * dragged < 0 ? 0 : Math.sign(vel) * Math.sign(stepAxis);
       else k = Math.max(-1, Math.min(1, Math.round(disp / stepAxis)));
       let capped = new SKPoint(this.gestureOrigin.X + step.X * k, this.gestureOrigin.Y + step.Y * k);
       if (!this.IsLooped) {
