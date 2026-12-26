@@ -100,6 +100,10 @@ export class SkiaEditor extends SkiaShape {
     this.UseCache = "Operations";
     this.HorizontalOptions = "Fill";
     this.Padding = new Thickness(12, 8);
+    // styled now, as in SkiaButton: UpdateLabel then pushes the editor's own text props over the style, so the text and
+    // the placeholder keep one font from the empty field on (C# styles them when they are created)
+    this.Label.ApplyInitialStyles(true);
+    this.placeholder.ApplyInitialStyles(true);
     this.Label.KeepSpacesOnLineBreaks = true;
     this.Label.NeedsGlyphPositions = true;
     this.Label.LineBreakMode = "NoWrap";
