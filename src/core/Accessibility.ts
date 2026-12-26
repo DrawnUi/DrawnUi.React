@@ -1,4 +1,4 @@
-import type { InputKey } from "./KeyboardManager";
+import { KeyboardManager, type InputKey } from "./KeyboardManager";
 import type { SkiaControl } from "./SkiaControl";
 import { SKRect } from "./Types";
 
@@ -119,6 +119,7 @@ export class SkiaAccessibilityManager {
 
   NotifyFocused(node?: SkiaControl): void {
     if (this.FocusedNode === node) return;
+    if (node) this.Forget(); // Tab, a tap or the app moved the focus: the item that lost its row is forgotten
     this.NoteFocus(node);
     this.FocusedNode = node;
   }
@@ -233,12 +234,18 @@ export class SkiaAccessibilityManager {
       if (target !== current) { this.RequestKeyboardFocus(items[target]); found.Group.Superview?.Update(); }
       return true;
     }
-    const scroll = FindScroll(group), axis = AxisOf(group), count = ItemCount(group);
     const current = this.groupRequest?.Group === group ? this.groupRequest.Index : IndexOf(group, item);
+    return this.MoveByIndex(found.Group, group, item, current, key);
+  }
+
+  /** The key moves keyboard focus from item `current` of `group` (`item`: its row, when it has one). */
+  private MoveByIndex(outer: SkiaControl, group: SkiaControl, item: SkiaControl | undefined, current: number, key: InputKey): boolean {
+    const found = { Group: outer };
+    const scroll = FindScroll(group), axis = AxisOf(group), count = ItemCount(group);
     if (current < 0 || count < 1) return false;
     const row = axis === "Both" ? RowLength(group) : 1;
     const vertical = axis !== "Horizontal";
-    const page = () => PageSize(scroll!, item, vertical) * row;
+    const page = () => { const at = item ?? FirstRealized(group); return at ? PageSize(scroll!, at, vertical) * row : 1; };
     let target: number, step: number;
     const layout = asLayout(group), masonry = layout?.Type === "Masonry" ? MasonryTarget(layout, current, key, scroll) : undefined;
     if (masonry !== undefined) { target = masonry; step = key === "ArrowDown" || key === "ArrowRight" || key === "PageDown" ? 1 : -1; }
@@ -303,7 +310,68 @@ export class SkiaAccessibilityManager {
    * No drawn control keeps the keyboard and screen-reader focus (C# KeyboardFocusNode = null): at the end of the next
    * frame the DOM focus goes back to the canvas and the keys belong to the app again.
    */
-  ClearKeyboardFocus(): void { this.appFocus = undefined; this.clearFocusRequest = true; }
+  ClearKeyboardFocus(): void { this.appFocus = undefined; this.clearFocusRequest = true; this.Forget(); }
+
+  // ---- focus in a recycled list belongs to the item (drawnui-cross, same rule in every engine) ----
+  /** The item of a recycled list that had the keyboard focus when its row was given to another item. */
+  private remembered?: { Group: SkiaControl; Holder: SkiaControl; Item: unknown };
+
+  /** The templated list item behind `node`: the group, the layout holding the rows, and the item the row shows. */
+  private static ItemFocus(node: SkiaControl): { Group: SkiaControl; Holder: SkiaControl; Item: unknown } | undefined {
+    const found = SkiaAccessibilityManager.TryFindGroup(node);
+    if (!found || !asLayout(found.Holder)?.IsTemplated || found.Item.BindingContext === undefined) return undefined;
+    return { Group: found.Group, Holder: found.Holder, Item: found.Item.BindingContext };
+  }
+
+  private focusItem?: { Group: SkiaControl; Holder: SkiaControl; Item: unknown; Node: SkiaControl };
+
+  /**
+   * Frame end: the focused row of a recycled list still shows the item it was focused for. When the row got another item,
+   * the focus follows the item to the row now showing it (rows added above), else the row loses the focus, the page
+   * focus too, and the item is remembered for the next arrow key. No other row takes the focus, nothing scrolls.
+   */
+  private CheckFocusedItem(scale: number, w: number, h: number): void {
+    const node = this.FocusedNode;
+    if (!node || this.groupRequest) return; // the keyboard is moving to another item: it takes the focus once drawn
+    if (this.focusItem?.Node !== node) { const f = SkiaAccessibilityManager.ItemFocus(node); this.focusItem = f && { ...f, Node: node }; }
+    const tracked = this.focusItem;
+    if (!tracked) return;
+    const cell = SkiaAccessibilityManager.TryFindGroup(node)?.Item;
+    if (cell && cell.BindingContext === tracked.Item && !node.IsDisposed) return;
+    this.focusItem = undefined;
+    const index = asLayout(tracked.Holder)?.ItemsSource?.indexOf(tracked.Item) ?? -1;
+    const row = index >= 0 ? ItemAt(tracked.Holder, index) : undefined;
+    const target = row && IsDrawn(row) ? FindTarget(row) : undefined;
+    if (target) { this.FocusFromKeyboard(target, scale, w, h); return; }
+    this.FocusedNode = undefined;
+    for (const cb of this.keyboardFocusRequested) cb(undefined);
+    this.dirty = true;
+    if (index >= 0) this.Remember({ Group: tracked.Group, Holder: tracked.Holder, Item: tracked.Item });
+  }
+
+  private Remember(item: { Group: SkiaControl; Holder: SkiaControl; Item: unknown }): void {
+    if (!this.remembered) KeyboardManager.SubscribeNavigation(this.onRememberedKey);
+    this.remembered = item;
+  }
+
+  private Forget(): void {
+    if (!this.remembered) return;
+    this.remembered = undefined;
+    KeyboardManager.UnsubscribeNavigation(this.onRememberedKey);
+  }
+
+  /** Keys while the remembered item has no row: the arrows, Home, End and Page go on from it; Enter and Space do nothing. */
+  private readonly onRememberedKey = (key: InputKey, e: KeyboardEvent): boolean => {
+    const r = this.remembered;
+    if (!r || KeyboardManager.IsOwnedByElement(e) || e.defaultPrevented) return false;
+    if (r.Holder.IsDisposed) { this.Forget(); return false; }
+    const index = asLayout(r.Holder)?.ItemsSource?.indexOf(r.Item) ?? -1;
+    if (index < 0) { this.Forget(); return false; } // the item was removed from the list
+    if (!this.MoveByIndex(r.Group, r.Holder, undefined, index, key)) return false;
+    this.Forget();
+    e.preventDefault();
+    return true;
+  };
 
   private ProcessAppFocus(scale: number, w: number, h: number, requestFrame: () => void): void {
     const wanted = this.appFocus!;
@@ -527,6 +595,7 @@ export class SkiaAccessibilityManager {
    */
   OnFrameEnd(scale: number, canvasWidthPx: number, canvasHeightPx: number, requestFrame: () => void): void {
     if (AccessibilityModals.size > 0 || this.ActiveModal) this.UpdateActiveModal();
+    this.CheckFocusedItem(scale, canvasWidthPx, canvasHeightPx);
     this.ProcessGroupFocus(scale, canvasWidthPx, canvasHeightPx, requestFrame);
     if (this.clearFocusRequest) {
       this.clearFocusRequest = false;
