@@ -14,7 +14,7 @@ export enum Look {
 }
 
 /** What a tap on a SkiaModel3D hit: the node and the material under the finger, and the point in the scene (scene units). */
-export interface ModelHit { Node: string; Material: string; Point: [number, number, number] }
+export interface ModelHit { Node: string; Material: string; Point: [number, number, number]; /** Texture coordinate there. */ Uv: [number, number] }
 
 /** Where loading a model's Source stands. */
 export enum LoadState3D {
@@ -59,7 +59,7 @@ export function CameraViewProj(out: Mat4, c: Camera3D, aspect: number): Mat4 {
 const viewProjScratch = new Float32Array(16);
 
 /** What a tap on a SkiaScene3D hit: the object by its name, and the node and material of its model under the finger. */
-export interface SceneHit { Object: string; Node: string; Material: string }
+export interface SceneHit { Object: string; Node: string; Material: string; /** Texture coordinate there. */ Uv: [number, number] }
 
 /** An object's animation played with PlayOnce or Hold ended (SkiaScene3D.AnimationEnded). */
 export interface SceneAnimationEnded { Object: string; Animation: string }

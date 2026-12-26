@@ -5,6 +5,7 @@
 import { Super } from "../src/index.ts";
 import { SkiaScene3D } from "../add3d/src/SkiaScene3D.ts";
 import { Mesh3D, Model3D } from "../add3d/src/shapes.ts";
+import { Scene3D } from "../add3d/src/scene.ts";
 import { WorldInstance } from "../add3d/src/instances.ts";
 
 declare const CanvasKitInit: (o: { locateFile: () => string }) => Promise<any>;
@@ -32,6 +33,15 @@ const near = (a: number | undefined, b: number) => a !== undefined && Math.abs(a
   const t0 = m.WorldTransform("band");
   check("the child hangs from the parent's node", near(t0?.[12], 0) && near(t0?.[14], 0.5), `${t0?.[12]}, ${t0?.[14]}`);
   check("the camera sees the child in the middle", m.HitTest(50, 50)?.Object === "band", m.HitTest(50, 50)?.Object);
+  {
+    // a hit's texture coordinate (iMouse of the shader slots): what the surface has at that very point
+    const s = new Scene3D(), n = { Name: "n", Mesh: 0, Skin: -1 } as any;
+    s.Nodes = [n]; s.Meshes = [[{ Material: -1, Skinned: false, VertexCount: 4, Positions: new Float32Array([0, 0, 0, 2, 0, 0, 2, 4, 0, 0, 4, 0]), Uvs: new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]), Indices: new Uint32Array([0, 1, 2, 0, 2, 3]) } as any]];
+    const pose = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1]);
+    const at = (x: number, y: number) => s.UvAt(0, 0, pose, [10 + x, y, 5], [0, 0, -1]);
+    const [a, b] = [at(1.5, 1), at(0.5, 3)];
+    check("a hit's texture coordinate, in both triangles of a moved quad", near(a[0], 0.75) && near(a[1], 0.75) && near(b[0], 0.25) && near(b[1], 0.25), `${a} | ${b}`);
+  }
   m.SetVisible("watch", false);
   check("a hidden parent hides its child", m.HitTest(50, 50) === undefined);
   m.SetVisible("watch", true);

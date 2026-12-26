@@ -382,6 +382,31 @@ export class Scene3D {
     return this.Ray(pose, hidden, materials, from, dir, Number.MAX_VALUE, false, morphs);
   }
 
+  /** The texture coordinate where a ray meets this surface (what RayHit found): the triangle hit first, its corners' uvs weighed. */
+  UvAt(node: number, primitive: number, pose: Float32Array, from: Vec3, dir: Vec3, morphs?: MorphWeights): [number, number] {
+    const mesh = this.Nodes[node].Mesh, p = this.Meshes[mesh][primitive], skin = this.Nodes[node].Skin;
+    const morph = morphs?.get(node), surface = morph ? this.MorphSurfaces.get(`${mesh}:${primitive}`) : undefined;
+    let at: ArrayLike<number> = p.Positions;
+    if ((skin >= 0 && skin < this.Skins.length && p.Skinned) || surface) {
+      const posed = new Float32Array(p.Positions.length);
+      this.PosedPositions(node, p, pose, posed, morph, surface);
+      at = posed;
+    } else if (Invert(scratchMat, pose.subarray(node * 16, node * 16 + 16))) { from = TransformPoint(scratchMat, from); dir = TransformDir(scratchMat, dir); }
+    let best = Number.MAX_VALUE, hit = -1;
+    for (let k = 0; k + 2 < p.Indices.length; k += 3) {
+      const t = RayTriangle(from, dir, at, p.Indices[k], p.Indices[k + 1], p.Indices[k + 2]);
+      if (t > 0 && t < best) { best = t; hit = k; }
+    }
+    if (hit < 0) return [0, 0];
+    const corner = (i: number): Vec3 => [at[p.Indices[hit + i] * 3], at[p.Indices[hit + i] * 3 + 1], at[p.Indices[hit + i] * 3 + 2]];
+    const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const a = corner(0), e1 = sub(corner(1), a), e2 = sub(corner(2), a), q = sub([from[0] + dir[0] * best, from[1] + dir[1] * best, from[2] + dir[2] * best], a);
+    const d11 = dot(e1, e1), d12 = dot(e1, e2), d22 = dot(e2, e2), q1 = dot(q, e1), q2 = dot(q, e2), det = d11 * d22 - d12 * d12;
+    const w1 = (d22 * q1 - d12 * q2) / det, w2 = (d11 * q2 - d12 * q1) / det;
+    const uv = (i: number) => (1 - w1 - w2) * p.Uvs[p.Indices[hit] * 2 + i] + w1 * p.Uvs[p.Indices[hit + 1] * 2 + i] + w2 * p.Uvs[p.Indices[hit + 2] * 2 + i];
+    return [uv(0), uv(1)];
+  }
+
   /** Whether any surface lies on the ray closer than `limit` (in units of `dir`). Hidden nodes and materials are passed through. */
   RayBlocked(pose: Float32Array, hidden: ArrayLike<boolean>, materials: ArrayLike<MaterialOverride | undefined>, from: Vec3, dir: Vec3, limit: number, morphs?: MorphWeights): boolean {
     return !!this.Ray(pose, hidden, materials, from, dir, limit, true, morphs);

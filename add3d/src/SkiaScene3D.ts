@@ -40,6 +40,8 @@ interface Object3D {
   Offsets?: { Node: number; T?: Vec3; R?: Quat }[];
   /** Morph weights of this frame (shape keys), by node. */
   Morphs?: MorphWeights;
+  /** iMouse of its slots (fragCoord units). */
+  Mouse?: [number, number, number, number];
   /** Copies drawn in one call (AddInstances); such an object is moved through its batch only. */
   Batch?: InstancedMesh3D;
 }
@@ -284,6 +286,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
   private SlotsChanged(): void {
     const reads = (list?: readonly (string | undefined)[]) => !!list?.some((s) => s?.includes("iTime"));
     this.slotsAnimate = reads(this.slots) || this.MaterialSlotLists().some(reads) || !!this.particles;
+    this.readsMouse = [this.slots, ...this.MaterialSlotLists()].some((list) => list?.some((s) => s?.includes("iMouse")));
     this.UpdateTicking();
     this.Redraw();
   }
@@ -904,13 +907,36 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       const hit = scene.RayHit(o.Pose, o.Hidden, o.Materials, from, dir, o.Morphs);
       if (hit && hit.Distance < bestDistance) {
         bestDistance = hit.Distance;
-        best = { Object: o.Name, Node: scene.Nodes[hit.Node].Name, Material: scene.MaterialOf(hit.Node, hit.Primitive) };
+        best = { Object: o.Name, Node: scene.Nodes[hit.Node].Name, Material: scene.MaterialOf(hit.Node, hit.Primitive), Uv: scene.UvAt(hit.Node, hit.Primitive, o.Pose, from, dir, o.Morphs) };
       }
     }
     return best;
   }
 
+  private mousePressed?: Object3D;
+  private readsMouse = false;
+
+  /** The press, drag and release, for slots reading iMouse: the touched object's own. */
+  private PointerForSlots(args: SkiaGesturesParameters, apply: GestureEventProcessingInfo): void {
+    const type = args.Type, pressed = this.mousePressed;
+    if (!this.readsMouse || (type !== "Down" && type !== "Panning" && type !== "Up")) return;
+    if (type === "Up") {
+      if (!pressed) return;
+      this.mousePressed = undefined; pressed.Mouse![2] = pressed.Mouse![3] = 0;
+    } else {
+      if (type === "Panning" && !pressed) return;
+      const at = this.GetOffsetInsideControlInPoints(apply.MappedLocation, apply.ChildOffset), hit = this.HitTest(at.X, at.Y);
+      const o = hit && this.byName.get(hit.Object);
+      if (!hit || !o || (type === "Panning" && o !== pressed)) return;
+      const m = (o.Mouse ??= [0, 0, 0, 0]);
+      m[0] = hit.Uv[0] * this.shaderSize[0]; m[1] = hit.Uv[1] * this.shaderSize[1];
+      if (type === "Down") { this.mousePressed = o; m[2] = m[0]; m[3] = m[1]; }
+    }
+    this.Redraw();
+  }
+
   override ProcessGestures(args: SkiaGesturesParameters, apply: GestureEventProcessingInfo): SkiaControl | null {
+    this.PointerForSlots(args, apply);
     if (this.Tapped3D && args.Type === "Tapped") {
       const at = this.GetOffsetInsideControlInPoints(apply.MappedLocation, apply.ChildOffset);
       const hit = this.HitTest(at.X, at.Y);
@@ -948,7 +974,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
       if (sel && o.Name === sel.Name) target = [count, sel.Node];
       if (o.Batch) this.PrepareInstances(o); else this.Pose(o);
       const item = (this.items[count++] ??= { Scene: o.Model.Scene, Pose: o.Pose, Hidden: o.Hidden, Materials: o.Materials });
-      item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials; item.Instances = o.Batch?.Stream; item.Morphs = o.Morphs;
+      item.Scene = o.Model.Scene; item.Pose = o.Pose; item.Hidden = o.Hidden; item.Materials = o.Materials; item.Instances = o.Batch?.Stream; item.Morphs = o.Morphs; item.Mouse = o.Mouse;
       item.Field = this.FieldSpace(o, (o.Field ??= new Float32Array(16)));
       item.Casts = !this.Blobbed(o, quality);
       // motion blur: where it was the frame before, if it was shown then with the same model

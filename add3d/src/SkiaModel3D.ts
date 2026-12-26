@@ -478,6 +478,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   private SlotsChanged(): void {
     const reads = (list?: readonly (string | undefined)[]) => !!list?.some((s) => s?.includes("iTime"));
     this.slotsAnimate = reads(this.slots) || this.MaterialSlotLists().some(reads) || !!this.particles;
+    this.readsMouse = [this.slots, ...this.MaterialSlotLists()].some((list) => list?.some((s) => s?.includes("iMouse")));
     this.UpdateTicking();
     this.Redraw();
   }
@@ -920,7 +921,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     const { From: from, Dir: dir } = Scene3D.Ray(this.Camera(w, h), x / w, y / h);
     const hit = scene.RayHit(this.pose, this.hidden, this.materials, from, dir, this.morphs);
     if (!hit) return undefined;
-    return { Node: scene.Nodes[hit.Node].Name, Material: scene.MaterialOf(hit.Node, hit.Primitive), Point: [from[0] + dir[0] * hit.Distance, from[1] + dir[1] * hit.Distance, from[2] + dir[2] * hit.Distance] };
+    return { Node: scene.Nodes[hit.Node].Name, Material: scene.MaterialOf(hit.Node, hit.Primitive), Point: [from[0] + dir[0] * hit.Distance, from[1] + dir[1] * hit.Distance, from[2] + dir[2] * hit.Distance], Uv: scene.UvAt(hit.Node, hit.Primitive, this.pose, from, dir, this.morphs) };
   }
 
   private SizeInPoints(): { W: number; H: number } {
@@ -947,8 +948,31 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     return false;
   }
 
+  /** iMouse of the slots (fragCoord units): xy where the pointer is while pressed, zw where it went down. */
+  private readonly mouse: [number, number, number, number] = [0, 0, 0, 0];
+  private mousePressed = false;
+  private readsMouse = false;
+
+  /** The press, drag and release, for slots reading iMouse. */
+  private PointerForSlots(args: SkiaGesturesParameters, apply: GestureEventProcessingInfo): void {
+    const type = args.Type, m = this.mouse;
+    if (!this.readsMouse || (type !== "Down" && type !== "Panning" && type !== "Up")) return;
+    if (type === "Up") {
+      if (!this.mousePressed) return;
+      this.mousePressed = false; m[2] = m[3] = 0;
+    } else {
+      if (type === "Panning" && !this.mousePressed) return;
+      const at = this.GetOffsetInsideControlInPoints(apply.MappedLocation, apply.ChildOffset), hit = this.HitTest(at.X, at.Y);
+      if (!hit) return;
+      m[0] = hit.Uv[0] * this.shaderSize[0]; m[1] = hit.Uv[1] * this.shaderSize[1];
+      if (type === "Down") { this.mousePressed = true; m[2] = m[0]; m[3] = m[1]; }
+    }
+    this.Redraw();
+  }
+
   override ProcessGestures(args: SkiaGesturesParameters, apply: GestureEventProcessingInfo): SkiaControl | null {
     if (this.scene) {
+      this.PointerForSlots(args, apply);
       if (args.Type === "Down" || args.Type === "Up") this.pinch = 0;
       // a gesture that had two fingers on it never turns the model, up to its last finger
       if (args.Event.NumberOfTouches > 1) this.multiTouch = true;
@@ -1071,7 +1095,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
     // motion blur: where the surfaces were the frame before (none yet: where they are)
     const was = this.motion ? this.before : undefined;
     const moved = !!was && (!Same(was.ViewProj, viewProj) || !Same(was.Pose, this.pose));
-    this.items[0] = { Scene: this.scene!, Pose: this.pose, Hidden: this.hidden, Materials: this.materials, Morphs: this.morphs, Field: field, Before: was?.Pose };
+    this.items[0] = { Scene: this.scene!, Pose: this.pose, Hidden: this.hidden, Materials: this.materials, Morphs: this.morphs, Field: field, Before: was?.Pose, Mouse: this.mouse };
     let shadows;
     if (this.shadowsOn) {
       const scene = this.scene!, [lo, hi] = MovedBounds(field, scene.BoundsMin, scene.BoundsMax);

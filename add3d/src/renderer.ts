@@ -101,6 +101,7 @@ function MergeSlots(base: readonly (string | undefined)[] | undefined, own: read
 }
 
 /** Texture units of the slots' images (`uniform shader`): the free fragment units after the surface's own. */
+const NO_MOUSE = [0, 0, 0, 0];
 const CHILD_UNITS = [1, 2, 3, 4, 5, 6];
 
 const LIGHT: Vec3 = Normalize([0.4, 0.8, 0.6]);
@@ -114,6 +115,8 @@ export interface RenderItem {
   Casts?: boolean;
   /** Motion blur: every node's world matrix the frame before (as Pose); undefined = it was not there, no blur. */
   Before?: Float32Array;
+  /** iMouse of its slots (fragCoord units): xy where the pointer is while pressed, zw where it went down. */
+  Mouse?: [number, number, number, number];
 }
 
 /**
@@ -325,6 +328,8 @@ interface Program3D {
   Program: WebGLProgram | null; Vs: WebGLShader | null; Fs: WebGLShader | null; U?: Uniforms;
   /** The uniforms its slots declare, and their places (read with U). */
   Decls: Decl[]; Slotted?: { At: WebGLUniformLocation | null; Decl: Decl }[]; Size?: WebGLUniformLocation | null;
+  /** What slots read of each surface: its material's index, iMouse, its own texture's size; ReadsImage: a slot reads iMaterialImage. */
+  Index?: WebGLUniformLocation | null; Mouse?: WebGLUniformLocation | null; ImageSize?: WebGLUniformLocation | null; ReadsImage?: boolean;
 }
 
 export class Renderer3D {
@@ -467,6 +472,8 @@ export class Renderer3D {
       gl.uniformMatrix4fv(u.Field, false, this.identity);
       if (v.Decls.length) {
         v.Slotted = v.Decls.map((d) => ({ At: gl.getUniformLocation(v.Program!, d.Name), Decl: d }));
+        const at = (name: string) => v.Slotted!.find((s) => s.Decl.Name === name)?.At;
+        v.Index = at("iMaterialIndex"); v.Mouse = at("iMouse"); v.ImageSize = at("iMaterialImageResolution"); v.ReadsImage = !!at("iMaterialImage");
         v.Size = gl.getUniformLocation(v.Program, "u_shader_size");
       } else if (SlotKey(slots)) v.Size = gl.getUniformLocation(v.Program, "u_shader_size");
       this.current = undefined;
@@ -510,6 +517,17 @@ export class Renderer3D {
     if (!t) { t = this.Texture(image); this.images.set(image, t); this.stateTexture = undefined; }
     return t;
   }
+
+  /** A 1 x 1 texture of a linear color (sRGB, as images are), for iMaterialImage on surfaces without a texture. */
+  private ColorTexture(color: ArrayLike<number>): WebGLTexture {
+    const rgba = new Uint8Array(4);
+    for (let i = 0; i < 4; i++) { const c = Math.min(Math.max(color[i], 0), 1); rgba[i] = Math.round((i < 3 ? c ** (1 / 2.2) : c) * 255); }
+    const key = rgba.join();
+    let t = this.colorTextures.get(key);
+    if (!t) { t = this.Texture({ Width: 1, Height: 1, Rgba: rgba } as Image3D); this.colorTextures.set(key, t); this.stateTexture = undefined; }
+    return t;
+  }
+  private readonly colorTextures = new Map<string, WebGLTexture>();
 
   private Attribute(index: number, data: Float32Array, size: number): WebGLBuffer | null {
     if (data.length === 0) return null;
@@ -1320,8 +1338,8 @@ export class Renderer3D {
   }
 
   /** A material's values and maps (DrawnUI for Rust render.rs, the draw loop's material part). */
-  private Material(u: Uniforms, gpu: GpuModel, material: Material3D | undefined, changed: MaterialOverride | undefined, outlinePass: boolean, blendPass: boolean): void {
-    const gl = this.gl;
+  private Material(u: Uniforms, gpu: GpuModel, item: RenderItem, index: number, material: Material3D | undefined, changed: MaterialOverride | undefined, outlinePass: boolean, blendPass: boolean): void {
+    const gl = this.gl, v = this.current!;
     const color = changed?.Color ?? material?.Color ?? [0.8, 0.8, 0.8, 1];
     // an image put on the material from code, else the file's own
     const texture = changed?.Image ? this.ImageTexture(changed.Image)
@@ -1357,8 +1375,16 @@ export class Renderer3D {
     const amount = blendPass && !outlinePass && !this.mirroring ? trans[0] : 0;
     if (amount > 0) this.CopyBehind();
     gl.uniform3f(u.Transmission, amount, trans[1], trans[2]);
-    if (this.stateTexture !== texture) { gl.uniform1i(u.Textured, texture ? 1 : 0); gl.bindTexture(gl.TEXTURE_2D, texture); this.stateTexture = texture; }
-    else gl.uniform1i(u.Textured, texture ? 1 : 0);
+    gl.uniform1i(u.Textured, texture ? 1 : 0);
+    // iMaterialImage reads unit 0 too: the material's own texture, else its color
+    const own = texture ?? (v.ReadsImage ? this.ColorTexture(color) : null);
+    if (this.stateTexture !== own) { gl.bindTexture(gl.TEXTURE_2D, own); this.stateTexture = own; }
+    if (v.ImageSize) {
+      const image = changed?.Image ?? (material && material.Texture >= 0 ? item.Scene.Images[material.Texture] : undefined);
+      gl.uniform2f(v.ImageSize, image?.Width ?? 1, image?.Height ?? 1);
+    }
+    if (v.Index) gl.uniform1i(v.Index, index);
+    if (v.Mouse) gl.uniform4fv(v.Mouse, item.Mouse ?? NO_MOUSE);
   }
 
   /** Per drawn item, the level each of its surfaces drew last (node * 1024 + primitive). */
@@ -1420,7 +1446,7 @@ export class Renderer3D {
         else gl.uniformMatrix4fv(u.Model, false, item.Pose, i * 16, 16);
         if (!skinned) this.nodeNow.set(item.Pose.subarray(i * 16, i * 16 + 16));
         this.BeforeOf(u, item, i, skinned, skinned ? this.identity : this.nodeNow);
-        this.Material(u, gpu, material, changed, outlinePass, blendPass);
+        this.Material(u, gpu, item, mi, material, changed, outlinePass, blendPass);
         const morph = item.Morphs?.get(i), morphTexture = morph ? gpu.Morphs.get(`${node.Mesh}:${k}`) : undefined;
         if (morph && morphTexture) {
           gl.activeTexture(gl.TEXTURE0 + MORPH_UNIT);
@@ -1485,7 +1511,7 @@ export class Renderer3D {
     m[0] = stream.Spatial ? 1 : 0;
     m[12] = stream.Pan[0]; m[13] = stream.Pan[1]; m[14] = stream.Pan[2];
     gl.uniformMatrix4fv(u.Model, false, m);
-    this.Material(u, gpu, material, changed, outlinePass, blendPass);
+    this.Material(u, gpu, item, mi, material, changed, outlinePass, blendPass);
     gl.uniform1i(u.Instanced, 1);
     gl.bindVertexArray(g.Vao);
     if (this.frame.Post?.Motion) this.InstancesBefore(stream, g);
