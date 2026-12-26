@@ -27,7 +27,9 @@ export class ViewsAdapter {
     this.template = template;
     this.items = items;
     this.recycling = recycling;
-    for (const v of this.inUse.values()) v.Parent = undefined;
+    // the views of the previous template are never used again: free what they own (caches, effects, animations)
+    for (const v of this.inUse.values()) { v.Parent = undefined; v.Dispose(); }
+    for (const v of this.pool) v.Dispose();
     this.inUse.clear();
     this.pool.length = 0;
   }
