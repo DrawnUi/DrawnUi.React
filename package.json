@@ -141,6 +141,7 @@
     "check:fallback-single": "node dev/check.mjs dev/check-fallback-single.ts",
     "check:composite-effect": "node dev/check.mjs dev/check-composite-effect.ts",
     "check:keyboard-contextmenu": "node dev/check.mjs dev/check-keyboard-contextmenu.ts",
+    "check:net-parity": "node dev/check.mjs dev/check-net-parity.ts",
     "check:editor-window": "node dev/check.mjs dev/check-editor-window.ts",
     "check:system-theme": "node dev/check.mjs dev/check-system-theme.ts",
     "check:designer-actions": "node dev/check.mjs dev/check-designer-actions.tsx",
