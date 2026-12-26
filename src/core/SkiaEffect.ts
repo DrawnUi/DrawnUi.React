@@ -515,7 +515,7 @@ export class ShaderDoubleTexturesEffect extends SkiaShaderEffect {
 /**
  * Mirrors DrawnUi ShaderTransitionEffect: `iImage1` = from, `iImage2` = to, plus `progress` (0..1) and `ratio`
  * (width / height) uniforms; without a ShaderTemplate the gl-transitions adapter `DefaultTemplate` wraps a
- * `transition(vec2 uv)` function using `getFromColor` / `getToColor`.
+ * `transition(vec2 uv)` function using `getFromColor` / `getToColor` and the `main(float2 coord)` that calls it.
  */
 export class ShaderTransitionEffect extends ShaderDoubleTexturesEffect {
   static readonly DefaultTemplate = `

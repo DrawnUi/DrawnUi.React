@@ -8,7 +8,7 @@ import { SkiaCarousel } from "./SkiaCarousel";
 /**
  * Mirrors DrawnUi SkiaShaderCarousel: slides never move, an attached `ShaderTransitionEffect` blends the cached
  * images of the outgoing and incoming slides (`TransitionShader` url of a gl-transitions style `transition(vec2 uv)`
- * SkSL, or `TransitionShaderCode`, optionally a custom `TransitionTemplate`). Slides MUST be cached with
+ * and the `main(float2 coord)` that calls it, or the same text in `TransitionShaderCode`, optionally a custom `TransitionTemplate`). Slides MUST be cached with
  * `UseCache="Image"` (the effect samples their caches). One gesture moves at most one slide; a swipe during a running
  * transition wraps it up within `InterruptedTransitionMs` first. The carousel itself is cached as Image so the
  * overlapping slides are never shown directly.

@@ -2,7 +2,7 @@
 // play time = duration / SpeedRatio in SkiaSprite, SkiaGif and SkiaLottie (0 or below = normal speed); DefaultFrame and
 // CurrentFrame are frame indexes (-1 = the last frame); a seek to a frame's exact start time lands on that frame;
 // FrameSequence changed after loading updates the animator range.
-import { Super, SkiaSprite, SkiaGif, GifAnimation, SkiaLottie } from "../src/index.ts";
+import { Super, SkiaSpriteSet, SkiaSprite, SkiaGif, GifAnimation, SkiaLottie } from "../src/index.ts";
 
 declare const CanvasKitInit: (o: { locateFile: () => string }) => Promise<any>;
 const ROOT = process.cwd();
@@ -42,6 +42,26 @@ const check = (name: string, ok: boolean, detail = "") => { if (!ok) failures++;
   check("SkiaSprite FrameSequence [0, 1] after loading: the animator range follows, 200 ms", seq.Animator?.mMaxValue === 200 && speed(seq) === 200, `${seq.Animator?.mMaxValue} / ${speed(seq)}`);
   const order = sprite(); order.FrameSequence = [3, 1]; order.Seek(150);
   check("SkiaSprite FrameSequence [3, 1], 150 ms: the second position (sheet frame 1)", order.CurrentFrame === 1, `${order.CurrentFrame}`);
+
+  // a sprite set: a state shown again plays from its first frame (C# AStoppedSpriteStartsAgainFromItsFirstFrame)
+  const set = new SkiaSpriteSet(); set.Define(0, "", 4, 1, 10).Define(1, "", 1, 1, 10);
+  const sprites = (set as unknown as { sprites: Map<number, SkiaSprite> }).sprites;
+  for (const s of sprites.values()) s.SetSpriteSheet(bitmap(s.Columns * 10, 10));
+  // on a canvas and laid out, as in an app: only then an animation runs
+  (set as unknown as { _superview: unknown })._superview = { RegisterAnimator: () => true, UnregisterAnimator() {}, Update() {}, ControlLeft() {} };
+  for (const s of sprites.values()) (s as unknown as { wasLayout: boolean }).wasLayout = true;
+  const walk = sprites.get(0)!;
+  walk.Start();
+  let t = 5_000_000_000;
+  const tick = (ms: number) => { t += ms * 1_000_000; walk.Animator!.TickFrame(t); };
+  tick(16); tick(250);
+  check("SkiaSpriteSet: the walk shows its third frame after 250 ms", walk.CurrentFrame === 2, `${walk.CurrentFrame}`);
+  set.State = 1;
+  check("SkiaSpriteSet: another state stops the walk", !walk.IsPlaying && set.CurrentSprite === sprites.get(1));
+  t += 500_000_000;
+  set.State = 0; tick(16);
+  const first = walk.CurrentFrame; tick(120);
+  check("SkiaSpriteSet: shown again, the walk plays from its first frame", first === 0 && walk.CurrentFrame === 1, `${first}, then ${walk.CurrentFrame}`);
 
   // a GIF of 4 frames, 100 ms each
   const gifAnimation = () => {
