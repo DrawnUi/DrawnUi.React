@@ -21,17 +21,17 @@ export class SkiaCarousel extends SnappingLayout {
   IsVertical = false;
   /** Side padding in points so the previous/next slides peek in. */
   SidesOffset = 0;
-  /** Accepted for parity; C# marks it TODO. */
+  /** Reserved. It does not change the order of the slides. */
   IsRightToLeft = false;
   /** Wrap from the last slide to the first and back. */
   IsLooped = false;
-  /** Draw the hidden neighbour slides too (preloads images etc.), C# default true. */
+  /** Draws the slides next to the visible one in advance, so their pictures are ready. Default: true. */
   PreloadNeighboors = true;
   /** An auto-sized carousel takes the size of the selected slide instead of the largest one. */
   DynamicSize = false;
-  /** Multiplies the snap velocity / spring stiffness (C# SwipeSpeed). */
+  /** Speed of the movement after a swipe. 1 = normal, 2 = faster. */
   SwipeSpeed = 1;
-  /** Milliseconds a whole slide takes when snapping without Bounces; 0 = derived from the velocity (C# LinearSpeedMs). */
+  /** Time in milliseconds a slide change takes when Bounces is off. 0 = depends on how fast the user swiped. */
   LinearSpeedMs = 0;
   SelectedIndexChanged?: (sender: SkiaCarousel, index: number) => void;
   ItemAppearing?: (sender: SkiaCarousel, index: number) => void;

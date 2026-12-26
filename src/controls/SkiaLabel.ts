@@ -125,18 +125,15 @@ export class SkiaLabel extends SkiaControl {
   get LineHeight(): number { return this.lineHeight; }
   set LineHeight(v: number) { this.Set("lineHeight" as keyof this, v as this[keyof this]); }
   /**
-   * Space above every paragraph after the first, in lines of the label's font (C# ParagraphSpacing, default 0.25). A
-   * paragraph starts after "\n"; U+2028 breaks the line inside a paragraph.
+   * Space above each paragraph after the first, in lines of the label's font. Default: 0.25. "\n" starts a new
+   * paragraph, U+2028 only a new line.
    */
   get ParagraphSpacing(): number { return this.paragraphSpacing; }
   set ParagraphSpacing(v: number) { this.Set("paragraphSpacing" as keyof this, v as this[keyof this]); }
   /** LineHeightUniform: true = every line as tall as the tallest one; false (default in every engine) = each line its own height. */
   get LineHeightUniform(): boolean { return this.lineHeightUniform; }
   set LineHeightUniform(v: boolean) { this.Set("lineHeightUniform" as keyof this, v as this[keyof this]); }
-  /**
-   * C# CharacterSpacing: 1 = the font's own spacing; every glyph is followed by (CharacterSpacing - 1) points more
-   * (less below 1), the line measures and wraps at the width it draws (C# 7cf1007c, DrawnUi.Rust label).
-   */
+  /** Space between letters. 1 = as the font defines it. Above 1 adds points after each letter, below 1 removes them. */
   get CharacterSpacing(): number { return this.characterSpacing; }
   set CharacterSpacing(v: number) { this.Set("characterSpacing" as keyof this, v as this[keyof this]); }
   get TextTransform(): TextTransform { return this.textTransform; }
@@ -744,10 +741,15 @@ export class SkiaLabel extends SkiaControl {
     return size;
   }
 
-  /** C# GradientByLines: FillGradient spans each line's bounds (default) instead of the whole text block. */
+  /** True (default): the gradient starts again on every line. False: it runs once over the whole text. */
   GradientByLines = true;
-  /** C# KeepSpacesOnLineBreaks / NeedsGlyphPositions: accepted; glyph boxes are always available through GetGlyphBoxes. */
+  /**
+   * @internal Set by SkiaEditor. A label does not need it: GetGlyphBoxes always returns the position of every letter.
+   */
   KeepSpacesOnLineBreaks = false;
+  /**
+   * @internal Set by SkiaEditor. A label does not need it: GetGlyphBoxes always returns the position of every letter.
+   */
   NeedsGlyphPositions = false;
   /** Bumped on every measure: consumers cache GetGlyphBoxes() against it. */
   LayoutVersion = 0;
@@ -822,11 +824,11 @@ export class SkiaLabel extends SkiaControl {
     });
     return out;
   }
-  /** Outline around the glyphs, drawn under the fill (C# StrokeColor / StrokeWidth in points; Transparent = none). */
+  /** Outline around the letters, drawn behind the fill, StrokeWidth points wide. Transparent = none. */
   StrokeColor: Color = Colors.Transparent;
   StrokeWidth = 1;
   StrokeGradient?: SkiaGradient;
-  /** Drop shadow: a stroked copy of the text offset by DropShadowOffsetX/Y points (C# DropShadow*). */
+  /** Color of the text shadow. DropShadowOffsetX and DropShadowOffsetY move it, in points. */
   DropShadowColor: Color = Colors.Transparent;
   DropShadowSize = 2;
   DropShadowOffsetX = 2;
@@ -998,7 +1000,7 @@ export class SkiaLabel extends SkiaControl {
 
   override get AccessibilityTextSelectable(): boolean { return super.AccessibilityTextSelectable; }
   /**
-   * The text can be selected and copied, drawn by the label (C# SkiaLabel.AccessibilityTextSelectable). Mouse: drag, double
+   * The text can be selected and copied, drawn by the label. Mouse: drag, double
    * click for a word. Touch: long press picks a word, keep the finger down and drag to extend, a Copy button appears.
    * Ctrl+C (Cmd+C) copies and Ctrl+A selects all while the label holds the selection; a click elsewhere drops it. The label
    * takes the mouse press for this, so it no longer reaches controls under it. Free when off. Copies through

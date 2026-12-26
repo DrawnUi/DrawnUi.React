@@ -33,9 +33,8 @@ export class SkiaImage extends SkiaControl {
   VerticalOffset = 0;
 
   /**
-   * C# PaintColorFilter / PaintImageFilter: set your own CanvasKit filters (owned by you, not deleted here); a color
-   * filter set here is used instead of the one derived from `AddEffect` (`AddEffect="Custom"` derives none), an image
-   * filter replaces the `Blur` one.
+   * Your own CanvasKit filters, with PaintImageFilter. The color filter is used instead of AddEffect, the image filter
+   * instead of Blur. You create them and delete them.
    */
   PaintColorFilter?: ColorFilter;
   PaintImageFilter?: ImageFilter;
@@ -95,7 +94,7 @@ export class SkiaImage extends SkiaControl {
   /** Scale applied to the source per axis at the last measure/draw (DrawnUi AspectScale). */
   AspectScale = { X: 0, Y: 0 };
 
-  /** Queue priority of the Source load (C# LoadPriority). */
+  /** Which pictures load first when many are waiting. */
   LoadPriority: LoadPriority = "Normal";
 
   private source = "";

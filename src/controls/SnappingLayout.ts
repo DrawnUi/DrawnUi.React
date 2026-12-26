@@ -14,7 +14,10 @@ import { SkiaLayout } from "./SkiaLayout";
 export abstract class SnappingLayout extends SkiaLayout {
   Animated = true;
   private respondsToGestures = true;
-  /** False: neither a swipe nor the keyboard moves it (code still can), and it is reported disabled; its content keeps its own taps (drawnui-cross 6w). */
+  /**
+   * Set to false to stop swipes and keyboard navigation. Code can still move it, and its content keeps its own taps.
+   * Screen readers hear it as disabled.
+   */
   get RespondsToGestures(): boolean { return this.respondsToGestures; }
   set RespondsToGestures(v: boolean) { if (this.respondsToGestures !== v) { this.respondsToGestures = v; this.NotifyAccessibility(); } }
   protected override AcceptsInput(): boolean { return this.respondsToGestures; }
@@ -23,7 +26,7 @@ export abstract class SnappingLayout extends SkiaLayout {
   RubberDamping = 0.7;
   AutoVelocityMultiplyPts = 25;
   RubberEffect = 0.15;
-  /** Fraction of a snap step a drag must cover before it counts as a direction (C# SnapDistanceRatio). */
+  /** Part of a step the user must drag before it moves on to the next one. Default: 0.2. */
   SnapDistanceRatio = 0.2;
 
   SnapPoints: SKPoint[] = [];

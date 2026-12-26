@@ -34,7 +34,7 @@ export class SkiaRichLabel extends SkiaLabel {
   private underlineLink = true;
   private underlineWidth = -1;
 
-  /** Raised when a `[text](url)` span is tapped (C# LinkTapped event). */
+  /** Called with the address when the user taps a [text](url) link. */
   LinkTapped?: (sender: SkiaRichLabel, url: string) => void;
 
   private Style<K extends keyof this>(key: K, v: this[K]): void { if (this[key] !== v) { this[key] = v; this.RebuildSpans(); } }
@@ -64,7 +64,8 @@ export class SkiaRichLabel extends SkiaLabel {
   get UnderlineWidth(): number { return this.underlineWidth; }
   set UnderlineWidth(v: number) { this.Style("underlineWidth" as keyof this, v as this[keyof this]); }
 
-  /** The markdown source; spans are rebuilt on every change (C# SetTextInternal). */
+  // C# SetTextInternal: spans are rebuilt on every change.
+  /** Text with Markdown formatting. */
   override get Text(): string { return super.Text; }
   override set Text(v: string) { super.Text = v; this.RebuildSpans(); }
 

@@ -20,13 +20,13 @@ export class SkiaShape extends SkiaLayout {
   StrokeWidth = 0;
   StrokeColor: Color = Colors.Gray;
   StrokeCap: StrokeCap = "Round";
-  /** Gradient painted along the stroke instead of StrokeColor (C# StrokeGradient). */
+  /** Gradient along the outline, used instead of StrokeColor. */
   StrokeGradient?: SkiaGradient;
-  /** Dashes in points: on, off, on, off... (C# StrokePath, each rounded to pixels). Empty = a solid line. */
+  /** Dash pattern in points: on, off, on, off. Empty = a solid line. */
   StrokePath?: number[];
-  /** Blend mode of the stroke, an SKBlendMode name (C# StrokeBlendMode). */
+  /** How the outline blends with what is behind it, for example "Multiply" or "Screen". */
   StrokeBlendMode = "SrcOver";
-  /** Raised (Bevel) or pressed-in (Emboss) edges, drawn with Bevel after the background (C# BevelType). */
+  /** Raised (Bevel) or pressed-in (Emboss) edges. Bevel sets their size and colors. */
   BevelType: BevelType = "None";
   private bevel?: SkiaBevel;
   /** Edge depth / colors / opacity; plain `{ Depth, LightColor, ShadowColor, Opacity }` literals accepted. */

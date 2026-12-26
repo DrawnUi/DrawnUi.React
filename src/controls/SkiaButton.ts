@@ -18,7 +18,7 @@ export class SkiaButton extends SkiaLayout {
   static PanThreshold = 5;
 
   Text = "";
-  /** Look of the default content (C# SkiaButton.ControlStyle): background, corners, font, minimum size when left unset. */
+  /** Platform look of the button: background, corners, font and minimum size. Values you set yourself always win. */
   ControlStyle: PrebuiltControlStyle = "Unset";
   TextColor: Color = Colors.White;
   FontSize = 15;

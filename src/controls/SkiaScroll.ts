@@ -44,7 +44,10 @@ export class SkiaScroll extends SkiaControl {
   ScrollingSpeedMs = 400;
   IgnoreWrongDirection = false;
   private respondsToGestures = true;
-  /** False: neither a drag, the wheel nor the keyboard scrolls it (code still can), and it is reported disabled; its content keeps its own taps (drawnui-cross 6w). */
+  /**
+   * Set to false to stop dragging, the wheel and the keyboard. Code can still scroll, and the content keeps its own
+   * taps. Screen readers hear it as disabled.
+   */
   get RespondsToGestures(): boolean { return this.respondsToGestures; }
   set RespondsToGestures(v: boolean) { if (this.respondsToGestures !== v) { this.respondsToGestures = v; this.NotifyAccessibility(); } }
   protected override AcceptsInput(): boolean { return this.respondsToGestures; }
@@ -66,7 +69,7 @@ export class SkiaScroll extends SkiaControl {
   HeaderParallaxRatio = 1;
   /** Apply the parallax while overscrolling at the start too (false: the header follows the content there). */
   ParallaxOverscrollEnabled = true;
-  /** Extra points between a HeaderBehind / HeaderSticky header and the content (C# ContentOffset). */
+  /** Extra space in points between a HeaderBehind or HeaderSticky header and the content. */
   ContentOffset = 0;
   private headerSize: ScaledSize = ScaledSize.Default;
   private footerSize: ScaledSize = ScaledSize.Default;
@@ -85,7 +88,7 @@ export class SkiaScroll extends SkiaControl {
   set ScrollBarHorizontal(v: (IScrollBar & SkiaControl) | undefined) { if (this.scrollBarHorizontal === v) return; if (this.scrollBarHorizontal) { this.scrollBarHorizontal.Parent = undefined; this.scrollBarHorizontal.Dispose(); } this.scrollBarHorizontal = v; if (v) { v.Parent = this; this.ApplyScrollBarColors(v); } this.scrollBarHLast = undefined; this.Repaint(); }
   private scrollBarThumbColor?: Color;
   private scrollBarTrackColor?: Color;
-  /** Colors applied to the default SkiaScrollBar (C# ScrollBarThumbColor / ScrollBarTrackColor). */
+  /** Color of the default scroll bar's thumb; ScrollBarTrackColor colors its track. */
   get ScrollBarThumbColor(): Color | undefined { return this.scrollBarThumbColor; }
   set ScrollBarThumbColor(v: Color | undefined) { this.scrollBarThumbColor = v; if (this.scrollBar) this.ApplyScrollBarColors(this.scrollBar); if (this.scrollBarHorizontal) this.ApplyScrollBarColors(this.scrollBarHorizontal); }
   get ScrollBarTrackColor(): Color | undefined { return this.scrollBarTrackColor; }
@@ -130,7 +133,7 @@ export class SkiaScroll extends SkiaControl {
 
   // ---- pull to refresh (C# RefreshEnabled / RefreshIndicator / RefreshCommand) ----
   RefreshEnabled = false;
-  /** Called when the pull passed RefreshDistanceLimit (C# RefreshCommand); set IsRefreshing = false when done. */
+  /** Called when the user pulls down far enough to refresh. Set IsRefreshing to false when your data is loaded. */
   RefreshCommand?: (sender: SkiaScroll) => void;
   /** Pull distance (points) that triggers the refresh. */
   RefreshDistanceLimit = 150;
@@ -194,7 +197,7 @@ export class SkiaScroll extends SkiaControl {
   SnapToChildren: SnapToChildrenType = "Disabled";
   /** The viewport position whose child index is reported as CurrentIndex (None = off). */
   TrackIndexPosition: RelativePositionType = "None";
-  /** Points added to the tracked position (C# TrackIndexPositionOffset). */
+  /** Moves the point where CurrentIndex is read, in points. Default: 8. */
   TrackIndexPositionOffset = 8;
   /** Index of the content child at the tracked position, -1 when none. */
   CurrentIndex = -1;
@@ -393,9 +396,8 @@ export class SkiaScroll extends SkiaControl {
   private flingEdgeY: number | null = null;
 
   /**
-   * C# VelocityImageLoaderLock: while a fling, or the wheel / a touchpad, moves the content faster than this (points per
-   * second) no new picture load starts (the cells flying by start no downloads); when it slows below, stops or this scroll
-   * goes, the pictures shown then load. A finger drag never holds them. 0 = off.
+   * Scroll speed in points per second above which new pictures wait to load. They load once scrolling slows down. A
+   * finger drag never holds them back. 0 = off, default: 2500.
    */
   VelocityImageLoaderLock = 2500;
   /** The fling animators run a fling from a release (not a ScrollTo or a wheel glide). */

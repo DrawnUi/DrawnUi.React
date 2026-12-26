@@ -54,7 +54,10 @@ export class SkiaSprite extends AnimatedFramesRenderer {
   TotalFrames = 0;
   DurationMs = 0;
   FrameDurationMs = 0;
-  /** Placement (C# Render* fields), see ApplyPlacementConfig. */
+  /**
+   * Size and position of a frame inside the control, with RenderWidthUnits to RenderOffsetYUnits, filled in by
+   * ApplyPlacementConfig.
+   */
   RenderUnitsPerPixel = -1;
   RenderWidthUnits = -1;
   RenderHeightUnits = -1;

@@ -53,7 +53,7 @@ export class TextSpan {
   set IsItalic(v: boolean) { this.Set("isItalic" as keyof this, v as this[keyof this]); }
   get Underline(): boolean { return this.underline; }
   set Underline(v: boolean) { this.Set("underline" as keyof this, v as this[keyof this]); }
-  /** Points; negative = that many pixels (C# default -1 = 1px). */
+  /** Thickness of the underline in points. A negative value counts screen pixels. Default: -1, one pixel. */
   get UnderlineWidth(): number { return this.underlineWidth; }
   set UnderlineWidth(v: number) { this.Set("underlineWidth" as keyof this, v as this[keyof this]); }
   get Strikeout(): boolean { return this.strikeout; }

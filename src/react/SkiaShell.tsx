@@ -66,27 +66,29 @@ export interface SkiaShellProps {
   PageMeta?: Record<string, PageMeta>;
   /** The app's title: the tab title follows the screen, "page title - app title" (browser history on). */
   AppTitle?: string;
-  /** Page push/pop slide duration in ms (C# SkiaViewSwitcher.PagesAnimationSpeed). */
+  /** Time in milliseconds a page takes to slide in or out. Default: 200. */
   PagesAnimationSpeed?: number;
   /** Opaque background of pushed pages (they slide over the page below). */
   PageBackgroundColor?: string;
-  /** Bottom tab bar: one root route per tab, per-tab navigation stacks (C# SkiaViewSwitcher tabs). */
+  /** Tabs at the bottom. Each one has its own start route and keeps its own history. */
   Tabs?: ShellTab[];
   TabBarHeight?: number;
   TabBarColor?: string;
   /** Mirror pages in the URL hash (#/route/route) and honour the browser back button (React extension, default true). */
   UseBrowserHistory?: boolean;
-  /** Slide + fade between tabs (C# SkiaViewSwitcher.AnimateTabs, default false). */
+  /** Slides and fades when the tab changes. Default: false. */
   AnimateTabs?: boolean;
-  /** Tab switch duration in ms (C# TabsAnimationSpeed). */
+  /** Time in milliseconds a tab change takes. Default: 150. */
   TabsAnimationSpeed?: number;
-  /** Before a page / popup / modal is pushed or popped; set e.Cancel = true to stop it (C# Navigating). */
+  /** Called before a page, popup or modal opens or closes. Set e.Cancel to true to stop it. */
   Navigating?: (e: SkiaShellNavigatingArgs) => void;
-  /** After a page / popup / modal went upfront or was removed (C# Navigated). */
+  /** Called after a page, popup or modal has opened or closed. */
   Navigated?: (e: SkiaShellNavigatedArgs) => void;
-  /** The current route changed (C# RouteChanged). */
+  /** Called with the new route when the current page changes. */
   RouteChanged?: (route: string) => void;
-  /** Safe-area insets (points) reserved above the nav bar and below the tab bar; default Super.Insets (C# Super.Insets). */
+  /**
+   * Space kept free above the navigation bar and below the tab bar, in points. Default: the safe area of the device.
+   */
   Insets?: Thickness;
   /** Shows a nav bar on pushed pages (default true). False: no bar, the page's content starts at the top. */
   ShowNavBar?: boolean;
@@ -96,7 +98,7 @@ export interface SkiaShellProps {
   ShowTabBar?: boolean;
   /** The app's own tab bar in place of the built-in one, TabBarHeight tall at the bottom; it calls SelectTabAsync (useShell). Re-rendered with the current SelectedTab. */
   TabBarTemplate?: (info: ShellTabBarInfo) => ReactNode;
-  /** The selected tab changed: the new index (C# TabSelected). */
+  /** Called with the index of the newly selected tab. */
   TabSelected?: (index: number) => void;
   /** The built-in nav bar's Back caption, in the app's language (default "‹  Back"; screen readers get it without the arrow). */
   BackText?: string;

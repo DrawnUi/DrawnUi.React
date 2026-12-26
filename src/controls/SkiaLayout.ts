@@ -82,7 +82,10 @@ type LayoutChild = SkiaControl | TemplatedSlot;
  * only to the slots drawn, Disabled keeps one view per item.
  */
 export class SkiaLayout extends SkiaControl {
-  /** Layout type. SkiaShape redeclares it as ShapeType (any shape value lays out as Absolute), like the C# hidden Type. */
+  /**
+   * How children are arranged: Absolute, Column, Row, Wrap or Grid. On a SkiaShape this property sets the shape
+   * instead.
+   */
   Type: LayoutType | ShapeType = "Absolute";
   Spacing = 0;
   private padding: Thickness = Thickness.Zero;
@@ -93,8 +96,9 @@ export class SkiaLayout extends SkiaControl {
   // ---- grid (same names as DrawnUi; definitions as "*, 2*, Auto, 100" or an array) ----
   ColumnDefinitions?: string | GridLength[];
   RowDefinitions?: string | GridLength[];
-  /** Track used for columns/rows a child references but no definition declares (C# default: Auto). */
+  /** Size of a grid column that a child uses but no definition describes. Default: Auto. */
   DefaultColumnDefinition: GridLength = "Auto";
+  /** Size of a grid row that a child uses but no definition describes. Default: Auto. */
   DefaultRowDefinition: GridLength = "Auto";
   ColumnSpacing = 0;
   RowSpacing = 0;
@@ -110,20 +114,25 @@ export class SkiaLayout extends SkiaControl {
     this.recyclingTemplate = value;
     if (this.itemTemplate) this.ApplyItemsSource(); // the pool follows the mode
   }
-  /** Column count for Column / Wrap content and a templated Grid (0 = free flow); C# Split. */
+  /** Number of columns for Column, Wrap and templated Grid content. 0 = no fixed number. */
   Split = 0;
   /**
    * Masonry with Split 0: the narrowest a column may be (points), so the layout has as many columns as fit its width,
    * counted again on every resize; the cells fill their column. 0 = one column (C# MinimumColumnWidth).
    */
   MinimumColumnWidth = 0;
-  /** Split > 0: every slot keeps the same width (true) or the cell keeps its measured width (C# SplitAlign). */
+  /**
+   * With Split above 0: true (default) gives every column the same width, false keeps the measured width of each cell.
+   */
   SplitAlign = true;
-  /** A short last row spreads over the whole width instead of keeping empty Split slots (C# DynamicColumns). */
+  /** Stretches a short last row over the whole width. */
   DynamicColumns = false;
-  /** Templated Grid: fill column-major (top to bottom, then next column) instead of row-major (C# Invert). */
+  /** In a templated Grid: fills each column from top to bottom before starting the next one. */
   Invert = false;
-  /** Default MeasureAll (DrawnUi 1.10.6.20): every item keeps its own size; MeasureFirst is explicit uniform rows. */
+  /**
+   * How list items are measured. MeasureAll (default) gives every item its own size, MeasureFirst uses the size of the
+   * first item for all.
+   */
   MeasureItemsStrategy: MeasuringStrategy = "MeasureAll";
   /** Realized views per item (Disabled) or a recycled pool for the visible range (Enabled). */
   readonly ChildrenFactory = new ViewsAdapter(this);

@@ -53,8 +53,9 @@ export class SkiaEditor extends SkiaShape {
   get FontFamilyFallback(): string { return this.fontFamilyFallback; }
   set FontFamilyFallback(v: string) { if (this.fontFamilyFallback !== v) { this.fontFamilyFallback = v ?? ""; this.UpdateLabel(); } }
   IsSpellCheckEnabled = true;
-  /** Accepted for parity: the React label always renders unicode; markdown formatting while editing is not ported. */
+  /** @internal Reserved. The editor shows plain text with full Unicode support. */
   UseMarkdown = false;
+  /** @internal Reserved. The editor shows plain text with full Unicode support. */
   UseUnicode = true;
   CursorColor: Color = Colors.Black;
   CanShowCursor = true;

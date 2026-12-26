@@ -25,13 +25,16 @@ export class SkiaSlider extends SkiaControl {
   RangeMin = 0;
   ClickOnTrailEnabled = true;
   private respondsToGestures = true;
-  /** False: neither a drag nor the arrow keys move it (code still can), and it is reported disabled (drawnui-cross 6w). */
+  /**
+   * Set to false to stop dragging and the arrow keys. Code can still change the value. Screen readers hear it as
+   * disabled.
+   */
   get RespondsToGestures(): boolean { return this.respondsToGestures; }
   set RespondsToGestures(v: boolean) { if (this.respondsToGestures !== v) { this.respondsToGestures = v; this.NotifyAccessibility(); } }
   protected override AcceptsInput(): boolean { return this.respondsToGestures; }
   IsPressed = false;
   IsUserPanning = false;
-  /** Extra points around a thumb that still count as grabbing it (C# moreHotspotSize). */
+  /** Extra points around a thumb that still grab it. Default: 10. */
   MoreHotspotSize = 10;
   StartChanged?: (sender: SkiaSlider, value: number) => void;
   EndChanged?: (sender: SkiaSlider, value: number) => void;
@@ -62,7 +65,10 @@ export class SkiaSlider extends SkiaControl {
   get End(): number { return this.end; }
   set End(v: number) { v = this.Clamp(v); if (this.end !== v) { this.end = v; this.EndChanged?.(this, v); this.SyncThumbsFromValues(); this.NotifyAccessibility(); } }
 
-  /** Thumb box size in points (C# SliderHeight); unset = per style (35 default, 28 Cupertino, 20 Material/Windows, +8 in range mode). */
+  /**
+   * Size of the thumb in points. Unset = 35, or the size of the chosen ControlStyle: 28 Cupertino, 20 Material and
+   * Windows, plus 8 for a range.
+   */
   get SliderHeight(): number { return this.sliderHeight ?? this.Look().thumb + (this.EnableRange && this.UsingControlStyle !== "Unset" ? 8 : 0); }
   set SliderHeight(v: number) { this.sliderHeight = v; this.Update(); }
   get ThumbColor(): Color { return this.thumbColor ?? this.Look().thumbColor; }
