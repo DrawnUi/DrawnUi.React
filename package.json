@@ -169,6 +169,7 @@
     "browser:shell-deeplink": "node dev/check-shell-deeplink.mjs",
     "browser:handler-source": "node dev/check-handler-source.mjs",
     "browser:wheel-glide": "node dev/check-wheel-glide.mjs",
+    "check:scrollbar-autohide": "node dev/check.mjs dev/check-scrollbar-autohide.ts",
     "browser:scrollbar-thumb": "node dev/check-scrollbar-thumb.mjs",
     "browser:menu-focus": "node dev/check-menu-focus.mjs",
     "browser:menubar-leave": "node dev/check-menubar-leave.mjs",

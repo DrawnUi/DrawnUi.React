@@ -48,8 +48,16 @@ export class SkiaScrollBar extends SkiaLayout implements IScrollBar {
   set EdgeMargin(v: number) { if (this.edgeMargin !== v) { this.edgeMargin = v; this.ApplyOrientation(); } }
   /** Minimum thumb length in points. */
   MinThumbSize = 32;
-  /** Fade out after scrolling stops. */
-  AutoHide = true;
+  private autoHide = true;
+  /** Fades out after scrolling stops. False keeps the bar visible whenever the content is longer than the viewport. */
+  get AutoHide(): boolean { return this.autoHide; }
+  set AutoHide(v: boolean) {
+    if (this.autoHide === v) return;
+    this.autoHide = v;
+    if (!this.hasTravel) return;
+    this.CancelHide();
+    if (v) this.ScheduleHide(); else void this.FadeToAsync(1, 150);
+  }
   HideDelaySecs = 1;
   /** Duration in seconds of the fade-out once HideDelaySecs has passed. */
   HideDurationSecs = 0.25;
@@ -105,7 +113,7 @@ export class SkiaScrollBar extends SkiaLayout implements IScrollBar {
 
   SetScrollProgress(orientation: ScrollOrientation, progress: number, thumbSizeRatio: number, overscrollPts: number, isScrolling: boolean): void {
     if (orientation !== this.orientation) { this.orientation = orientation; this.ApplyOrientation(); }
-    if (thumbSizeRatio >= 1) { this.CancelHide(); this.Opacity = 0; this.RepaintComposition(); return; } // content fits: nothing to indicate
+    if (thumbSizeRatio >= 1) { this.hasTravel = false; this.CancelHide(); this.Opacity = 0; this.RepaintComposition(); return; } // content fits: nothing to indicate
     const track = orientation === "Horizontal" ? this.MeasuredSize.Units.Width : this.MeasuredSize.Units.Height;
     if (track <= 0) return;
     let thumbLen = Math.max(this.MinThumbSize, track * thumbSizeRatio);
@@ -122,11 +130,13 @@ export class SkiaScrollBar extends SkiaLayout implements IScrollBar {
     if (orientation === "Horizontal") this.thumb.TranslationX = offset; else this.thumb.TranslationY = offset;
     this.CancelHide();
     this.Opacity = 1;
-    if (this.AutoHide && !isScrolling) {
-      this.hideTimer = window.setTimeout(() => { this.hideTimer = 0; this.hideAbort = new AbortController(); void this.FadeToAsync(0, Math.max(0, this.HideDurationSecs * 1000), undefined, this.hideAbort.signal); }, this.HideDelaySecs * 1000);
-    }
+    if (this.AutoHide && !isScrolling) this.ScheduleHide();
     // the thumb moved inside this cached bar: the bar's own picture records it again, and every parent above it
     this.thumb.RepaintComposition();
+  }
+
+  private ScheduleHide(): void {
+    this.hideTimer = window.setTimeout(() => { this.hideTimer = 0; this.hideAbort = new AbortController(); void this.FadeToAsync(0, Math.max(0, this.HideDurationSecs * 1000), undefined, this.hideAbort.signal); }, this.HideDelaySecs * 1000);
   }
 
   private CancelHide(): void {
