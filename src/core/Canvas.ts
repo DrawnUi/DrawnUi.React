@@ -841,7 +841,12 @@ export class Canvas {
     if (type === "Released" || type === "Cancelled") { this.claimedTouches.delete(e.pointerId); this.UpdateTouchAction(); }
     // a click on the focused field gives its input DOM focus again (desktop typing and IME); on touch that is done in the
     // touchend (onTouchEnd), the only event iOS opens the soft keyboard from
-    if (type === "Released" && e.pointerType === "mouse") TextInputProxy.FocusFromTap(e.clientX, e.clientY);
+    if (type === "Released" && e.pointerType === "mouse") {
+      // the release's gestures run now, as a touch's do in its touchend: a field the click focuses takes its input focus
+      // here, so keys typed right after the click reach it (waiting for the next frame lost them to the page)
+      this.ProcessPendingGestures();
+      TextInputProxy.FocusFromTap(e.clientX, e.clientY);
+    }
     // the touch taps the browser delivered, for a double tap whose second tap it kept (onDoubleClick)
     if (type === "Released" && e.pointerType !== "mouse" && !this.replayingTap) { this.touchUps.push(performance.now()); if (this.touchUps.length > 2) this.touchUps.shift(); }
   };
