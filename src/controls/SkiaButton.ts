@@ -39,9 +39,8 @@ export class SkiaButton extends SkiaLayout {
   IsPressed = false;
   private respondsToGestures = true;
   /**
-   * False switches the button off for the user: taps, presses and keyboard activation do nothing (no Tapped, Down, Up),
-   * a tap on it does not reach controls under it, and screen readers report it disabled. Code can still change it.
-   * Same property as on toggles, sliders, scrolls and drawers (drawnui-cross 6w). Default true.
+   * False switches the button off for the user: taps, presses and keyboard activation do nothing, a tap on it does not
+   * reach controls under it, and screen readers report it disabled. Your code can still change it. Default true.
    */
   get RespondsToGestures(): boolean { return this.respondsToGestures; }
   set RespondsToGestures(v: boolean) { if (this.respondsToGestures !== v) { this.respondsToGestures = v; this.NotifyAccessibility(); } }

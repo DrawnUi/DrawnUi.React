@@ -136,8 +136,8 @@ export abstract class SnappingLayout extends SkiaLayout {
   }
 
   /**
-   * Release speed, points per second along an axis, under which the snap ignores the velocity and goes to the nearest
-   * anchor by distance (C# SnapVelocityThreshold, drawnui-cross 6o): a finger held still before lifting is not a flick.
+   * Release speed, in points per second, below which the snap goes to the nearest anchor by distance. A finger held
+   * still before lifting does not count as a flick.
    */
   SnapVelocityThreshold = 100;
 
