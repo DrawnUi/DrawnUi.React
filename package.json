@@ -63,6 +63,7 @@
     "sync:skills": "node dev/sync-skills.mjs",
     "check:prerender": "node dev/check.mjs dev/check-prerender.tsx",
     "browser:prerender": "node dev/check-prerender-browser.mjs",
+    "browser:prerender-assets": "node dev/check-prerender-assets.mjs",
     "browser:a11y-state": "node dev/check-a11y-state-browser.mjs",
     "browser:no-select": "node dev/check-canvas-no-select-browser.mjs",
     "check:image-retry": "node dev/check.mjs dev/check-image-retry.ts",

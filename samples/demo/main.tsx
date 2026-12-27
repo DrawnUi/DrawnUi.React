@@ -1,9 +1,13 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Canvas } from "drawnui-react";
+import { Canvas, Super } from "drawnui-react";
 import { type Canvas as CanvasView, SkiaImageManager } from "drawnui-react/core";
 import { handleContextMenu } from "./pages/DemoContextMenu";
 import { AppContent, Startup } from "./app";
+
+// assets live next to index.html: a pre-rendered screen page (/react-pong-game/) resolves them from the app's root
+const stamp = Super.ResolveAssetUrl;
+Super.ResolveAssetUrl = (s) => /^([a-z]+:|\/)/i.test(s) ? stamp(s) : import.meta.env.BASE_URL + stamp(s);
 
 await Startup();
 
