@@ -296,17 +296,17 @@ export class SkiaShell extends SkiaLayer {
 
   /** Page factories by route name; a factory receives the route's arguments. */
   Routes: Record<string, ShellRouteFactory> = {};
-  /** Page push / pop slide duration in ms (C# SkiaViewSwitcher.PagesAnimationSpeed). */
+  /** Time in milliseconds a page takes to slide in or out. Default: 200. */
   PagesAnimationSpeed = 200;
-  /** Slide + fade between tabs (C# SkiaViewSwitcher.AnimateTabs). */
+  /** Slides and fades when the tab changes. Default: false. */
   AnimateTabs = false;
-  /** Tab switch duration in ms (C# TabsAnimationSpeed). */
+  /** Time in milliseconds a tab change takes. Default: 150. */
   TabsAnimationSpeed = 150;
-  /** Before a page / popup / modal is pushed or popped; set e.Cancel = true to stop it (C# Navigating). */
+  /** Called before a page, popup or modal opens or closes. Set e.Cancel to true to stop it. */
   Navigating?: (e: SkiaShellNavigatingArgs) => void;
-  /** After a page / popup / modal went upfront or was removed (C# Navigated). */
+  /** Called after a page, popup or modal has opened or closed. */
   Navigated?: (e: SkiaShellNavigatedArgs) => void;
-  /** The current route changed (C# RouteChanged). */
+  /** Called with the new route when the current page changes. */
   RouteChanged?: (route: string) => void;
 
   /**
@@ -330,7 +330,7 @@ export class SkiaShell extends SkiaLayer {
    * Set before the shell is shown.
    */
   TabBarTemplate?: (info: ShellTabBarInfo) => ShellContent | undefined;
-  /** The selected tab changed: the new index (C# TabSelected). */
+  /** Called with the index of the newly selected tab. */
   TabSelected?: (index: number) => void;
   /** The built-in nav bar's Back caption; screen readers get it without the leading arrow. Read when a page is pushed: set it in the app's language (C# BackText). */
   BackText = "‹  Back";
@@ -359,6 +359,7 @@ export class SkiaShell extends SkiaLayer {
   set NavBarHeight(v: number) { this.navBarHeight = v; this.RenderChrome(); }
 
   private navBarColor = "#212529";
+  /** Background color of the built-in navigation bar. */
   get NavBarColor(): string { return this.navBarColor; }
   set NavBarColor(v: string) { this.navBarColor = v; this.RenderChrome(); }
 
@@ -368,20 +369,22 @@ export class SkiaShell extends SkiaLayer {
   set PageBackgroundColor(v: string) { this.pageBackgroundColor = v; this.RenderChrome(); }
 
   private tabBarHeight = 56;
+  /** Height of the tab bar in points, without the bottom inset. */
   get TabBarHeight(): number { return this.tabBarHeight; }
   set TabBarHeight(v: number) { this.tabBarHeight = v; this.RenderChrome(); }
 
   private tabBarColor = "#212529";
+  /** Background color of the built-in tab bar. */
   get TabBarColor(): string { return this.tabBarColor; }
   set TabBarColor(v: string) { this.tabBarColor = v; this.RenderChrome(); }
 
   private insets?: Thickness;
-  /** Safe-area insets (points) reserved above the nav bar and below the tab bar; default Super.Insets (C# Super.Insets). */
+  /** Space kept free above the navigation bar and below the tab bar, in points. Default: the safe area of the device. */
   get Insets(): Thickness | undefined { return this.insets; }
   set Insets(v: Thickness | undefined) { this.insets = v; this.RenderChrome(); }
 
   private tabs?: ShellTab[];
-  /** Bottom tab bar: one root route per tab, per-tab navigation stacks (C# SkiaViewSwitcher tabs). */
+  /** Tabs at the bottom. Each one has its own start route and keeps its own history. */
   get Tabs(): ShellTab[] | undefined { return this.tabs; }
   set Tabs(v: ShellTab[] | undefined) {
     const before = this.tabs?.map((t) => t.route).join("\n");
@@ -469,9 +472,11 @@ export class SkiaShell extends SkiaLayer {
   get Route(): string { const s = this.Stack; return s[s.length - 1]?.Route ?? ""; }
   /** Arguments of the current page (query + explicit). */
   get Arguments(): ShellArguments { const s = this.Stack; const top = s[s.length - 1]; return { ...SplitRoute(top?.Route ?? "").args, ...top?.Memory }; }
+  /** Number of popups open now. */
   get PopupsCount(): number { return this.popups.length; }
   /** Open modals; a modal sliding out has left the stack. */
   get ModalsCount(): number { return this.modals.filter((m) => !m.left).length; }
+  /** Number of toasts shown now. */
   get ToastsCount(): number { return this.toasts.length; }
   /** Something to go back from: a popup, a modal or a pushed page. */
   get CanGoBack(): boolean { return this.Stack.length > 0 || this.popups.length > 0 || this.ModalsCount > 0; }

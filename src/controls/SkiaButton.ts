@@ -17,18 +17,25 @@ export class SkiaButton extends SkiaLayout {
   protected override ReceivesHoverByDefault(): boolean { return true; }
   static PanThreshold = 5;
 
+  /** Caption of the default content. */
   Text = "";
-  /** Look of the default content (C# SkiaButton.ControlStyle): background, corners, font, minimum size when left unset. */
+  /** Platform look of the button: background, corners, font and minimum size. Values you set yourself always win. */
   ControlStyle: PrebuiltControlStyle = "Unset";
+  /** Color of the caption. Default: White. */
   TextColor: Color = Colors.White;
+  /** Size of the caption in points. Default: 15. */
   FontSize = 15;
+  /** Font of the caption. Empty = the default font. */
   FontFamily = "";
   /** Glyph fallback chain for the label (React extension, same semantics as SkiaLabel.FontFamilyFallback). */
   FontFamilyFallback = "";
   /** Frame corner radius, points (DrawnUi default look uses 8). */
   CornerRadius: CornerRadius | number = 8;
+  /** Color of the outline. Default: Transparent, no outline. */
   StrokeColor: Color = Colors.Transparent;
+  /** Width of the outline in points. Default: 0. */
   StrokeWidth = 0;
+  /** True while a finger or the mouse holds the button. */
   IsPressed = false;
   private respondsToGestures = true;
   /**
@@ -41,12 +48,17 @@ export class SkiaButton extends SkiaLayout {
   /** @deprecated The opposite of RespondsToGestures, which every control uses: set `RespondsToGestures = false`. */
   get IsDisabled(): boolean { return !this.respondsToGestures; }
   set IsDisabled(v: boolean) { this.RespondsToGestures = !v; }
+  /** Keeps a drag that starts on the button, so the scroll around it does not move. */
   LockPanning = false;
   /** Touch feedback played on Down (DrawnUi SkiaButton.ApplyEffect). */
   ApplyEffect: SkiaTouchAnimation = "Ripple"; // C# default
+  /** Number of times the button was pressed. */
   TotalDown = 0;
+  /** Number of times the button was tapped. */
   TotalTapped = 0;
+  /** Called when a finger or the mouse presses the button. */
   Down?: (sender: SkiaButton, args: SkiaGesturesParameters) => void;
+  /** Called when the press is released. */
   Up?: (sender: SkiaButton, args: SkiaGesturesParameters) => void;
 
   private readonly frame = new SkiaShape();
@@ -84,6 +96,7 @@ export class SkiaButton extends SkiaLayout {
   /** The button's own BackgroundColor/CornerRadius/Stroke are the frame's; the button itself paints nothing. */
   protected override PaintBackground(): void {}
 
+  /** The look in use, with Unset resolved for this platform. */
   get UsingControlStyle(): ResolvedControlStyle { return ResolveControlStyle(this.ControlStyle); }
 
   /**

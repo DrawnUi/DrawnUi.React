@@ -20,12 +20,15 @@ export abstract class SkiaToggle extends SkiaLayout {
     this.controlStyle = v;
     this.RebuildDefaultContent();
   }
-  /** Fires on every IsToggled change; C# fires only on user/external changes, not on DefaultValue application. */
+  /** Called every time IsToggled changes, by the user or from code. */
   Toggled?: (sender: SkiaToggle, value: boolean) => void;
   DefaultValue = false;
   IsAnimated = true;
   private respondsToGestures = true;
-  /** False: a tap or the keyboard does not toggle it (code still can), a tap on it stops there, and it is reported disabled (drawnui-cross 6w). */
+  /**
+   * Set to false to stop taps and the keyboard from toggling it. Code still can, and a tap does not reach controls
+   * behind it. Screen readers hear it as disabled.
+   */
   get RespondsToGestures(): boolean { return this.respondsToGestures; }
   set RespondsToGestures(v: boolean) { if (this.respondsToGestures !== v) { this.respondsToGestures = v; this.NotifyAccessibility(); } }
   protected override AcceptsInput(): boolean { return this.respondsToGestures; }

@@ -18,15 +18,17 @@ export class SkiaShape extends SkiaLayout {
   set CornerRadius(v: CornerRadius | number) { this.cornerRadius = typeof v === "number" ? new CornerRadius(v) : v; this.Update(); }
   /** Points; a negative value means device pixels. 0 = no stroke. */
   StrokeWidth = 0;
+  /** Color of the outline. Default: Gray. */
   StrokeColor: Color = Colors.Gray;
+  /** Ends of open lines and dashes: Round (default), Butt or Square. */
   StrokeCap: StrokeCap = "Round";
-  /** Gradient painted along the stroke instead of StrokeColor (C# StrokeGradient). */
+  /** Gradient along the outline, used instead of StrokeColor. */
   StrokeGradient?: SkiaGradient;
-  /** Dashes in points: on, off, on, off... (C# StrokePath, each rounded to pixels). Empty = a solid line. */
+  /** Dash pattern in points: on, off, on, off. Empty = a solid line. */
   StrokePath?: number[];
-  /** Blend mode of the stroke, an SKBlendMode name (C# StrokeBlendMode). */
+  /** How the outline blends with what is behind it, for example "Multiply" or "Screen". */
   StrokeBlendMode = "SrcOver";
-  /** Raised (Bevel) or pressed-in (Emboss) edges, drawn with Bevel after the background (C# BevelType). */
+  /** Raised (Bevel) or pressed-in (Emboss) edges. Bevel sets their size and colors. */
   BevelType: BevelType = "None";
   private bevel?: SkiaBevel;
   /** Edge depth / colors / opacity; plain `{ Depth, LightColor, ShadowColor, Opacity }` literals accepted. */

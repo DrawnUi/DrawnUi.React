@@ -16,24 +16,37 @@ export class SkiaSlider extends SkiaControl {
   /** Takes mouse hover unless ReceivesHover is set false (C# ReceivesHoverByDefault). */
   protected override ReceivesHoverByDefault(): boolean { return true; }
   static override DefaultAccessibilityRole?: string = "slider";
+  /** Platform look of the slider: thumb, track and colors. Values you set yourself always win. */
   ControlStyle: PrebuiltControlStyle = "Unset";
+  /** Lowest value. Default: 0. */
   Min = 0;
+  /** Highest value. Default: 100. */
   Max = 100;
+  /** Values snap to multiples of this step from Min. 0 = no snapping. Default: 1. */
   Step = 1;
+  /** Shows two thumbs, Start and End, to pick a range. Default: false, one thumb sets End. */
   EnableRange = false;
   /** Minimum distance between the two thumbs, in value units. */
   RangeMin = 0;
+  /** A tap on the track moves a thumb there; in a range the left half moves Start, the right half End. Default: true. */
   ClickOnTrailEnabled = true;
   private respondsToGestures = true;
-  /** False: neither a drag nor the arrow keys move it (code still can), and it is reported disabled (drawnui-cross 6w). */
+  /**
+   * Set to false to stop dragging and the arrow keys. Code can still change the value. Screen readers hear it as
+   * disabled.
+   */
   get RespondsToGestures(): boolean { return this.respondsToGestures; }
   set RespondsToGestures(v: boolean) { if (this.respondsToGestures !== v) { this.respondsToGestures = v; this.NotifyAccessibility(); } }
   protected override AcceptsInput(): boolean { return this.respondsToGestures; }
+  /** True while a finger or the mouse holds the slider. */
   IsPressed = false;
+  /** True while the user drags a thumb. */
   IsUserPanning = false;
-  /** Extra points around a thumb that still count as grabbing it (C# moreHotspotSize). */
+  /** Extra points around a thumb that still grab it. Default: 10. */
   MoreHotspotSize = 10;
+  /** Called with the new value when Start changes. */
   StartChanged?: (sender: SkiaSlider, value: number) => void;
+  /** Called with the new value when End changes. */
   EndChanged?: (sender: SkiaSlider, value: number) => void;
 
   private start = 0;
@@ -55,20 +68,29 @@ export class SkiaSlider extends SkiaControl {
     this.UseCache = "ImageDoubleBuffered";
   }
 
+  /** The look in use, with Unset resolved for this platform. */
   get UsingControlStyle(): ResolvedControlStyle { return ResolveControlStyle(this.ControlStyle); }
 
+  /** Value of the first thumb in a range. */
   get Start(): number { return this.start; }
   set Start(v: number) { v = this.Clamp(v); if (this.start !== v) { this.start = v; this.StartChanged?.(this, v); this.SyncThumbsFromValues(); } }
+  /** Value of the slider, or of the second thumb in a range. */
   get End(): number { return this.end; }
   set End(v: number) { v = this.Clamp(v); if (this.end !== v) { this.end = v; this.EndChanged?.(this, v); this.SyncThumbsFromValues(); this.NotifyAccessibility(); } }
 
-  /** Thumb box size in points (C# SliderHeight); unset = per style (35 default, 28 Cupertino, 20 Material/Windows, +8 in range mode). */
+  /**
+   * Size of the thumb in points. Unset = 35, or the size of the chosen ControlStyle: 28 Cupertino, 20 Material and
+   * Windows, plus 8 for a range.
+   */
   get SliderHeight(): number { return this.sliderHeight ?? this.Look().thumb + (this.EnableRange && this.UsingControlStyle !== "Unset" ? 8 : 0); }
   set SliderHeight(v: number) { this.sliderHeight = v; this.Update(); }
+  /** Color of the thumbs. Unset = the color of the ControlStyle. */
   get ThumbColor(): Color { return this.thumbColor ?? this.Look().thumbColor; }
   set ThumbColor(v: Color) { this.thumbColor = v; this.UpdateDraw(); }
+  /** Color of the track. Unset = the color of the ControlStyle. */
   get TrackColor(): Color { return this.trackColor ?? this.Look().track; }
   set TrackColor(v: Color) { this.trackColor = v; this.UpdateDraw(); }
+  /** Color of the selected part of the track. Unset = the color of the ControlStyle. */
   get TrackSelectedColor(): Color { return this.trackSelectedColor ?? this.Look().selected; }
   set TrackSelectedColor(v: Color) { this.trackSelectedColor = v; this.UpdateDraw(); }
 

@@ -75,7 +75,7 @@ export class SkiaProgress extends SkiaControl {
     paint.delete();
   }
 
-  /** Value between Min and Max, read as "65%"; the name is the app's AccessibilityLabel only (drawnui-cross 6c). */
+  /** Current value for screen readers, read as a percentage. Name the bar with AccessibilityLabel. */
   override get AccessibilityValue(): import("../core/Accessibility").AccessibilityValue {
     return { Now: this.value, Min: this.min, Max: this.max, Step: 0, Text: `${Math.round(this.Ratio * 100)}%` };
   }

@@ -14,7 +14,7 @@ export class SkiaImageTiles extends SkiaImage {
   TileHeight = 0;
   TileOffsetX = 0;
   TileOffsetY = 0;
-  /** Cache of the tile image (C# default Image). */
+  /** Cache of the picture that is repeated. Default: Image. */
   TileCacheType: SkiaCacheType = "Image";
 
   /** Cached image used as the tile (C# Tile). */

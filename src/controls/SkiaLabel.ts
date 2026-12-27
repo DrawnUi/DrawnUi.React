@@ -88,14 +88,18 @@ export class SkiaLabel extends SkiaControl {
   /** A property that changes only the look (a color): no layout change, see UpdateDraw. */
   private SetLook<K extends keyof this>(key: K, v: this[K]): void { if (this[key] !== v) { this[key] = v; this.UpdateDraw(); } }
 
+  /** Text to show. */
   get Text(): string { return this.text; }
   set Text(v: string) { if (v !== this.text && this.selLength > 0) this.ClearSelection(); this.Set("text" as keyof this, v as this[keyof this]); }
 
+  /** Size of the text in points. Default: 12. */
   get FontSize(): number { return this.fontSize; }
   set FontSize(v: number) { this.Set("fontSize" as keyof this, v as this[keyof this]); }
+  /** Color of the text. */
   get TextColor(): Color { return this.textColor; }
   set TextColor(v: Color) { this.SetLook("textColor" as keyof this, v as this[keyof this]); }
 
+  /** Name of a registered font. Empty = the default font. */
   get FontFamily(): string { return this.fontFamily; }
   set FontFamily(v: string) { this.Set("fontFamily" as keyof this, v as this[keyof this]); }
   /**
@@ -105,42 +109,48 @@ export class SkiaLabel extends SkiaControl {
   get FontFamilyFallback(): string { return this.fontFamilyFallback; }
   set FontFamilyFallback(v: string) { this.Set("fontFamilyFallback" as keyof this, v as this[keyof this]); }
 
+  /** Weight of the font, 100 to 900. 0 = the font's own weight. */
   get FontWeight(): number { return this.fontWeight; }
   set FontWeight(v: number) { this.Set("fontWeight" as keyof this, v as this[keyof this]); }
+  /** Bold, Italic or both. Default: None. */
   get FontAttributes(): FontAttributes { return this.fontAttributes; }
   set FontAttributes(v: FontAttributes) { this.Set("fontAttributes" as keyof this, v as this[keyof this]); }
 
+  /** Most lines to show. -1 = no limit. */
   get MaxLines(): number { return this.maxLines; }
   set MaxLines(v: number) { this.Set("maxLines" as keyof this, v as this[keyof this]); }
+  /** What happens to text that does not fit: TailTruncation (default) ends it with an ellipsis. */
   get LineBreakMode(): LineBreakMode { return this.lineBreakMode; }
   set LineBreakMode(v: LineBreakMode) { this.Set("lineBreakMode" as keyof this, v as this[keyof this]); }
+  /** Horizontal place of each line: Start (default), Center, End or one of the Fill modes that stretch it to the width. */
   get HorizontalTextAlignment(): DrawTextAlignment { return this.horizontalTextAlignment; }
   set HorizontalTextAlignment(v: DrawTextAlignment) { this.Set("horizontalTextAlignment" as keyof this, v as this[keyof this]); }
+  /** Vertical place of the text inside the label. Default: Start. */
   get VerticalTextAlignment(): TextAlignment { return this.verticalTextAlignment; }
   set VerticalTextAlignment(v: TextAlignment) { this.Set("verticalTextAlignment" as keyof this, v as this[keyof this]); }
 
+  /** Space between lines, as a multiple of the font's line height. Default: 1. */
   get LineSpacing(): number { return this.lineSpacing; }
   set LineSpacing(v: number) { this.Set("lineSpacing" as keyof this, v as this[keyof this]); }
   /** Multiplier applied to the natural line height (ascent + descent). */
   get LineHeight(): number { return this.lineHeight; }
   set LineHeight(v: number) { this.Set("lineHeight" as keyof this, v as this[keyof this]); }
   /**
-   * Space above every paragraph after the first, in lines of the label's font (C# ParagraphSpacing, default 0.25). A
-   * paragraph starts after "\n"; U+2028 breaks the line inside a paragraph.
+   * Space above each paragraph after the first, in lines of the label's font. Default: 0.25. "\n" starts a new
+   * paragraph, U+2028 only a new line.
    */
   get ParagraphSpacing(): number { return this.paragraphSpacing; }
   set ParagraphSpacing(v: number) { this.Set("paragraphSpacing" as keyof this, v as this[keyof this]); }
   /** LineHeightUniform: true = every line as tall as the tallest one; false (default in every engine) = each line its own height. */
   get LineHeightUniform(): boolean { return this.lineHeightUniform; }
   set LineHeightUniform(v: boolean) { this.Set("lineHeightUniform" as keyof this, v as this[keyof this]); }
-  /**
-   * C# CharacterSpacing: 1 = the font's own spacing; every glyph is followed by (CharacterSpacing - 1) points more
-   * (less below 1), the line measures and wraps at the width it draws (C# 7cf1007c, DrawnUi.Rust label).
-   */
+  /** Space between letters. 1 = as the font defines it. Above 1 adds points after each letter, below 1 removes them. */
   get CharacterSpacing(): number { return this.characterSpacing; }
   set CharacterSpacing(v: number) { this.Set("characterSpacing" as keyof this, v as this[keyof this]); }
+  /** Shows the text in upper, lower or title case without changing Text. Default: None. */
   get TextTransform(): TextTransform { return this.textTransform; }
   set TextTransform(v: TextTransform) { this.Set("textTransform" as keyof this, v as this[keyof this]); }
+  /** Space in points between the label's edges and its text. */
   get Padding(): Thickness { return this.padding; }
   set Padding(v: ThicknessValue) { this.Set("padding" as keyof this, Thickness.From(v) as this[keyof this]); }
 
@@ -744,10 +754,15 @@ export class SkiaLabel extends SkiaControl {
     return size;
   }
 
-  /** C# GradientByLines: FillGradient spans each line's bounds (default) instead of the whole text block. */
+  /** True (default): the gradient starts again on every line. False: it runs once over the whole text. */
   GradientByLines = true;
-  /** C# KeepSpacesOnLineBreaks / NeedsGlyphPositions: accepted; glyph boxes are always available through GetGlyphBoxes. */
+  /**
+   * @internal Set by SkiaEditor. A label does not need it: GetGlyphBoxes always returns the position of every letter.
+   */
   KeepSpacesOnLineBreaks = false;
+  /**
+   * @internal Set by SkiaEditor. A label does not need it: GetGlyphBoxes always returns the position of every letter.
+   */
   NeedsGlyphPositions = false;
   /** Bumped on every measure: consumers cache GetGlyphBoxes() against it. */
   LayoutVersion = 0;
@@ -822,14 +837,19 @@ export class SkiaLabel extends SkiaControl {
     });
     return out;
   }
-  /** Outline around the glyphs, drawn under the fill (C# StrokeColor / StrokeWidth in points; Transparent = none). */
+  /** Outline around the letters, drawn behind the fill, StrokeWidth points wide. Transparent = none. */
   StrokeColor: Color = Colors.Transparent;
+  /** Width of the outline around the letters in points. Default: 1. */
   StrokeWidth = 1;
+  /** Gradient for the outline, used instead of StrokeColor. */
   StrokeGradient?: SkiaGradient;
-  /** Drop shadow: a stroked copy of the text offset by DropShadowOffsetX/Y points (C# DropShadow*). */
+  /** Color of the text shadow. DropShadowOffsetX and DropShadowOffsetY move it, in points. */
   DropShadowColor: Color = Colors.Transparent;
+  /** Blur of the text shadow in points. 0 = no shadow. Default: 2. */
   DropShadowSize = 2;
+  /** Horizontal offset of the text shadow in points. Default: 2. */
   DropShadowOffsetX = 2;
+  /** Vertical offset of the text shadow in points. Default: 2. */
   DropShadowOffsetY = 2;
 
   private HasStroke(): boolean { return this.StrokeWidth > 0 && this.StrokeColor !== Colors.Transparent; }
@@ -998,7 +1018,7 @@ export class SkiaLabel extends SkiaControl {
 
   override get AccessibilityTextSelectable(): boolean { return super.AccessibilityTextSelectable; }
   /**
-   * The text can be selected and copied, drawn by the label (C# SkiaLabel.AccessibilityTextSelectable). Mouse: drag, double
+   * The text can be selected and copied, drawn by the label. Mouse: drag, double
    * click for a word. Touch: long press picks a word, keep the finger down and drag to extend, a Copy button appears.
    * Ctrl+C (Cmd+C) copies and Ctrl+A selects all while the label holds the selection; a click elsewhere drops it. The label
    * takes the mouse press for this, so it no longer reaches controls under it. Free when off. Copies through

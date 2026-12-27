@@ -19,7 +19,7 @@ export class SkiaLottie extends AnimatedFramesRenderer {
   StopAtCurrentFrame = false;
   /** Changing IsOn while stopped seeks to the matching default frame. */
   ApplyIsOnWhenNotPlaying = true;
-  /** Hook to modify the JSON before it is parsed (C# ProcessJson). */
+  /** Lets you change the animation's JSON before it is loaded, for example its colors. */
   ProcessJson?: (json: string) => string;
   Success?: (sender: SkiaLottie, source: string) => void;
   Error?: (sender: SkiaLottie, error: Error) => void;

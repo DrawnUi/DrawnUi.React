@@ -18,23 +18,27 @@ interface ChildPosition { Offset: SKPoint; OnScreen: boolean; NextToScreen: bool
 export class SkiaCarousel extends SnappingLayout {
   /** Takes mouse hover unless ReceivesHover is set false (C# ReceivesHoverByDefault). */
   protected override ReceivesHoverByDefault(): boolean { return true; }
+  /** Slides move up and down instead of sideways. Default: false. */
   IsVertical = false;
   /** Side padding in points so the previous/next slides peek in. */
   SidesOffset = 0;
-  /** Accepted for parity; C# marks it TODO. */
+  /** Reserved. It does not change the order of the slides. */
   IsRightToLeft = false;
   /** Wrap from the last slide to the first and back. */
   IsLooped = false;
-  /** Draw the hidden neighbour slides too (preloads images etc.), C# default true. */
+  /** Draws the slides next to the visible one in advance, so their pictures are ready. Default: true. */
   PreloadNeighboors = true;
   /** An auto-sized carousel takes the size of the selected slide instead of the largest one. */
   DynamicSize = false;
-  /** Multiplies the snap velocity / spring stiffness (C# SwipeSpeed). */
+  /** Speed of the movement after a swipe. 1 = normal, 2 = faster. */
   SwipeSpeed = 1;
-  /** Milliseconds a whole slide takes when snapping without Bounces; 0 = derived from the velocity (C# LinearSpeedMs). */
+  /** Time in milliseconds a slide change takes when Bounces is off. 0 = depends on how fast the user swiped. */
   LinearSpeedMs = 0;
+  /** Called with the index of the newly selected slide. */
   SelectedIndexChanged?: (sender: SkiaCarousel, index: number) => void;
+  /** Called with the index of a slide that comes into view. */
   ItemAppearing?: (sender: SkiaCarousel, index: number) => void;
+  /** Called with the index of a slide that leaves the view. */
   ItemDisappearing?: (sender: SkiaCarousel, index: number) => void;
 
   private selectedIndex = 0;
@@ -75,10 +79,15 @@ export class SkiaCarousel extends SnappingLayout {
   }
   /** Previously selected index (C# LastIndex). */
   get LastIndex(): number { return this.lastIndex; }
+  /** Index of the last slide. */
   get MaxIndex(): number { return this.ChildrenTotal - 1; }
+  /** Number of slides, templated or not. */
   get ChildrenTotal(): number { return this.IsTemplated ? (this.ItemsSource?.length ?? 0) : this.Children.length; }
+  /** Number of slides, same as ChildrenTotal. */
   get ChildrenCount(): number { return this.ChildrenTotal; }
+  /** True when the first slide is selected. */
   get IsAtStart(): boolean { return this.selectedIndex === 0; }
+  /** True when the last slide is selected. */
   get IsAtEnd(): boolean { return this.selectedIndex === this.MaxIndex; }
   /** 0..1 progress of the content along all slides (C# ScrollProgress). */
   get ScrollProgress(): number {

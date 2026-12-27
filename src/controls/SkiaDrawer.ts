@@ -12,6 +12,7 @@ import { SnappingLayout } from "./SnappingLayout";
 export class SkiaDrawer extends SnappingLayout {
   /** Takes mouse hover unless ReceivesHover is set false (C# ReceivesHoverByDefault). */
   protected override ReceivesHoverByDefault(): boolean { return true; }
+  /** Edge the drawer comes from. Default: FromBottom. */
   Direction: DrawerDirection = "FromBottom";
   /** Points that stay visible when closed. */
   HeaderSize = 0;
@@ -19,7 +20,9 @@ export class SkiaDrawer extends SnappingLayout {
   AmplitudeSize = -1;
   /** Close when a touch lands outside the drawer while open. */
   AutoClose = false;
+  /** Called when IsOpen changes. */
   IsOpenChanged?: (sender: SkiaDrawer, isOpen: boolean) => void;
+  /** Called when the drawer has finished opening or closing. */
   StateTransitionComplete?: (sender: SkiaDrawer, isOpen: boolean) => void;
 
   private isOpen = false;
@@ -31,6 +34,7 @@ export class SkiaDrawer extends SnappingLayout {
 
   constructor() { super(); this.HorizontalOptions = "Fill"; }
 
+  /** True when the drawer is open. Set it to open or close the drawer. */
   get IsOpen(): boolean { return this.isOpen; }
   set IsOpen(v: boolean) {
     if (this.isOpen === v) return;
@@ -60,6 +64,7 @@ export class SkiaDrawer extends SnappingLayout {
   Open(): void { this.IsOpen = true; }
   Close(): void { this.IsOpen = false; }
 
+  /** True when the drawer comes from the left or the right. */
   get Horizontal(): boolean { return this.Direction === "FromLeft" || this.Direction === "FromRight"; }
 
   /** C# GetOffsetToHide: translation that hides everything but the header. */

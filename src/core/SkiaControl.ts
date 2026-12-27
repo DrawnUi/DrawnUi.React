@@ -190,13 +190,14 @@ export class SkiaControl {
   /** Floors the measured size (points). -1 = none. */
   MinimumWidthRequest = -1;
   MinimumHeightRequest = -1;
-  /** Grid placement (C# attached properties SkiaLayout.Column/Row/ColumnSpan/RowSpan). */
+  // Port of the C# attached properties SkiaLayout.Column / Row / ColumnSpan / RowSpan.
+  /** Place of the control in its parent SkiaGrid: Column and Row count from 0, ColumnSpan and RowSpan count tracks. */
   Column = 0;
   Row = 0;
   ColumnSpan = 1;
   RowSpan = 1;
   private margin: Thickness = Thickness.Zero;
-  /** Space around the control (points); a number is the same on every side, as C# XAML (`Thickness.From`). */
+  /** Space around the control in points. A single number applies to every side. */
   get Margin(): Thickness { return this.margin; }
   set Margin(v: ThicknessValue) { this.margin = Thickness.From(v); }
   /**
@@ -207,7 +208,10 @@ export class SkiaControl {
   BackgroundColor?: Color;
   /** Gradient painted as the background (over BackgroundColor). */
   FillGradient?: SkiaGradient;
-  /** Blend mode of the background fill, an SKBlendMode name (C# FillBlendMode); here a FillGradient's own BlendMode wins, on a SkiaShape this one does. */
+  /**
+   * How the background blends with what is behind it, for example "Multiply" or "Screen". A FillGradient uses its own
+   * BlendMode, except on a SkiaShape, where this one applies.
+   */
   FillBlendMode: BlendMode = "SrcOver";
   IsVisible = true;
   Tag?: string;
@@ -222,13 +226,16 @@ export class SkiaControl {
   /** Degrees. */
   SkewX = 0;
   SkewY = 0;
-  /** Degrees, a 3D turn around the horizontal axis through the pivot, seen with perspective (C# RotationX). */
+  /** Tilt around the horizontal axis in degrees, seen with perspective. */
   RotationX = 0;
-  /** Degrees, a 3D turn around the vertical axis through the pivot (C# RotationY). */
+  /** Turn around the vertical axis in degrees, seen with perspective. */
   RotationY = 0;
-  /** Degrees, a 3D turn around the axis facing the viewer, after RotationX and RotationY (C# RotationZ). */
+  /** Rotation in the screen plane in degrees, applied after RotationX and RotationY. */
   RotationZ = 0;
-  /** Depth: toward the viewer (+, bigger) or away (−, smaller), turned or flat; draws at 576 / (576 − TranslationZ) (C# TranslationZ). */
+  /**
+   * Moves the control toward the viewer (positive, bigger) or away (negative, smaller). The scale is 576 / (576 -
+   * TranslationZ).
+   */
   TranslationZ = 0;
   /** Pivot for Rotation/Scale/Skew as a fraction of the box (MAUI default 0.5). */
   AnchorX = 0.5;
@@ -237,16 +244,20 @@ export class SkiaControl {
   Opacity = 1;
   /** Clip everything this control draws (content, children, effects per ClipEffects) to its DrawingRect. */
   IsClippedToBounds = false;
-  /** Paint-time offset in points (C# Left/Top: moves the cached output without a matrix; here a plain translate). */
+  /** Offset in points applied when the control is drawn, with Top. It does not change the layout. */
   Left = 0;
   Top = 0;
   private zIndex = 0;
-  /** Drawing order among siblings: higher draws later (on top) and receives gestures first (C# ZIndex). */
+  /** Order among siblings. A higher value is drawn on top and receives gestures first. */
   get ZIndex(): number { return this.zIndex; }
   set ZIndex(v: number) { if (this.zIndex !== v) { this.zIndex = v; this.Parent?.InvalidateViewsOrder(); this.RepaintComposition(); } }
   /** A layout re-sorts its children by ZIndex on the next draw (C# _orderedChildren reset). */
   InvalidateViewsOrder(): void {}
-  /** Fraction of the available box a Fill control takes (C# DefineAvailableSize); alignment stays inside the full box. */
+  // C# DefineAvailableSize.
+  /**
+   * Part of the available space a Fill control takes, from 0 to 1 (VerticalFillRatio for the height). Alignment still
+   * uses the full space.
+   */
   HorizontalFillRatio = 1;
   VerticalFillRatio = 1;
 
@@ -294,7 +305,7 @@ export class SkiaControl {
       default: return "Image"; // Image, GPU -> single offscreen image
     }
   }
-  /** C# IsCacheComposite: the offscreen surface is kept and only the changed children are re-recorded. */
+  /** @internal True when the control uses the ImageComposite cache: only changed children are drawn again. */
   get IsCacheComposite(): boolean { return this.UsingCacheType === "ImageComposite"; }
   /** Children reported dirty since the last composite record (C# DirtyChildrenInternal, filled by RepaintComposition). */
   readonly DirtyChildrenInternal = new Set<SkiaControl>();
@@ -404,7 +415,7 @@ export class SkiaControl {
    * is checked again when that stops. Touch never hovers.
    */
   get IsHovered(): boolean { return this.isHovered; }
-  /** IsHovered changed: true when the mouse came over this control, false when it left (C# HoverChanged / OnHovered). */
+  /** Called with true when the mouse enters the control and with false when it leaves. */
   HoverChanged?: (sender: SkiaControl, hovered: boolean) => void;
   /** Set by the canvas's HoverManager. */
   ApplyHover(on: boolean): void {
@@ -442,17 +453,15 @@ export class SkiaControl {
   AnimationTappedSpeed = 0;
   /** Overlay effects drawn above this control's content every frame (ripple etc). */
   readonly PostAnimators: IOverlayEffect[] = [];
-  /**
-   * C# PendingUnattachedAnimators: animators started while no Canvas was above this control yet (e.g. a game loop
-   * started in a constructor). They start on the control's first arrange, where C# starts them in SuperViewChanged.
-   */
+  // C# starts them in SuperViewChanged.
+  /** @internal Animators started before the control was on a canvas. They begin when it is first arranged. */
   PendingUnattachedAnimators?: AnimatorBase[];
 
   // ---- visual effects (C# VisualEffects: attached SkiaEffect objects) ----
   private visualEffects: SkiaEffect[] = [];
   /** Post-renderer effects among VisualEffects (C# EffectPostRenderers). */
   EffectPostRenderers: (SkiaEffect & IPostRendererEffect)[] = [];
-  /** Skip every attached effect (C# DisableEffects). */
+  /** Turns off every effect attached to the control. */
   DisableEffects = false;
   /** Effects attached to this control; assign a new array to change them (they are attached/detached here). */
   get VisualEffects(): readonly SkiaEffect[] { return this.visualEffects; }
@@ -526,8 +535,8 @@ export class SkiaControl {
   }
 
   /**
-   * C# IsChildrenItem: added by the app (JSX children or the `Children` list), not a part the control made itself. A new
-   * `Children` list drops only these, so a control's own parts keep their place.
+   * @internal True for children added by the app, false for parts the control created itself. A new Children list
+   * replaces only the app's children.
    */
   IsChildrenItem = false;
 
@@ -718,7 +727,7 @@ export class SkiaControl {
   KeyboardWrap = false;
   private accessibilityModal = false;
   /**
-   * A modal overlay, such as a dialog drawn over the screen (C# AccessibilityModal, drawnui-cross 6av): while it shows,
+   * A modal overlay, such as a dialog drawn over the screen: while it shows,
    * screen readers and Tab reach only its controls (and open popup windows); the content around it leaves accessibility
    * until it goes. With several, the one drawn on top wins. The keyboard moves into it when it appears while the
    * keyboard is in use, and back when it goes. Taps are not affected: blocking them is the backdrop's job. Without a role
@@ -743,7 +752,7 @@ export class SkiaControl {
   get AccessibilityHint(): string | undefined { return this.accessibilityHint; }
   set AccessibilityHint(v: string | undefined) { if (this.accessibilityHint !== v) { this.accessibilityHint = v; this.AccessibilityChanged(); } }
 
-  /** Text of the tooltip shown when the mouse rests on the control (drawnui-cross 6ar); undefined = none. */
+  /** Text shown when the mouse rests on the control. Undefined = no tooltip. */
   Tooltip?: string;
   /** The control may have tooltip text: the cheap check made on every mouse move. */
   get MayHaveTooltip(): boolean {
@@ -777,7 +786,10 @@ export class SkiaControl {
    */
   WantsPointerCursor(_x: number, _y: number): boolean { return this.AccessibilityCanInteract; }
 
-  /** A range control's value for screen readers (slider, progress); undefined for everything else (drawnui-cross 6c). */
+  /**
+   * Current value for screen readers, given by controls with a range such as a slider or a progress bar. Undefined for
+   * other controls.
+   */
   get AccessibilityValue(): import("./Accessibility").AccessibilityValue | undefined { return undefined; }
 
   /** aria-pressed for toggles; undefined = not a toggle. */
