@@ -154,7 +154,7 @@ export class SkiaLayout extends SkiaControl {
   private measuredWidthPx = 0;
 
   // ---- MeasureVisible (DrawnUi experimental strategy): measured prefix + average estimate for the rest ----
-  /** Items measured per idle slice before the estimate is refreshed (DrawnUi BackgroundMeasurementBatchSize). */
+  /** How many items are measured in each idle moment before the estimate is refreshed. */
   BackgroundMeasurementBatchSize = 10;
   /** Pixel heights of measured items (0 = not measured yet), any order: visible cells are measured on demand. */
   private mvHeights = new Float64Array(0);
@@ -296,7 +296,7 @@ export class SkiaLayout extends SkiaControl {
     return true;
   }
 
-  /** Factory creating one cell (DrawnUi DataTemplate). Cells receive the item as BindingContext. */
+  /** Creates one cell. Each cell gets its item as BindingContext. */
   get ItemTemplate(): (() => SkiaControl) | undefined { return this.itemTemplate; }
   set ItemTemplate(value: (() => SkiaControl) | undefined) {
     if (this.itemTemplate === value) return;

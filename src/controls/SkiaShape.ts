@@ -42,7 +42,7 @@ export class SkiaShape extends SkiaLayout {
   PathData?: string;
 
   private shadows: SkiaShadow[] = [];
-  /** Drop shadows painted with the background (DrawnUi SkiaShape.Shadows); plain `{X, Y, Blur, Opacity, Color}` literals accepted. */
+  /** Drop shadows painted with the background. Accepts plain objects: `{X, Y, Blur, Opacity, Color}`. */
   get Shadows(): (SkiaShadow | Partial<SkiaShadow>)[] { return this.shadows; }
   set Shadows(v: (SkiaShadow | Partial<SkiaShadow>)[] | undefined) { this.shadows = (v ?? []).map(SkiaShadow.From); this.Update(); }
 

@@ -184,7 +184,7 @@ export class SkiaControl {
   /** -1 = auto. */
   WidthRequest = -1;
   HeightRequest = -1;
-  /** Caps the available size (points); a Fill control fills only up to it and stays start-aligned, like DrawnUi. -1 = none. */
+  /** The widest the control may be, in points. A Fill control fills up to it and stays at the start. -1 = no limit. */
   MaximumWidthRequest = -1;
   MaximumHeightRequest = -1;
   /** Floors the measured size (points). -1 = none. */
@@ -270,10 +270,13 @@ export class SkiaControl {
   private get Has3d(): boolean { return this.RotationX !== 0 || this.RotationY !== 0 || this.RotationZ !== 0 || this.TranslationZ !== 0; }
   /** Matrix applied at the last render (canvas space), undefined when none; gestures map through its inverse. */
   RenderTransformMatrix?: number[];
-  /** Generic numeric parameters (DrawnUi Value1/Value2): SkiaShape Arc uses start angle / sweep angle in degrees. */
+  /**
+   * A number whose meaning depends on the control. SkiaShape Arc reads it as an angle in degrees: Value1 is the start,
+   * Value2 the sweep.
+   */
   Value1 = 0;
   Value2 = 0;
-  /** Extra points beyond the viewport a virtualized layout keeps realized (DrawnUi VirtualisationInflated). */
+  /** Extra points around the viewport where a virtualized layout keeps its cells ready. */
   VirtualisationInflated = 0;
 
   // ---- data binding (MAUI BindableObject subset) ----

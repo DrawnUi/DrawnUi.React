@@ -394,7 +394,7 @@ export class SkiaShell extends SkiaLayer {
   }
 
   private useBrowserHistory = true;
-  /** Mirror pages in the URL hash (#/route/route) and honour the browser back button (React extension, default true). */
+  /** Shows the current page in the URL (#/route/route) and lets the browser's back button go back. Default true. */
   get UseBrowserHistory(): boolean { return this.useBrowserHistory; }
   set UseBrowserHistory(v: boolean) {
     if (v === this.useBrowserHistory) return;

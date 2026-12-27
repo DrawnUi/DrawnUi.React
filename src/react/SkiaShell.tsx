@@ -74,7 +74,7 @@ export interface SkiaShellProps {
   Tabs?: ShellTab[];
   TabBarHeight?: number;
   TabBarColor?: string;
-  /** Mirror pages in the URL hash (#/route/route) and honour the browser back button (React extension, default true). */
+  /** Shows the current page in the URL (#/route/route) and lets the browser's back button go back. Default true. */
   UseBrowserHistory?: boolean;
   /** Slides and fades when the tab changes. Default: false. */
   AnimateTabs?: boolean;
