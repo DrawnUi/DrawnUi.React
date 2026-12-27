@@ -61,6 +61,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && node dev/build-samples.mjs",
     "sync:skills": "node dev/sync-skills.mjs",
+    "check:gamma": "node dev/check.mjs dev/check-gamma.ts",
     "check:prerender": "node dev/check.mjs dev/check-prerender.tsx",
     "browser:prerender": "node dev/check-prerender-browser.mjs",
     "browser:prerender-assets": "node dev/check-prerender-assets.mjs",

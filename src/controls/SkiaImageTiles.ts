@@ -65,10 +65,11 @@ export class SkiaImageTiles extends SkiaImage {
     const CK = Super.CK, canvas = ctx.Context.Canvas;
     const colorFilter = this.PaintColorFilter ? null : this.CreateColorFilter();
     const blur = !this.PaintImageFilter && this.Blur > 0 ? CK.ImageFilter.MakeBlur(this.Blur * scale, this.Blur * scale, CK.TileMode.Mirror, null) : null;
-    const usedColor = this.PaintColorFilter ?? colorFilter, usedImage = this.PaintImageFilter ?? blur;
+    const usedColor = this.PaintColorFilter ?? colorFilter, usedImage = this.PaintImageFilter ?? blur, blender = this.CreateBlender();
     let layer: import("canvaskit-wasm").Paint | undefined, restore = -1;
-    if (usedColor || usedImage) {
+    if (usedColor || usedImage || blender) {
       layer = new CK.Paint();
+      if (blender) layer.setBlender(blender);
       if (usedColor) layer.setColorFilter(usedColor);
       if (usedImage) layer.setImageFilter(usedImage);
       restore = canvas.saveLayer(layer, CK.LTRBRect(dest.Left, dest.Top, dest.Right, dest.Bottom));
@@ -85,7 +86,7 @@ export class SkiaImageTiles extends SkiaImage {
       }
     } finally {
       if (restore >= 0) canvas.restoreToCount(restore);
-      layer?.delete(); colorFilter?.delete(); blur?.delete();
+      layer?.delete(); colorFilter?.delete(); blur?.delete(); blender?.delete();
     }
   }
 

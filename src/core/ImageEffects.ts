@@ -1,4 +1,4 @@
-import type { ColorFilter } from "canvaskit-wasm";
+import type { Blender, ColorFilter, RuntimeEffect } from "canvaskit-wasm";
 import { Super } from "./Super";
 import type { Color } from "./Types";
 
@@ -7,6 +7,16 @@ export type SkiaImageEffect = "None" | "BlackAndWhite" | "Pastel" | "Tint" | "Da
 
 /** SKBlendMode names understood by CanvasKit (`CK.BlendMode[name]`). */
 export type BlendMode = "Clear" | "Src" | "Dst" | "SrcOver" | "DstOver" | "SrcIn" | "DstIn" | "SrcOut" | "DstOut" | "SrcATop" | "DstATop" | "Xor" | "Plus" | "Modulate" | "Screen" | "Overlay" | "Darken" | "Lighten" | "ColorDodge" | "ColorBurn" | "HardLight" | "SoftLight" | "Difference" | "Exclusion" | "Multiply" | "Hue" | "Saturation" | "Color" | "Luminosity";
+
+// the C# byte table: the color in bytes (unpremultiplied, as the table filter reads it), its curve value cut to a byte,
+// then drawn over what is below as a normal paint would
+const GAMMA_SKSL = `uniform float gamma;
+half4 main(half4 src, half4 dst) {
+  half3 c = src.a > 0 ? src.rgb / src.a : half3(0);
+  c = floor(pow(floor(c * 255 + 0.5) / 255, half3(gamma)) * 255) / 255;
+  return half4(c * src.a, src.a) + dst * (1 - src.a);
+}`;
+let gammaEffect: RuntimeEffect | undefined;
 
 /**
  * Port of DrawnUi SkiaImageEffects (color matrices). C# matrices use 0..255 translation values (SkiaSharp);
@@ -49,13 +59,27 @@ export const SkiaImageEffects = {
   },
   Brightness(amount: number): ColorFilter { return SkiaImageEffects.Matrix([1, 0, 0, 0, amount, 0, 1, 0, 0, amount, 0, 0, 1, 0, amount, 0, 0, 0, 1, 0]); },
   Lightness(amount: number): ColorFilter { const a = amount / 255; return SkiaImageEffects.Matrix([1, 0, 0, 0, a, 0, 1, 0, 0, a, 0, 0, 1, 0, a, 0, 0, 0, 1, 0]); },
-  /** C# uses a lookup table (SKColorFilter.CreateTable); CanvasKit has no table filter, so gamma is approximated by a linear contrast/brightness fit. */
+  /**
+   * Gamma as a color filter: a straight-line fit of the curve, for code that needs a ColorFilter. The controls draw
+   * gamma with GammaBlender, which gives the exact curve.
+   */
   Gamma(gamma: number): ColorFilter {
     if (gamma < 1) gamma += 1; else if (gamma > 1) gamma -= 1;
     const g = Math.max(0.01, gamma);
     // best linear fit of x^g on [0,1]: slope/offset from the endpoints and midpoint
     const mid = Math.pow(0.5, g), slope = 2 * (mid - 0) , offset = 0.5 - slope * 0.5 + (mid - 0.5) * 0;
     return SkiaImageEffects.Matrix([slope, 0, 0, 0, offset, 0, slope, 0, 0, offset, 0, 0, slope, 0, offset, 0, 0, 0, 1, 0]);
+  },
+  /**
+   * The exact gamma curve of DrawnUi.Net (SKColorFilter.CreateTable with byte(pow(i / 255, gamma) * 255)), drawn as a
+   * blender because CanvasKit has no table color filter: set it with paint.setBlender in place of a color filter. A
+   * value below 1 is raised by 1 and a value above 1 lowered by 1 (C#): 0.55 darkens (x^1.55), 1.5 brightens (x^0.5).
+   */
+  GammaBlender(gamma: number): Blender | null {
+    if (gamma < 1) gamma += 1; else if (gamma > 1) gamma -= 1;
+    if (gamma <= 0) return null;
+    gammaEffect ??= Super.CK.RuntimeEffect.MakeForBlender(GAMMA_SKSL) ?? undefined;
+    return gammaEffect?.makeBlender([gamma]) ?? null;
   },
   /** C# HSL: saturation + lightness matrices, then a tint with the color at (hue, 1, lightness) (MAUI Color.FromHsla). */
   HSL(hue: number, saturation: number, lightness: number, mode: BlendMode): ColorFilter {
