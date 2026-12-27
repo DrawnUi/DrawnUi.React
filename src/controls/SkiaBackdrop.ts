@@ -78,8 +78,8 @@ export class SkiaBackdrop extends SkiaLayout {
     const paint = new CK.Paint();
     const blur = this.Blur > 0 ? CK.ImageFilter.MakeBlur(this.Blur * ctx.Scale, this.Blur * ctx.Scale, CK.TileMode.Mirror, null) : null;
     if (blur) paint.setImageFilter(blur);
-    const gamma = this.Brightness !== 1 ? SkiaImageEffects.Gamma(this.Brightness) : null;
-    if (gamma) paint.setColorFilter(gamma);
+    const gamma = this.Brightness !== 1 ? SkiaImageEffects.GammaBlender(this.Brightness) : null;
+    if (gamma) paint.setBlender(gamma);
     const saved = canvas.save();
     canvas.clipRect(CK.LTRBRect(d.Left, d.Top, d.Right, d.Bottom), CK.ClipOp.Intersect, true);
     if (device) {

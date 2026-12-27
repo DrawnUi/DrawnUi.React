@@ -1,4 +1,4 @@
-import type { ColorFilter, Image, ImageFilter, Shader } from "canvaskit-wasm";
+import type { Blender, ColorFilter, Image, ImageFilter, Shader } from "canvaskit-wasm";
 import { CanvasLeaveWatchers, type DrawingContext, SkiaControl } from "../core/SkiaControl";
 import { type LoadPriority, SkiaImageManager } from "../core/SkiaImageManager";
 import { Super } from "../core/Super";
@@ -55,6 +55,11 @@ export class SkiaImage extends SkiaControl {
   PaintImageFilter?: ImageFilter;
 
   /** C# PaintColorFilter selection (null = no filter). */
+  /** The Gamma effect: the exact curve, set on the paint as a blender (C# table color filter). */
+  protected CreateBlender(): Blender | null {
+    return this.AddEffect === "Gamma" && !this.PaintColorFilter && this.Gamma >= 0 ? SkiaImageEffects.GammaBlender(this.Gamma) : null;
+  }
+
   protected CreateColorFilter(): ColorFilter | null {
     if (this.PaintColorFilter) return null; // custom filter applied as is
     switch (this.AddEffect) {
@@ -66,7 +71,7 @@ export class SkiaImage extends SkiaControl {
       case "Lighten": return this.Lighten !== 0 ? SkiaImageEffects.Lighten(this.Lighten) : null;
       case "Sepia": return SkiaImageEffects.Sepia();
       case "InvertColors": return SkiaImageEffects.InvertColors();
-      case "Gamma": return this.Gamma >= 0 ? SkiaImageEffects.Gamma(this.Gamma) : null;
+      case "Gamma": return null; // drawn with CreateBlender
       case "Contrast": return this.Contrast >= 1 ? SkiaImageEffects.Contrast(this.Contrast) : null;
       case "Saturation": return this.Saturation >= 0 ? SkiaImageEffects.Saturation(this.Saturation) : null;
       case "Brightness": return this.Brightness >= 1 ? SkiaImageEffects.Brightness(this.Brightness) : null;
@@ -276,6 +281,8 @@ export class SkiaImage extends SkiaControl {
     paint.setAntiAlias(true);
     const colorFilter = this.CreateColorFilter();
     if (colorFilter) paint.setColorFilter(colorFilter);
+    const blender = this.CreateBlender();
+    if (blender) paint.setBlender(blender);
     const blur = !this.PaintImageFilter && this.Blur > 0 ? CK.ImageFilter.MakeBlur(this.Blur * scale, this.Blur * scale, CK.TileMode.Mirror, null) : null;
     if (this.PaintImageFilter) paint.setImageFilter(this.PaintImageFilter); else if (blur) paint.setImageFilter(blur);
     if (this.PaintColorFilter) paint.setColorFilter(this.PaintColorFilter);
@@ -293,6 +300,7 @@ export class SkiaImage extends SkiaControl {
       );
     }
     colorFilter?.delete();
+    blender?.delete();
     blur?.delete();
     paint.delete();
     canvas.restoreToCount(saved);

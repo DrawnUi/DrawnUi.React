@@ -3,7 +3,7 @@
 // really covers (its rect through the canvas matrix: scale, move, rotation), drawn back 1:1, so with no blur every
 // pixel it covers equals what is behind it. In an uncached shape it follows what is behind it; a picture-cached shape
 // replays the copy it recorded (the documented freeze: the library never changes a parent's cache, the app sets
-// UseCache = None). Brightness 1.0001 makes React draw the copy (with no effect at all it draws nothing).
+// UseCache = None). Brightness 2 makes React draw the copy (with no effect at all it draws nothing); its curve is x^1, so the copy keeps its colors.
 import {
   Super, SKRect, SkiaAccessibilityManager, HoverManager, SkiaLayer, SkiaRow, SkiaShape, SkiaBackdrop,
   type Canvas, type AnimatorBase, type SkiaCacheType, type SkiaControl,
@@ -29,7 +29,7 @@ class FakeCanvas {
   UnregisterAnimator(uid: number): void { this.AnimatingControls.delete(uid); }
 }
 
-const glass = () => { const b = new SkiaBackdrop(); b.Blur = 0; b.Brightness = 1.0001; b.HorizontalOptions = "Fill"; b.VerticalOptions = "Fill"; return b; };
+const glass = () => { const b = new SkiaBackdrop(); b.Blur = 0; b.Brightness = 2; b.HorizontalOptions = "Fill"; b.VerticalOptions = "Fill"; return b; };
 const stripes = (width: number, repeat: number) => {
   const row = new SkiaRow(); row.Spacing = 0; row.VerticalOptions = "Fill";
   for (let k = 0; k < repeat; k++) for (const c of STRIPES) { const s = new SkiaShape(); s.BackgroundColor = c; s.WidthRequest = width; s.VerticalOptions = "Fill"; row.AddSubView(s); }
