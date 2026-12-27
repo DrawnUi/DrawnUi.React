@@ -32,6 +32,10 @@ export class SkiaRadioButton extends SkiaToggle {
 
   get Text(): string { return this.text; }
   set Text(v: string) { this.text = v; this.ApplyProperties(); }
+  /** Color of the caption, in every look. Default: black. */
+  get TextColor(): Color { return this.textColor; }
+  set TextColor(v: Color) { this.textColor = v; this.ApplyProperties(); }
+  private textColor: Color = Colors.Black;
   /** Buttons sharing a GroupName are exclusive; without one, siblings under the same parent are. */
   get GroupName(): string { return this.groupName; }
   set GroupName(v: string) { this.groupName = v; this.UpdateGroup(); }
@@ -82,6 +86,7 @@ export class SkiaRadioButton extends SkiaToggle {
     if (this.dot && s !== "Cupertino") this.dot.BackgroundColor = this.ColorThumbOn;
     this.ViewOn.IsVisible = this.IsToggled;
     this.ViewText.Text = this.text;
+    this.ViewText.TextColor = this.textColor;
     this.Update();
   }
 
