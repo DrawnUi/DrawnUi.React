@@ -49,6 +49,11 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.7.4
+
+- `TextColor` on SkiaRadioButton sets the caption color in every look; black by default.
+- SkiaBackdrop `Brightness` and SkiaImage `Gamma` now give the same result as DrawnUI for .NET: below 1 darkens, above 1 brightens. Apps that use them should look at their values.
+
 ## What's new in 1.7.3
 
 - Keyboard focus in a recycled list stays with its item: scroll it away and back, and the arrow keys go on from it.
