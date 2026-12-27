@@ -509,9 +509,9 @@ export class SkiaControl {
   // ---- gesture events (single handler each; C# events map to one callback prop) ----
   Tapped?: (sender: SkiaControl, e: ControlTappedEventArgs) => void;
   /**
-   * Context-menu request over this control (right click, long press on touch, Menu key). Return true to handle it:
-   * the browser's own canvas menu is suppressed. Routed deepest child first, then parents, then Canvas.ContextMenu.
-   * Not in DrawnUi.Net (a web concept).
+   * Someone asked for a menu on this control: a right click, a long press on touch, or the Menu key. Return true when
+   * you show your own menu, and the browser's menu stays closed. The deepest control is asked first, then its parents,
+   * then the canvas.
    */
   ContextMenu?: (sender: SkiaControl, e: ContextMenuEventArgs) => boolean | void;
   ChildTapped?: (sender: SkiaControl, e: ControlTappedEventArgs) => void;
