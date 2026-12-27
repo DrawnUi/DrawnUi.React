@@ -49,6 +49,18 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.7.3
+
+- Keyboard focus in a recycled list stays with its item: scroll it away and back, and the arrow keys go on from it.
+- Keys typed right after a click on a text field all reach the field.
+- Text fields keep one font from the empty field on; Shell tabs and text toasts use the font of the app's label style.
+- Range slider drags move only the thumb under the finger, and RangeMin keeps its distance in value units.
+- The focused field stays above the on-screen keyboard when the canvas changes size.
+- Screen readers read the state of a control also while it takes no input, and the state of tabs, options and checkable menu items.
+- Scrollbar AutoHide switched at any moment takes effect at once.
+- A new ItemTemplate builds fresh rows and frees the old ones, keeping the scroll position.
+- Plain-language descriptions for the public properties and events of the main controls.
+
 ## What's new in 1.7.2
 
 - Taps react to the left mouse button, a finger and a pen; a right click opens the context menu without pressing buttons.
