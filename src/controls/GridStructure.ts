@@ -66,15 +66,11 @@ export class SkiaGridStructure {
   private readonly children: GridChild[];
   private readonly cells: Cell[] = [];
   private readonly spans = new Map<string, GridSpan>();
-  private readonly explicitWidth: number;
-  private readonly explicitHeight: number;
 
   constructor(private readonly grid: SkiaLayout, private readonly widthConstraint: number, private readonly heightConstraint: number, private readonly scale: number,
     children: readonly GridChild[] = grid.Views) {
     this.ColumnSpacing = grid.ColumnSpacing;
     this.RowSpacing = grid.RowSpacing;
-    this.explicitWidth = grid.WidthRequest;
-    this.explicitHeight = grid.HeightRequest;
     this.Rows = this.InitializeTracks(grid.RowDefinitions, grid.DefaultRowDefinition);
     this.Columns = this.InitializeTracks(grid.ColumnDefinitions, grid.DefaultColumnDefinition);
     this.children = children.filter((v) => v.IsVisible);
@@ -295,10 +291,14 @@ export class SkiaGridStructure {
     return this.heightConstraint - this.GridHeight() + h;
   }
 
-  /** Re-resolves stars against the final size when the grid has an explicit size request (C# DecompressStars). */
+  /**
+   * Stars share the space the grid gets again, after the cells were measured (C# DecompressStars: its guard reads the
+   * grid's Width, -1 by default and never NaN, so it always runs). On an unbounded axis the stars take the largest
+   * star cell's size (ResolveStars).
+   */
   DecompressStars(targetWidth: number, targetHeight: number): void {
-    if (this.explicitHeight >= 0) { SkiaGridStructure.ZeroOutStars(this.Rows); this.ResolveStarRows(targetHeight); }
-    if (this.explicitWidth >= 0) { SkiaGridStructure.ZeroOutStars(this.Columns); this.ResolveStarColumns(targetWidth); }
+    SkiaGridStructure.ZeroOutStars(this.Rows); this.ResolveStarRows(targetHeight);
+    SkiaGridStructure.ZeroOutStars(this.Columns); this.ResolveStarColumns(targetWidth);
   }
 
   private CompressStarMeasurements(): void {
