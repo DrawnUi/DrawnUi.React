@@ -650,12 +650,14 @@ export class SkiaEditor extends SkiaShape {
 
   private OnKeyDown(key: InputKey, e: KeyboardEvent): void {
     const shift = KeyboardManager.IsShiftPressed, ctrl = KeyboardManager.IsControlPressed, alt = KeyboardManager.IsAltPressed;
+    // shortcuts need Ctrl or Cmd without Alt: on Windows AltGr arrives as Ctrl + Alt and types a letter ("ą")
+    const shortcut = ctrl && !alt;
     const handled = () => e.preventDefault();
     // keys of another element (a page field or button, an overlay node) and of the input method are not the editor's:
     // a composition keeps its arrows, Escape and Backspace (C# 845b26e9, GitHub #231)
     if (KeyboardManager.IsInputMethodKey(e) || (KeyboardManager.IsOwnedByElement(e) && !TextInputProxy.IsProxyTarget(e.target))) return;
     // with the hidden textarea focused these keys become input / clipboard events there and are applied from those
-    if (TextInputProxy.IsActive(this) && TextInputProxy.IsProxyTarget(e.target) && (key === "Backspace" || key === "Delete" || key === "Enter" || key === "NumpadEnter" || (ctrl && (key === "KeyC" || key === "KeyX" || key === "KeyV")))) return;
+    if (TextInputProxy.IsActive(this) && TextInputProxy.IsProxyTarget(e.target) && (key === "Backspace" || key === "Delete" || key === "Enter" || key === "NumpadEnter" || (shortcut && (key === "KeyC" || key === "KeyX" || key === "KeyV")))) return;
     switch (key) {
       case "Backspace": handled(); this.StubBackspace(); break;
       case "Delete": handled(); this.StubDelete(); break;
@@ -667,10 +669,10 @@ export class SkiaEditor extends SkiaShape {
       case "Home": handled(); this.StubMoveCursor(-this.cursorPosition, shift); break;
       case "End": handled(); this.StubMoveCursor(this.text.length - this.cursorPosition, shift); break;
       case "Escape": handled(); this.IsFocused = false; break;
-      case "KeyA": if (ctrl) { handled(); this.StubSelectAll(); } break;
-      case "KeyC": if (ctrl) { handled(); this.CopySelection(); } break;
-      case "KeyX": if (ctrl) { handled(); this.CutSelection(); } break;
-      case "KeyV": if (ctrl) { handled(); this.PasteFromClipboard(); } break;
+      case "KeyA": if (shortcut) { handled(); this.StubSelectAll(); } break;
+      case "KeyC": if (shortcut) { handled(); this.CopySelection(); } break;
+      case "KeyX": if (shortcut) { handled(); this.CutSelection(); } break;
+      case "KeyV": if (shortcut) { handled(); this.PasteFromClipboard(); } break;
     }
   }
 
