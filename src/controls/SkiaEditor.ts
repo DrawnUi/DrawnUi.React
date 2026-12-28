@@ -221,7 +221,7 @@ export class SkiaEditor extends SkiaShape {
   /** True while the editor has the keyboard. */
   get IsFocused(): boolean { return this.isFocused; }
   set IsFocused(v: boolean) {
-    if (this.isFocused === v) return;
+    if (this.isFocused === v) { if (v) TextInputProxy.Refocus(this); return; }
     this.isFocused = v;
     if (v) {
       if (SkiaEditor.Focused && SkiaEditor.Focused !== this) SkiaEditor.Focused.IsFocused = false;

@@ -63,10 +63,29 @@ export class TextInputProxy {
     TextInputProxy.Sync(editor);
     // a touch press: the input takes focus in its touchend (FocusFromTap), the only place iOS opens the keyboard from; a
     // focus taken earlier would leave it focused with no keyboard
-    if (editor.Superview?.TouchPressed) return;
+    // inside the touchend (a Tapped handler focusing the field) the focus is taken now, the keyboard opens from it
+    if (editor.Superview?.TouchPressed && !TextInputProxy.TouchGesture) return;
     el.focus({ preventScroll: true });
     TextInputProxy.focusedNow = true;
     queueMicrotask(() => { TextInputProxy.focusedNow = false; });
+  }
+
+  /** A focused field's input has the browser's focus: a press on the canvas must keep it there. */
+  static HoldsFocus(): boolean {
+    const el = TextInputProxy.element;
+    return !!el && !!TextInputProxy.owner?.IsFocused && document.activeElement === el;
+  }
+
+  /**
+   * IsFocused = true on the field already focused: its input takes the browser's focus back when it lost it (inside a
+   * Tapped handler that is the touchend, where iOS opens the keyboard).
+   */
+  static Refocus(editor: SkiaEditor): void {
+    const el = TextInputProxy.element;
+    if (!el || TextInputProxy.owner !== editor || document.activeElement === el) return;
+    if (editor.Superview?.TouchPressed && !TextInputProxy.TouchGesture) return;
+    el.focus({ preventScroll: true });
+    TextInputProxy.Sync(editor);
   }
 
   /** The input got DOM focus in the task running now (Attach): a tap that focused the field needs nothing more. */

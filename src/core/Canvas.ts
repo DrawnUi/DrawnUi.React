@@ -929,7 +929,11 @@ export class Canvas {
     // and take the keyboard away again
     if (t && TextInputProxy.FocusFromTap(t.clientX, t.clientY, true) && e.cancelable) e.preventDefault();
     TextInputProxy.AfterTouchEnd();
+    // a field still focused keeps its input's focus (and the phone keyboard): the compatibility mousedown would move it to the host
+    if (TextInputProxy.HoldsFocus() && e.cancelable) e.preventDefault();
   };
+  /** A press on the canvas never takes the browser's focus from the input of a focused field (DrawnUi.Web drawnui-web.js). */
+  private readonly onMouseDown = (e: MouseEvent) => { if (TextInputProxy.HoldsFocus()) e.preventDefault(); };
   /** Gestures="Enabled": touch / pen pointers whose Down a control used (see OnTouchAction). */
   private readonly claimedTouches = new Set<number>();
   /** Gestures="Enabled": while a claimed touch is down the page may not take its drag. */
@@ -1156,6 +1160,7 @@ export class Canvas {
     el.addEventListener("pointerleave", this.onPointerLeave);
     el.addEventListener("contextmenu", this.onContextMenu);
     el.addEventListener("touchend", this.onTouchEnd);
+    el.addEventListener("mousedown", this.onMouseDown);
     el.addEventListener("dblclick", this.onDoubleClick);
     window.visualViewport?.addEventListener("resize", this.onViewportResize);
     el.addEventListener("wheel", this.onWheel, { passive: false });
@@ -1182,6 +1187,7 @@ export class Canvas {
     el.removeEventListener("pointerleave", this.onPointerLeave);
     el.removeEventListener("contextmenu", this.onContextMenu);
     el.removeEventListener("touchend", this.onTouchEnd);
+    el.removeEventListener("mousedown", this.onMouseDown);
     el.removeEventListener("dblclick", this.onDoubleClick);
     window.visualViewport?.removeEventListener("resize", this.onViewportResize);
     this.textDrag = undefined;
