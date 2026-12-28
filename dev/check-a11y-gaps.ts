@@ -116,6 +116,19 @@ class FakeCanvas {
     o = frame(10); check(`closed again (header ${header})`, o === closed, o);
   }
   {
+    // a sheet always flagged AccessibilityModal counts only once its drawer slides it in (C# ASheetAlwaysFlaggedModal_...)
+    const sheet = new SkiaLayer(); sheet.VerticalOptions = "Fill"; sheet.HorizontalOptions = "Fill"; sheet.BackgroundColor = "#FFFFFF"; sheet.AccessibilityModal = true; sheet.AccessibilityLabel = "Sheet";
+    sheet.AddSubView(box("Close", Aria.RoleButton, 0, 5, 100, 40, true));
+    const drawer = new SkiaDrawer(); drawer.Direction = "FromBottom"; drawer.HeightRequest = 250; drawer.HorizontalOptions = "Fill"; drawer.VerticalOptions = "End"; drawer.Animated = false;
+    drawer.AddSubView(sheet);
+    const { frame } = show(box("Page", Aria.RoleButton, 0, 0, 100, 40, true), drawer);
+    let o = frame(3); check("a modal sheet in a closed drawer leaves the page alone", o === "Page", o);
+    drawer.IsOpen = true;
+    o = frame(10); check("the open sheet is the modal", o === "Sheet,Close", o);
+    drawer.IsOpen = false;
+    o = frame(10); check("closed again: the page is back", o === "Page", o);
+  }
+  {
     const field = (password: boolean, text: string, placeholder: string, name?: string) => {
       const ed = Object.assign(new SkiaEditor(), { WidthRequest: 200, HeightRequest: 40, IsPassword: password, Text: text, PlaceholderText: placeholder });
       if (name) ed.AccessibilityLabel = name;

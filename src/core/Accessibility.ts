@@ -59,6 +59,18 @@ interface GroupLayout {
 }
 interface GroupScroll { Content?: SkiaControl; ScrollToIndex(index: number, animate: boolean, option?: "Start" | "End"): void }
 const asLayout = (c: SkiaControl): GroupLayout | undefined => ("ChildrenFactory" in c && "Split" in c ? c as unknown as GroupLayout : undefined);
+type Carousel = SkiaControl & { IsCurrentSlide(slide: SkiaControl): boolean; TurnFromKey(key: InputKey): boolean };
+const asCarousel = (c: SkiaControl): Carousel | undefined => ("IsCurrentSlide" in c && "TurnFromKey" in c ? c as Carousel : undefined);
+
+/** On a slide of a SkiaCarousel that is not its current one. */
+function InOtherSlide(control: SkiaControl): boolean {
+  for (let slide: SkiaControl | undefined = control; slide?.Parent; slide = slide.Parent) {
+    const c = asCarousel(slide.Parent);
+    if (c && !c.IsCurrentSlide(slide)) return true;
+  }
+  return false;
+}
+
 const asScroll = (c: SkiaControl): GroupScroll | undefined => ("ScrollToIndex" in c && "ViewportOffsetY" in c ? c as unknown as GroupScroll : undefined);
 
 /**
@@ -148,7 +160,24 @@ export class SkiaAccessibilityManager {
       node.Superview?.AccessibilityManager.ForceRebuildOnNextFrame(); // the new value is read right back, not a second later
       return true;
     }
-    return node.Superview?.AccessibilityManager.MoveInGroup(node, key) ?? false;
+    if (node.Superview?.AccessibilityManager.MoveInGroup(node, key)) return true;
+    // arrows that neither the control nor its group use turn the carousel around it; focus goes to the slide that comes
+    for (let p = node.Parent; p; p = p.Parent) { const c = asCarousel(p); if (c?.TurnFromKey(key)) return true; }
+    return false;
+  }
+
+  /** A carousel turned for the keyboard: at the end of the frame that draws its new slide, focus goes to its first stop. */
+  FocusSlideOf(carousel: SkiaControl): void { this.slideFocus = carousel; this.slideFocusDeadline = performance.now() + 3000; }
+  private slideFocus?: SkiaControl;
+  private slideFocusDeadline = 0;
+  private ProcessSlideFocus(scale: number, w: number, h: number, requestFrame: () => void): void {
+    const carousel = this.slideFocus!;
+    if (carousel.IsDisposed || performance.now() > this.slideFocusDeadline) { this.slideFocus = undefined; return; }
+    this.Rebuild(scale, w, h);
+    const first = this.Snapshot.find((n) => n.Source !== carousel && IsInside(n.Source, carousel) && n.CanInteract && this.IsTabStop(n.Source));
+    if (!first) { requestFrame(); return; }
+    this.slideFocus = undefined;
+    this.Focus(first.Source);
   }
 
   // ---- arrow-key groups (C# SkiaAccessibilityManager, "Arrow-key groups") ----
@@ -425,7 +454,8 @@ export class SkiaAccessibilityManager {
     let next: SkiaControl | undefined;
     for (const m of AccessibilityModals) {
       if (m.IsDisposed || !m.IsVisible || m.Opacity <= 0 || AccessibilityManagerHiddenByAncestor(m)
-        || m.Superview?.AccessibilityManager !== this || !IsDrawn(m)) continue;
+        || m.Superview?.AccessibilityManager !== this || !IsDrawn(m)
+        || InClosedDrawer(m, m.GetAccessibilityPixelRect())) continue; // a sheet always flagged modal counts once it slides in
       if (!next || IsDrawnAbove(m, next)) next = m;
     }
     const previous = this.ActiveModal;
@@ -618,6 +648,7 @@ export class SkiaAccessibilityManager {
       for (const cb of this.keyboardFocusRequested) cb(undefined);
     }
     if (this.appFocus) this.ProcessAppFocus(scale, canvasWidthPx, canvasHeightPx, requestFrame);
+    if (this.slideFocus && !this.appFocus) this.ProcessSlideFocus(scale, canvasWidthPx, canvasHeightPx, requestFrame);
     if (this.focusRequest || this.popupFocusRoot) this.ProcessFocusRequests(scale, canvasWidthPx, canvasHeightPx, requestFrame);
     this.appFocusThisFrame = false;
     if (this.nodes.size === 0 && this.Snapshot.length === 0) return;
@@ -656,6 +687,8 @@ export class SkiaAccessibilityManager {
       if (px.Width <= 0 || px.Height <= 0) { if (!n.AccessibilityLive) continue; px.Right = Math.max(px.Right, px.Left + 1); px.Bottom = Math.max(px.Bottom, px.Top + 1); }
       // in the part of a drawer that is slid away: not heard until the drawer opens (its header stays)
       if (InClosedDrawer(n, px)) continue;
+      // on another slide than the current one (a neighbour peeking in at the side): reached by turning the carousel
+      if (InOtherSlide(n)) continue;
       // nodes beyond the canvas stay in the tree (scroll content reachable with Tab, the overlay scrolls them into view);
       // only what is entirely outside a clipped canvas by more than a screen is dropped to keep the DOM small
       if (px.Right < -canvasWidthPx || px.Bottom < -canvasHeightPx || px.Left > 2 * canvasWidthPx || px.Top > 2 * canvasHeightPx) continue;
@@ -890,7 +923,8 @@ function FindTarget(item: SkiaControl): SkiaControl | undefined {
 
 /** The cell of a templated layout that holds a control, and that layout. */
 function TemplatedCellOf(control: SkiaControl): { List: SkiaControl; Cell: SkiaControl } | undefined {
-  for (let c: SkiaControl | undefined = control; c?.Parent; c = c.Parent) if (asLayout(c.Parent)?.IsTemplated) return { List: c.Parent, Cell: c };
+  // a carousel is no such list: Tab leaves it after its current slide
+  for (let c: SkiaControl | undefined = control; c?.Parent; c = c.Parent) if (asLayout(c.Parent)?.IsTemplated && !asCarousel(c.Parent)) return { List: c.Parent, Cell: c };
   return undefined;
 }
 
