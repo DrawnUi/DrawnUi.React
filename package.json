@@ -201,6 +201,8 @@
     "check:a11y-gaps": "node dev/check.mjs dev/check-a11y-gaps.ts",
     "check:carousel-a11y": "node dev/check.mjs dev/check-carousel-a11y.ts",
     "check:editor-altgr": "node dev/check.mjs dev/check-editor-altgr.ts",
+    "check:editor-next-field": "node dev/check.mjs dev/check-editor-next-field.ts",
+    "check:list-row-button": "node dev/check.mjs dev/check-list-row-button.ts",
     "check:editor-rightpress": "node dev/check.mjs dev/check-editor-rightpress.ts",
     "browser:touch-contextmenu": "node dev/check-touch-contextmenu.mjs",
     "browser:text-selection": "node dev/check-text-selection.mjs",

@@ -524,6 +524,9 @@ export class SkiaAccessibilityManager {
       list = there.List; target = forward ? 0 : ItemCount(list) - 1;
       if (there.Cell.ContextIndex === target) return false;
     } else return false;
+    // a list with a group role (Aria.RoleList, a grid...) is one Tab stop: its rows are reached with the arrows
+    const group = SkiaAccessibilityManager.TryFindGroup(here ? from : next!)?.Group;
+    if (group && (group === list || IsInside(list, group))) return false;
     if (target < 0 || target >= ItemCount(list)) return false;
     this.groupRequest = { Group: list, Scroll: FindScroll(list), Index: target, Step: forward ? 1 : -1, Deadline: performance.now() + 3000, ScrollIssued: false };
     list.Superview?.Update();

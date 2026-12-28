@@ -190,10 +190,12 @@ export class TextInputProxy {
         editor.StubPressEnter(false, false);
         // the soft keyboard's return key (done / go / search / send) in a single-line field ends editing and closes the
         // keyboard, as a MAUI single-line field; a physical keyboard's Enter keeps the field focused (the Blazor rule)
-        if (TextInputProxy.byTouch && !editor.IsMultiline && ["done", "go", "search", "send"].includes(el.enterKeyHint)) editor.IsFocused = false;
+        // (only while it still owns the keyboard: a TextSubmitted that focused the next field keeps that one focused)
+        if (TextInputProxy.owner === editor && TextInputProxy.byTouch && !editor.IsMultiline && ["done", "go", "search", "send"].includes(el.enterKeyHint)) editor.IsFocused = false;
       } else if (inserted) editor.StubTypeText(inserted);
       else editor.StubBackspace();
     } finally { TextInputProxy.applying = false; }
-    TextInputProxy.Sync(editor);
+    // the owner now: a handler may have moved the focus to another field, whose text the textarea must hold
+    if (TextInputProxy.owner) TextInputProxy.Sync(TextInputProxy.owner);
   }
 }
