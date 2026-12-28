@@ -84,6 +84,8 @@ export interface AccessibilityNode {
   Source: SkiaControl;
   /** A range control's value (aria-valuenow / min / max / valuetext); its name stays the app's label. */
   Value?: AccessibilityValue;
+  /** The typed text of a text field (its value; the name stays its label or placeholder); never a password's. */
+  Text?: string;
 }
 
 /**
@@ -455,7 +457,16 @@ export class SkiaAccessibilityManager {
     const stops = this.Snapshot.filter((n) => n.CanInteract && this.IsTabStop(n.Source)).map((n) => n.Source);
     if (stops.length === 0) return undefined;
     let current = from ? stops.indexOf(from) : -1;
-    if (current < 0) current = forward ? -1 : stops.length;
+    if (current < 0) {
+      // a node in focus that is no stop any more (a button that disabled itself): from its place in the page
+      const order = this.Snapshot.map((n) => n.Source);
+      const place = from ? order.indexOf(from) : -1;
+      if (place >= 0) {
+        let before = -1;
+        for (let i = 0; i < stops.length; i++) { const at = order.indexOf(stops[i]); if (at >= 0 && at < place) before = i; }
+        current = forward ? before : before + 1;
+      } else current = forward ? -1 : stops.length;
+    }
     const next = forward ? current + 1 : current - 1;
     if (this.KeyboardScope) return stops[(next + stops.length) % stops.length];
     return next >= 0 && next < stops.length ? stops[next] : undefined;
@@ -641,7 +652,10 @@ export class SkiaAccessibilityManager {
       if (modal && this.IsOutsideModal(n)) continue; // a modal is shown: only its nodes, and those of popup windows over it
       if (AccessibilityManagerHiddenByAncestor(n)) continue; // e.g. the root page kept mounted under a pushed shell page
       const px = n.GetAccessibilityPixelRect();
-      if (px.Width <= 0 || px.Height <= 0) continue;
+      // a live region with no size yet (an empty status text) stays, so its first text is heard as a change
+      if (px.Width <= 0 || px.Height <= 0) { if (!n.AccessibilityLive) continue; px.Right = Math.max(px.Right, px.Left + 1); px.Bottom = Math.max(px.Bottom, px.Top + 1); }
+      // in the part of a drawer that is slid away: not heard until the drawer opens (its header stays)
+      if (InClosedDrawer(n, px)) continue;
       // nodes beyond the canvas stay in the tree (scroll content reachable with Tab, the overlay scrolls them into view);
       // only what is entirely outside a clipped canvas by more than a screen is dropped to keep the DOM small
       if (px.Right < -canvasWidthPx || px.Bottom < -canvasHeightPx || px.Left > 2 * canvasWidthPx || px.Top > 2 * canvasHeightPx) continue;
@@ -649,7 +663,7 @@ export class SkiaAccessibilityManager {
         Id: n.AccessibilityId, Label: n.AccessibilityLabel, Hint: n.AccessibilityHint, Role: n.AccessibilityRole!, Value: n.AccessibilityValue,
         Rect: new SKRect(px.Left / scale, px.Top / scale, px.Right / scale, px.Bottom / scale),
         CanInteract: n.AccessibilityCanInteract, IsPressed: n.AccessibilityIsPressed, Expanded: n.AccessibilityExpanded, Live: n.AccessibilityLive, Source: n,
-        Disabled: !n.AccessibilityCanInteract && Aria.IsInteractiveRole(n.AccessibilityRole),
+        Disabled: !n.AccessibilityCanInteract && Aria.IsInteractiveRole(n.AccessibilityRole), Text: n.GetAccessibilityText(),
       });
     }
     list = PresentationalChildren(list);
@@ -668,7 +682,7 @@ export class SkiaAccessibilityManager {
     for (let i = 0; i < a.length; i++) {
       const x = a[i], y = b[i];
       if (x.Source !== y.Source || x.Label !== y.Label || x.Hint !== y.Hint || x.Role !== y.Role || x.CanInteract !== y.CanInteract || x.Disabled !== y.Disabled
-        || x.IsPressed !== y.IsPressed || x.Expanded !== y.Expanded || x.Live !== y.Live || !SameValue(x.Value, y.Value)
+        || x.IsPressed !== y.IsPressed || x.Expanded !== y.Expanded || x.Live !== y.Live || x.Text !== y.Text || !SameValue(x.Value, y.Value)
         || Math.abs(x.Rect.Left - y.Rect.Left) > 0.5 || Math.abs(x.Rect.Top - y.Rect.Top) > 0.5
         || Math.abs(x.Rect.Right - y.Rect.Right) > 0.5 || Math.abs(x.Rect.Bottom - y.Rect.Bottom) > 0.5) return false;
     }
@@ -889,29 +903,41 @@ function TemplatedCellOf(control: SkiaControl): { List: SkiaControl; Cell: SkiaC
  * viewer's dots never interleave with the controls beside it.
  */
 function PageOrder(list: AccessibilityNode[], scale: number): AccessibilityNode[] {
-  interface Top { Rect: { Top: number; Left: number; Height: number }; Node?: AccessibilityNode; Scroll?: SkiaControl }
+  interface Top { Rect: { Top: number; Left: number; Height: number }; Node?: AccessibilityNode; Scroll?: SkiaControl; Depth: number }
+  const control = (t: Top) => (t.Node?.Source ?? t.Scroll)!;
+  const depth = (c: SkiaControl) => { let d = 0; for (let p = c.Parent; p; p = p.Parent) d++; return d; };
   const groups = new Map<SkiaControl, AccessibilityNode[]>();
   const tops: Top[] = [];
   for (const n of list) {
     const scroll = OutermostDrawnScroll(n.Source);
-    if (!scroll) { tops.push({ Rect: n.Rect, Node: n }); continue; }
+    if (!scroll) { tops.push({ Rect: n.Rect, Node: n, Depth: depth(n.Source) }); continue; }
     let members = groups.get(scroll);
     if (!members) {
       groups.set(scroll, members = []);
       const r = scroll.GetAccessibilityPixelRect();
-      tops.push({ Rect: { Top: r.Top / scale, Left: r.Left / scale, Height: r.Height / scale }, Scroll: scroll });
+      tops.push({ Rect: { Top: r.Top / scale, Left: r.Left / scale, Height: r.Height / scale }, Scroll: scroll, Depth: depth(scroll) });
     }
     members.push(n);
   }
-  tops.sort((a, b) => a.Rect.Top - b.Rect.Top || a.Rect.Left - b.Rect.Left);
-  // reading order: tops within half the smaller height form one row, read left to right (C# RectComparer + LeftComparer)
-  for (let start = 0, i = 1; i <= tops.length; i++) {
-    if (i < tops.length) {
-      const first = tops[start].Rect, next = tops[i].Rect;
-      if (next.Top - first.Top < Math.min(first.Height, next.Height) / 2) continue;
+  // a container before what it holds
+  tops.sort((a, b) => a.Rect.Top - b.Rect.Top || a.Rect.Left - b.Rect.Left || a.Depth - b.Depth);
+  // reading order: a node joins a row when its top or middle is within half the smaller height of every node already in
+  // it (its own ancestors excepted), so a row of vertically centered controls of different heights keeps its visual
+  // order and a text beside the middle of a tall picture is not in its title's row; a row reads left to right
+  const joins = (start: number, i: number) => {
+    const next = tops[i];
+    for (let k = start; k < i; k++) {
+      const member = tops[k];
+      if (IsInside(control(next), control(member))) continue;
+      const half = Math.min(member.Rect.Height, next.Rect.Height) / 2;
+      if (next.Rect.Top - member.Rect.Top >= half && Math.abs(next.Rect.Top + next.Rect.Height / 2 - member.Rect.Top - member.Rect.Height / 2) >= half) return false;
     }
+    return true;
+  };
+  for (let start = 0, i = 1; i <= tops.length; i++) {
+    if (i < tops.length && joins(start, i)) continue;
     if (i - start > 1) {
-      const row = tops.slice(start, i).sort((a, b) => a.Rect.Left - b.Rect.Left);
+      const row = tops.slice(start, i).sort((a, b) => a.Rect.Left - b.Rect.Left || a.Rect.Top - b.Rect.Top || a.Depth - b.Depth);
       for (let k = 0; k < row.length; k++) tops[start + k] = row[k];
     }
     start = i;
@@ -927,6 +953,24 @@ function PageOrder(list: AccessibilityNode[], scale: number): AccessibilityNode[
     out.push(...members);
   }
   return out;
+}
+
+/**
+ * A control a SkiaDrawer has slid out of the place it takes when open. The drawer moves as a whole, so its open place is
+ * its own rect without its translation; a control scrolled out inside it counts by its scroll.
+ */
+function InClosedDrawer(control: SkiaControl, rect: SKRect): boolean {
+  let r = rect;
+  for (let p: SkiaControl | undefined = control; p; p = p.Parent) {
+    if ((r.Width <= 0 || r.Height <= 0) && asScroll(p)) r = p.GetAccessibilityPixelRect();
+    if (!("HeaderSize" in p && "Direction" in p && "IsOpen" in p) || (p.TranslationX === 0 && p.TranslationY === 0)) continue;
+    // the drawer's own rect has its translation, the rects inside it do not (each control maps only its own transform)
+    const open = p.GetAccessibilityPixelRect(), dx = p.TranslationX * p.RenderingScale, dy = p.TranslationY * p.RenderingScale;
+    const left = open.Left - dx, top = open.Top - dy;
+    const at = p === control ? r : new SKRect(r.Left + dx, r.Top + dy, r.Right + dx, r.Bottom + dy);
+    if (Math.min(at.Right, left + open.Width) - Math.max(at.Left, left) <= 1 || Math.min(at.Bottom, top + open.Height) - Math.max(at.Top, top) <= 1) return true;
+  }
+  return false;
 }
 
 /** The outermost scroll around a control that is on screen (has a drawn rect), undefined when none is. */

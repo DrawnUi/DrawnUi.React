@@ -419,7 +419,7 @@ function AccessibilityOverlay({ view }: { view: CanvasView }) {
               n.Source.OnAccessibilityFocused(false);
               n.Source.NotifyAccessibilityFocused(false);
             }}>
-            {n.Label}
+            {n.Role === "textbox" || n.Role === "searchbox" ? n.Text : n.Label}
           </div>
         ) : (
           // static text is exposed as real (transparent) text content; aria-label only for roles that need a name

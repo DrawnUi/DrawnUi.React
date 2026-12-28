@@ -573,7 +573,10 @@ export class SkiaEditor extends SkiaShape {
   /** While editing, arrows, Home / End and PageUp / PageDown belong to the text: they never move a surrounding group. */
   override OnAccessibilityKey(_key: string): boolean { return this.IsFocused; }
   /** The typed text, else the placeholder. A password field never exposes its text: only the placeholder (C# SkiaEditor). */
-  protected override DefaultAccessibilityLabel(): string | undefined { return (!this.isPassword && this.text) || this.placeholderText || undefined; }
+  /** A field is named by its placeholder unless the app gives it a name; the typed text is its value (GetAccessibilityText). */
+  protected override DefaultAccessibilityLabel(): string | undefined { return this.placeholderText || undefined; }
+  /** The typed text; undefined for a password, whose text is never given out. */
+  override GetAccessibilityText(): string | undefined { return this.isPassword ? undefined : this.text; }
 
   // ---- editing API (C# names) ----
   Submit(): void {

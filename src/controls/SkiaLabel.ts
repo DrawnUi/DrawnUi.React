@@ -1,6 +1,6 @@
 import type { Font } from "canvaskit-wasm";
 import { type DrawingContext, SkiaControl } from "../core/SkiaControl";
-import { ControlTappedEventArgs, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "../core/Gestures";
+import { ControlTappedEventArgs, GestureEventProcessingInfo, SKPoint, SkiaGesturesParameters, TouchActionEventArgs } from "../core/Gestures";
 import { KeyboardManager, type InputKey } from "../core/KeyboardManager";
 import { Super } from "../core/Super";
 import {
@@ -1006,6 +1006,21 @@ export class SkiaLabel extends SkiaControl {
     if (super.WantsPointerCursor(x, y)) return true;
     for (const span of this.Spans) if (span.HasTapHandler && span.HitIsInside(x, y)) return true;
     return false;
+  }
+
+  /**
+   * Enter, Space or a screen reader's activation: a label whose whole text is a link follows it, wherever the text lies
+   * in the label's box. Any other label is tapped as every control.
+   */
+  override OnAccessibilityActivated(): void {
+    const texts = this.Spans.filter((span) => span.Text.trim() !== "");
+    if (texts.length === 0 || !texts.every((span) => span.HasTapHandler)) { super.OnAccessibilityActivated(); return; }
+    const r = this.GetAccessibilityPixelRect();
+    const center = new SKPoint((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
+    const args = new TouchActionEventArgs();
+    args.Type = "Released"; args.Location = center; args.StartingLocation = center; args.Scale = this.RenderingScale;
+    this.OnSpanTapped(texts[0], SkiaGesturesParameters.Create("Tapped", args), new GestureEventProcessingInfo(center));
+    this.Repaint();
   }
 
   /** Return null to not consume the tap. */

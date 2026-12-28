@@ -791,6 +791,8 @@ export class SkiaControl {
    * other controls.
    */
   get AccessibilityValue(): import("./Accessibility").AccessibilityValue | undefined { return undefined; }
+  /** The typed text of a text field, its value as a screen reader reads it; undefined for every other control. */
+  GetAccessibilityText(): string | undefined { return undefined; }
 
   /** aria-pressed for toggles; undefined = not a toggle. */
   get AccessibilityIsPressed(): boolean | undefined { return this.accessibilityIsPressed; }

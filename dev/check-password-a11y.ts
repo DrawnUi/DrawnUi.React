@@ -46,7 +46,7 @@ class FakeCanvas {
     check("a password field is named by its placeholder", s.some((x) => x.startsWith("Password/")), s.join(" | "));
   }
   { const s = snapshot(true, "hunter22", ""); check("a password field without a placeholder still says no text", !s.some((x) => x.includes("hunter22")), s.join(" | ")); }
-  { const s = snapshot(false, "Ada", "Name"); check("a plain field is named by its text", s.some((x) => x.startsWith("Ada/")), s.join(" | ")); }
+  { const s = snapshot(false, "Ada", "Name"); check("a plain field is named by its placeholder (its typed text is its value)", s.some((x) => x.startsWith("Name/")), s.join(" | ")); }
   surface.delete();
   console.log(failures ? `FAIL: ${failures} checks` : "OK: a password field never tells its text to screen readers");
   process.exit(failures ? 1 : 0);
