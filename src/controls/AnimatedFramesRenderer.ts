@@ -66,7 +66,8 @@ export class AnimatedFramesRenderer extends SkiaControl {
     }
     this.Animator.Repeat = this.repeat;
     this.OnAnimatorInitializing();
-    if (this.delayedPlay || (this.autoPlay && this.CheckCanStartAnimator())) { this.delayedPlay = false; this.Start(); }
+    // PlayWhenAvailable: Start() was called before the frames were loaded
+    if (this.delayedPlay || this.PlayWhenAvailable || (this.autoPlay && this.CheckCanStartAnimator())) { this.delayedPlay = false; this.PlayWhenAvailable = false; this.Start(); }
   }
 
   /**

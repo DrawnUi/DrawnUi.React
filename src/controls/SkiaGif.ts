@@ -99,7 +99,6 @@ export class SkiaGif extends AnimatedFramesRenderer {
   get Source(): string { return this.source; }
   set Source(v: string) { if (this.source !== v) { this.source = v; this.ReloadSource(); } }
 
-  override Start(delayMs = 0): void { if ((this.Animation?.TotalFrames ?? 0) > 0) super.Start(delayMs); }
 
   protected override OnAnimatorUpdated(value: number): void { this.Seek(value); }
   protected override NextChangeMs(value: number): number | undefined { return this.Animation && this.Animation.DurationMs > 0 ? this.Animation.NextFrameStartMs(value) : undefined; }

@@ -239,7 +239,6 @@ export class SkiaSprite extends AnimatedFramesRenderer {
   protected override ApplyDefaultFrame(): void { if (!this.IsPlaying) this.SetCurrentFrame(this.DefaultFrame); }
   /** Played to its end: shows DefaultFrame. A Stop() keeps the frame it stopped at. */
   protected override OnFinished(): void { if (!this.IsStopping && this.SpriteSheet) this.SetCurrentFrame(this.DefaultFrame); super.OnFinished(); }
-  override Start(delayMs = 0): void { if (this.SpriteSheet && this.TotalFrames > 0) super.Start(delayMs); }
 
   // ---- measure / draw (C# SpriteFrameImage: AspectFit of the FRAME into the box, then the placement config) ----
   protected override MeasureAbsolute(widthConstraint: number, heightConstraint: number, scale: number): ScaledSize {

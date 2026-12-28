@@ -98,6 +98,31 @@ const check = (name: string, ok: boolean, detail = "") => { if (!ok) failures++;
   const gStop = gif(); gStop.g.Seek(250); (gStop.g as unknown as Played).WasStarted = true; (gStop.g as unknown as { Animator: { IsRunning: boolean } }).Animator.IsRunning = true; gStop.g.Stop();
   check("SkiaGif Stop(): the frame it stopped at stays", gStop.a.Frame === gStop.a.Frames[2]);
 
+  // Start() before the file is loaded plays once it arrives; Stop() before that takes the request back (C# StartBeforeLoadTests)
+  const host = { RegisterAnimator: () => true, UnregisterAnimator() {}, Update() {}, AnimatingControls: new Map(), AccessibilityManager: undefined, RenderingScale: 1 };
+  const laidOut = (c: object) => { (c as { _superview: unknown })._superview = host; (c as unknown as { OnLayoutChanged(): void }).OnLayoutChanged(); }; // on screen, file not there yet
+  const late = (stop: boolean) => {
+    const s = new SkiaSprite(); s.Columns = 4; s.Rows = 1; s.FramesPerSecond = 10; s.AutoPlay = false;
+    let started = 0; s.Started = () => { started++; };
+    laidOut(s); s.Start(); if (stop) s.Stop();
+    s.SetSpriteSheet(bitmap(40, 10));
+    return started;
+  };
+  check("SkiaSprite Start() before its sheet: plays once it loads", late(false) === 1, `${late(false)} starts`);
+  check("SkiaSprite Start() then Stop() before its sheet: does not play", late(true) === 0, `${late(true)} starts`);
+  const lateGif = (stop: boolean) => {
+    const g = new SkiaGif(); g.AutoPlay = false;
+    let started = 0; g.Started = () => { started++; };
+    laidOut(g); g.Start(); if (stop) g.Stop();
+    g.SetAnimation(gifAnimation(), false);
+    return started;
+  };
+  check("SkiaGif Start() before its file: plays once it loads", lateGif(false) === 1, `${lateGif(false)} starts`);
+  check("SkiaGif Start() then Stop() before its file: does not play", lateGif(true) === 0, `${lateGif(true)} starts`);
+  const auto = new SkiaSprite(); auto.Columns = 4; auto.Rows = 1; auto.FramesPerSecond = 10; let autoStarts = 0; auto.Started = () => { autoStarts++; };
+  laidOut(auto); auto.SetSpriteSheet(bitmap(40, 10));
+  check("SkiaSprite AutoPlay on: plays once loaded, as before", autoStarts === 1, `${autoStarts} starts`);
+
   console.log(failures ? `FAIL: ${failures} checks` : "OK: frame players' timing");
   process.exit(failures ? 1 : 0);
 })();
