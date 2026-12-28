@@ -86,6 +86,18 @@ const check = (name: string, ok: boolean, detail = "") => { if (!ok) failures++;
   (lottie as unknown as { SetAnimation(a: unknown): void }).SetAnimation({ duration: () => 0.4, fps: () => 10, seekFrame() {}, seek() {}, delete() {}, size: () => [10, 10], render() {} });
   check("SkiaLottie SpeedRatio 0.5: 800 ms", speed(lottie) === 800, `${speed(lottie)}`);
 
+  // a play that ends by itself shows DefaultFrame, Stop() keeps the frame it stopped at (C# 2d3864b4)
+  type Played = { WasStarted: boolean; Animator?: { OnStop?: () => void; Stop(): void; IsRunning: boolean } };
+  const endsByItself = (p: Played) => { p.WasStarted = true; p.Animator!.OnStop!(); }; // what the animator does at its end
+  const sEnd = sprite(); sEnd.Seek(350); endsByItself(sEnd as unknown as Played);
+  check("SkiaSprite played to its end: DefaultFrame shows", sEnd.CurrentFrame === 0, `${sEnd.CurrentFrame}`);
+  const sStop = sprite(); sStop.Seek(250); (sStop as unknown as Played).WasStarted = true; (sStop as unknown as { Animator: { IsRunning: boolean } }).Animator.IsRunning = true; sStop.Stop();
+  check("SkiaSprite Stop(): the frame it stopped at stays", sStop.CurrentFrame === 2, `${sStop.CurrentFrame}`);
+  const gEnd = gif(); gEnd.g.Seek(350); endsByItself(gEnd.g as unknown as Played);
+  check("SkiaGif played to its end: DefaultFrame shows", gEnd.a.Frame === gEnd.a.Frames[0]);
+  const gStop = gif(); gStop.g.Seek(250); (gStop.g as unknown as Played).WasStarted = true; (gStop.g as unknown as { Animator: { IsRunning: boolean } }).Animator.IsRunning = true; gStop.g.Stop();
+  check("SkiaGif Stop(): the frame it stopped at stays", gStop.a.Frame === gStop.a.Frames[2]);
+
   console.log(failures ? `FAIL: ${failures} checks` : "OK: frame players' timing");
   process.exit(failures ? 1 : 0);
 })();

@@ -110,7 +110,8 @@ export class AnimatedFramesRenderer extends SkiaControl {
     this.PlayWhenAvailable = false;
     this.delayedPlay = false;
     if (!this.Animator) return;
-    this.Animator.Stop();
+    this.IsStopping = true;
+    try { this.Animator.Stop(); } finally { this.IsStopping = false; }
     this.InvalidateCache();
     this.RepaintComposition();
   }
@@ -118,6 +119,8 @@ export class AnimatedFramesRenderer extends SkiaControl {
   /** Frame at a 0..1 ratio of the animator range. */
   GetFrameAt(ratio: number): number { return this.Animator ? (this.Animator.mMaxValue - this.Animator.mMinValue) * ratio : 0; }
 
+  /** Inside Stop(): OnFinished was not reached by playing to the end. */
+  protected IsStopping = false;
   protected OnFinished(): void { this.Finished?.(this); }
   protected OnStarted(): void { this.Started?.(this); }
   protected ApplySpeed(): void {}

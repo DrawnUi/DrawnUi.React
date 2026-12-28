@@ -139,6 +139,8 @@ export class SkiaGif extends AnimatedFramesRenderer {
 
   /** Shows DefaultFrame (a frame index, -1 = last) when not playing. */
   protected override ApplyDefaultFrame(): void { if (!this.IsPlaying && this.Animation) this.ShowFrame(this.DefaultFrame); }
+  /** Played to its end: shows DefaultFrame. A Stop() keeps the frame it stopped at. */
+  protected override OnFinished(): void { if (!this.IsStopping && this.Animation) { this.ShowFrame(this.DefaultFrame); this.Update(); } super.OnFinished(); }
 
   SetAnimation(animation: GifAnimation, disposePrevious: boolean): void {
     if (!animation || animation === this.Animation) return;
