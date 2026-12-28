@@ -817,11 +817,30 @@ export class SkiaControl {
   get AccessibilityTextSelectable(): boolean { return this.accessibilityTextSelectable; }
   set AccessibilityTextSelectable(v: boolean) { if (this.accessibilityTextSelectable !== v) { this.accessibilityTextSelectable = v; this.AccessibilityChanged(); } }
 
-  /** Hit rect in canvas pixels used to position the overlay element: the drawn (transformed) bounds, like C# HitBoxWithTransforms. */
+  /**
+   * Rect in canvas pixels where the control is on screen, used to position the overlay element: the drawn bounds through
+   * its own transform and those of every parent (a sliding drawer, a translated layout), like C# HitBoxWithTransforms.
+   */
   GetAccessibilityPixelRect(): SKRect {
+    let pts: number[] | undefined;
+    for (let c: SkiaControl | undefined = this; c; c = c.Parent) {
+      const m = c.RenderTransformMatrix;
+      if (!m) continue;
+      if (!pts) { const r = this.DrawingRect; pts = [r.Left, r.Top, r.Right, r.Top, r.Right, r.Bottom, r.Left, r.Bottom]; }
+      pts = Super.CK.Matrix.mapPoints(m, pts) as number[];
+    }
+    if (!pts) return this.DrawingRect;
+    return SkiaControl.BoundsOf(pts);
+  }
+
+  /** Bounds in canvas pixels through the control's own transform only: the space its gestures arrive in. */
+  protected OwnPixelRect(): SKRect {
     const r = this.DrawingRect, m = this.RenderTransformMatrix;
     if (!m) return r;
-    const pts = Super.CK.Matrix.mapPoints(m, [r.Left, r.Top, r.Right, r.Top, r.Right, r.Bottom, r.Left, r.Bottom]);
+    return SkiaControl.BoundsOf(Super.CK.Matrix.mapPoints(m, [r.Left, r.Top, r.Right, r.Top, r.Right, r.Bottom, r.Left, r.Bottom]) as number[]);
+  }
+
+  private static BoundsOf(pts: number[]): SKRect {
     const xs = [pts[0], pts[2], pts[4], pts[6]], ys = [pts[1], pts[3], pts[5], pts[7]];
     return new SKRect(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
   }
@@ -849,7 +868,7 @@ export class SkiaControl {
 
   /** Platform layer (overlay click / Enter): injects a synthetic Tapped at the control's center into the gesture pipeline. */
   OnAccessibilityActivated(): void {
-    const r = this.GetAccessibilityPixelRect();
+    const r = this.OwnPixelRect();
     const center = new SKPoint((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
     const args = new TouchActionEventArgs();
     args.Type = "Released";

@@ -697,10 +697,10 @@ export class SkiaAccessibilityManager {
  * node loses its name and the heading says it.
  */
 /** Roles whose content is their look, not more nodes (ARIA "children presentational", C# Aria.ChildrenArePresentational). */
-const PresentationalChildrenRoles = new Set(["button", "checkbox", "radio", "switch", "tab", "option", "slider", "progressbar", "meter", "scrollbar", "separator", "img", "menuitemcheckbox", "menuitemradio"]);
+const PresentationalChildrenRoles = new Set(["button", "checkbox", "radio", "switch", "tab", "option", "slider", "progressbar", "meter", "scrollbar", "separator", "img", "menuitemcheckbox", "menuitemradio", "textbox", "searchbox"]);
 
 /**
- * The texts inside a button, a radio, a tab, a slider, an image... are its look: its name says them, so they are no nodes
+ * The texts inside a button, a radio, a tab, a slider, an image, a text field... are its look: its name says them, so they are no nodes
  * (C# SkiaAccessibilityManager.InsidePresentational). A control nested in it and selectable text stay; a link, a group,
  * a list keep their content.
  */
@@ -964,11 +964,9 @@ function InClosedDrawer(control: SkiaControl, rect: SKRect): boolean {
   for (let p: SkiaControl | undefined = control; p; p = p.Parent) {
     if ((r.Width <= 0 || r.Height <= 0) && asScroll(p)) r = p.GetAccessibilityPixelRect();
     if (!("HeaderSize" in p && "Direction" in p && "IsOpen" in p) || (p.TranslationX === 0 && p.TranslationY === 0)) continue;
-    // the drawer's own rect has its translation, the rects inside it do not (each control maps only its own transform)
-    const open = p.GetAccessibilityPixelRect(), dx = p.TranslationX * p.RenderingScale, dy = p.TranslationY * p.RenderingScale;
-    const left = open.Left - dx, top = open.Top - dy;
-    const at = p === control ? r : new SKRect(r.Left + dx, r.Top + dy, r.Right + dx, r.Bottom + dy);
-    if (Math.min(at.Right, left + open.Width) - Math.max(at.Left, left) <= 1 || Math.min(at.Bottom, top + open.Height) - Math.max(at.Top, top) <= 1) return true;
+    const open = p.GetAccessibilityPixelRect();
+    const left = open.Left - p.TranslationX * p.RenderingScale, top = open.Top - p.TranslationY * p.RenderingScale;
+    if (Math.min(r.Right, left + open.Width) - Math.max(r.Left, left) <= 1 || Math.min(r.Bottom, top + open.Height) - Math.max(r.Top, top) <= 1) return true;
   }
   return false;
 }

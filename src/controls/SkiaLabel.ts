@@ -1015,7 +1015,7 @@ export class SkiaLabel extends SkiaControl {
   override OnAccessibilityActivated(): void {
     const texts = this.Spans.filter((span) => span.Text.trim() !== "");
     if (texts.length === 0 || !texts.every((span) => span.HasTapHandler)) { super.OnAccessibilityActivated(); return; }
-    const r = this.GetAccessibilityPixelRect();
+    const r = this.OwnPixelRect();
     const center = new SKPoint((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
     const args = new TouchActionEventArgs();
     args.Type = "Released"; args.Location = center; args.StartingLocation = center; args.Scale = this.RenderingScale;

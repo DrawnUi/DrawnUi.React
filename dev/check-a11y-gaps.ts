@@ -129,6 +129,35 @@ class FakeCanvas {
     n = field(true, "hunter22", "Password");
     check("a password never gives its text", n?.Label === "Password" && n?.Text === undefined && !JSON.stringify({ l: n?.Label, h: n?.Hint, v: n?.Value }).includes("hunter22"), `${n?.Label}/${n?.Text}`);
   }
+  {
+    // a control's box on screen counts every parent's transform: a translated layout, a drawer mid-slide
+    const inner = box("Inner", Aria.RoleButton, 10, 10, 80, 30, true);
+    const moved = new SkiaLayer(); moved.WidthRequest = 200; moved.HeightRequest = 100; moved.TranslationX = 50; moved.TranslationY = 70; moved.AddSubView(inner);
+    const handle = box("Handle", Aria.RoleButton, 0, 5, 100, 40, true);
+    const drawer = new SkiaDrawer(); drawer.Direction = "FromBottom"; drawer.HeaderSize = 50; drawer.HeightRequest = 250; drawer.HorizontalOptions = "Fill"; drawer.VerticalOptions = "End"; drawer.Animated = false;
+    drawer.AddSubView(handle);
+    const { mgr, frame } = show(moved, drawer);
+    const at = (c: SkiaControl) => { const n = mgr.Snapshot.find((x) => x.Source === c); return n ? `${n.Rect.Left},${n.Rect.Top}` : "none"; };
+    frame(2);
+    check("a control inside a translated layout is boxed where it is drawn", at(inner) === "60,80", at(inner));
+    check("closed drawer: its header's box is where the header shows", at(handle) === "0,355", at(handle));
+    drawer.IsOpen = true; frame(10);
+    check("open drawer: the box is at the open place", at(handle) === "0,155", at(handle));
+    drawer.TranslationY = 100; frame(1);
+    check("mid-slide: the box follows the drawer", at(handle) === "0,255", at(handle));
+    drawer.IsOpen = false; frame(10);
+    check("closed again: the box is back at the header", at(handle) === "0,355", at(handle));
+  }
+  {
+    // what a field draws (typed text, placeholder, password dots) is not read again as a text of its own
+    SkiaLabel.DefaultAccessibilityRole = Aria.RoleText;
+    for (const password of [false, true]) {
+      const ed = Object.assign(new SkiaEditor(), { WidthRequest: 200, HeightRequest: 40, IsPassword: password, Text: "Ada", PlaceholderText: "Name" });
+      const { mgr } = show(ed);
+      check(`a ${password ? "password" : "plain"} field gives exactly one node`, mgr.Snapshot.length === 1 && mgr.Snapshot[0].Source === ed, mgr.Snapshot.map((n) => `${n.Role}:${n.Label}`).join("|"));
+    }
+    SkiaLabel.DefaultAccessibilityRole = undefined;
+  }
   surface.delete();
   console.log(failures ? `FAIL: ${failures} checks` : "OK: accessibility gaps");
   process.exit(failures ? 1 : 0);
