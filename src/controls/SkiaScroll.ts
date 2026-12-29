@@ -636,7 +636,10 @@ export class SkiaScroll extends SkiaControl {
     const f = field.GetAccessibilityPixelRect(), viewport = this.GetAccessibilityPixelRect();
     if (f.Width <= 0 || f.Height <= 0) return Number.NaN;
     const visibleBottom = Math.min(viewport.Bottom, top * k);
-    const need = (f.Bottom - visibleBottom) / k + this.AdaptToKeyboardGap;
+    // the gap only as far as the field still fits under the viewport's top: a field taller than the room keeps its bottom on
+    // the keyboard's top, never its top under what sits above the scroll (C# gap used = clamp(room - field, 0, gap))
+    const gap = Math.max(0, Math.min(this.AdaptToKeyboardGap, (visibleBottom - viewport.Top - f.Height) / k));
+    const need = (f.Bottom - visibleBottom) / k + gap;
     return need > 0 ? this.offsetY - need : Number.NaN;
   }
 
