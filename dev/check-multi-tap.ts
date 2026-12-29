@@ -100,6 +100,14 @@ class FakeCanvas {
     tap(500); tap(100);
     check("MultiTapped alone, without Tapped, still counts", log.multi === 1, `multi ${log.multi}`);
   }
+  {
+    // Enter, Space or a screen reader press the control (OnAccessibilityActivated): a tap at the current time
+    const { box, log } = scene(2);
+    box.OnAccessibilityActivated(); await new Promise((r) => setTimeout(r, 100)); box.OnAccessibilityActivated();
+    check("two quick keyboard / screen-reader presses: a double", log.multi === 1 && log.taps === 2, `multi ${log.multi}, taps ${log.taps}`);
+    await new Promise((r) => setTimeout(r, 450)); box.OnAccessibilityActivated();
+    check("a press 450 ms later starts a new series", log.multi === 1, `multi ${log.multi}`);
+  }
   let refused = false; try { new SkiaControl().NumberOfTaps = 0; } catch { refused = true; }
   check("a count below 1 is refused", refused);
 
