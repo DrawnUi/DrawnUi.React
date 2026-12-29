@@ -171,6 +171,12 @@ export class SkiaLayout extends SkiaControl {
   /** A row a scroll waits for (ScrollToIndex): measured ahead to it without waiting for the list to rest. */
   private mvWanted = -1;
   /**
+   * The measured rows of the other widths this list was measured at, for the same items: a grid sizing an Auto column
+   * measures the list at other widths first (unbounded, then narrow), and starting over at each width would throw away
+   * the rows measured at the real width in every frame, so the extent never left the estimate.
+   */
+  private widthStates = new Map<number, { items: readonly unknown[]; itemHeights: number[]; uniformHeight: number; mvHeights: Float64Array<ArrayBuffer>; mvPrefix: Float64Array<ArrayBuffer>; mvMeasured: number; mvSum: number; mvCount: number }>();
+  /**
    * MeasureVisible measures the rows past the screen ahead only once the list rested this long (ms); while it moves, only
    * the rows coming on screen are measured (on demand, in the frame that shows them). Single-thread hosts, where measuring
    * ahead competes with the frames of a scroll (drawnui-cross "MeasureVisible measuring ahead").
@@ -690,6 +696,19 @@ export class SkiaLayout extends SkiaControl {
     const w = isFinite(widthConstraint) ? widthConstraint - px : 0;
     const gap = this.Spacing * scale;
 
+    if (!this.structureDirty && this.measuredWidthPx !== w) {
+      const st = this.widthStates;
+      st.set(this.measuredWidthPx, { items, itemHeights: this.itemHeights, uniformHeight: this.uniformHeight, mvHeights: this.mvHeights, mvPrefix: this.mvPrefix, mvMeasured: this.mvMeasured, mvSum: this.mvSum, mvCount: this.mvCount });
+      if (st.size > 4) st.delete(st.keys().next().value!);
+      const saved = st.get(w);
+      if (saved && saved.items === items) {
+        st.delete(w);
+        this.MvCancelBackground(); this.mvWanted = -1;
+        this.measuredWidthPx = w;
+        ({ itemHeights: this.itemHeights, uniformHeight: this.uniformHeight, mvHeights: this.mvHeights, mvPrefix: this.mvPrefix, mvMeasured: this.mvMeasured, mvSum: this.mvSum, mvCount: this.mvCount } = saved);
+      }
+    }
+    if (this.structureDirty) this.widthStates.clear();
     if (this.structureDirty || this.measuredWidthPx !== w) {
       this.measuredWidthPx = w;
       this.itemHeights = [];

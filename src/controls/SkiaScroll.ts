@@ -903,7 +903,7 @@ export class SkiaScroll extends SkiaControl {
     if (!horizontal && layout.Type === "Column" && layout.Split <= 1) {
       // The virtualized list: cells past the viewport are not realized, the structure knows their offsets.
       itemStart = (layout.DrawingRect.Top - this.content.DrawingRect.Top + layout.GetItemOffsetPixels(i)) / scale;
-      itemSize = (layout.GetItemOffsetPixels(i + 1) - layout.GetItemOffsetPixels(i)) / scale;
+      itemSize = (layout.GetItemOffsetPixels(i + 1) - layout.GetItemOffsetPixels(i)) / scale - layout.Spacing; // the row, not its gap
     } else {
       // A templated Row / Wrap / Grid realizes every item (C# non-list layouts are not virtualized): read the cell's
       // arranged rect, like C# reads the structure cell's Destination.
