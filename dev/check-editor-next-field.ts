@@ -28,7 +28,7 @@ g.window = Object.assign(g.window ?? {}, {
 });
 g.requestAnimationFrame = () => 1;
 g.cancelAnimationFrame = () => {};
-g.document = { documentElement: { style: style() }, body: { style: style(), appendChild() {} }, createElement: () => { const ls: Record<string, ((e: unknown) => void)[]> = {}; const el = { style: style(), dataset: {}, setAttribute() {}, addEventListener: (t: string, f: (e: unknown) => void) => { (ls[t] ??= []).push(f); }, removeEventListener() {}, setSelectionRange() {}, focus() {}, blur() {}, remove() {}, value: "", fire: (t: string) => { for (const f of ls[t] ?? []) f({}); } }; created.push(el); return el; }, activeElement: null };
+g.document = { documentElement: { style: style() }, body: { style: style(), appendChild() {} }, createElement: () => { const ls: Record<string, ((e: unknown) => void)[]> = {}; const el = { style: style(), dataset: {}, setAttribute() {}, removeAttribute() {}, addEventListener: (t: string, f: (e: unknown) => void) => { (ls[t] ??= []).push(f); }, removeEventListener() {}, setSelectionRange() {}, focus() {}, blur() {}, remove() {}, value: "", fire: (t: string) => { for (const f of ls[t] ?? []) f({}); } }; created.push(el); return el; }, activeElement: null };
 g.ResizeObserver = class { observe() {} disconnect() {} };
 g.getComputedStyle = () => ({ overflowX: "visible", overflowY: "visible" });
 const element = {
