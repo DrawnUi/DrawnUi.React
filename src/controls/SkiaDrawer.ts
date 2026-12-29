@@ -1,6 +1,6 @@
 import type { SkiaControl } from "../core/SkiaControl";
 import { type GestureEventProcessingInfo, SKPoint, type SkiaGesturesParameters } from "../core/Gestures";
-import type { DrawerDirection } from "../core/Types";
+import type { DrawerDirection, SkiaCacheType } from "../core/Types";
 import { SnappingLayout } from "./SnappingLayout";
 
 /**
@@ -32,7 +32,10 @@ export class SkiaDrawer extends SnappingLayout {
   private childWasTapped = false;
   private hadDown = false;
 
-  constructor() { super(); this.HorizontalOptions = "Fill"; }
+  constructor() { super(); this.HorizontalOptions = "Fill"; this.AutoCache = true; }
+
+  /** C# AutoCache: while it slides the drawer moves one picture of itself (Operations), at rest it uses the app's UseCache. */
+  protected override AutoCacheType(): SkiaCacheType | undefined { return this.Views.length > 0 && this.MovesContent() ? "Operations" : undefined; }
 
   /** True when the drawer is open. Set it to open or close the drawer. */
   get IsOpen(): boolean { return this.isOpen; }

@@ -46,7 +46,7 @@ class FakeCanvas {
   }
   // card 50 casts a shadow 40 pt down: above the viewport its shadow still shows
   cards[50].Shadows = [{ X: 0, Y: 40, Blur: 4, Color: "#FF0000", Opacity: 1 }];
-  const scroll = new SkiaScroll(); scroll.Orientation = "Vertical"; scroll.Content = stack;
+  const scroll = new SkiaScroll(); scroll.Orientation = "Vertical"; scroll.Content = stack; scroll.AutoCache = false; // what is drawn live: at rest the AutoCache picture replays it (check:auto-cache)
   scroll._superview = fake as unknown as Canvas;
   const surface = CK.MakeSurface(W, H);
   const frame = () => {

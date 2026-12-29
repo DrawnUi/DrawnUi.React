@@ -294,10 +294,26 @@ export class SkiaControl {
   // ---- caching (same names as DrawnUi) ----
   /** What to cache for this subtree; see SkiaCacheType. Layouts default to None, SkiaLabel/SkiaSvg to Operations. */
   UseCache: SkiaCacheType = "None";
+  /**
+   * The control chooses its cache by its state instead of UseCache alone (C# AutoCache), and gives the app's UseCache
+   * back whenever it does not choose, or when AutoCache is set to false. On by default on SkiaScroll (Operations at rest)
+   * and SkiaDrawer (Operations while it moves).
+   */
+  AutoCache = false;
+  /** With AutoCache: the cache type for the control's current state; undefined = the app's UseCache. */
+  protected AutoCacheType(): SkiaCacheType | undefined { return undefined; }
+  private autoCacheLast?: SkiaCacheType;
   /** The cache type actually applied (None while caching is disabled globally). */
   get UsingCacheType(): SkiaCacheType {
     if (!Super.CacheEnabled) return "None";
-    switch (this.UseCache) {
+    let use = this.UseCache;
+    if (this.AutoCache) {
+      const auto = this.AutoCacheType();
+      // another type than in the frame before: what the old one recorded is not this state
+      if (auto !== this.autoCacheLast) { this.autoCacheLast = auto; this.cacheDirty = true; }
+      if (auto) use = auto;
+    }
+    switch (use) {
       case "None": return "None";
       case "Operations": case "OperationsFull": return "Operations";
       case "ImageDoubleBuffered": return "ImageDoubleBuffered";
