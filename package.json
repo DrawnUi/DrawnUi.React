@@ -208,6 +208,7 @@
     "check:row-height-from-content": "node dev/check.mjs dev/check-row-height-from-content.ts",
     "check:label-spaces": "node dev/check.mjs dev/check-label-spaces.ts",
     "check:list-middle-changes": "node dev/check.mjs dev/check-list-middle-changes.ts",
+    "check:image-color-effects": "node dev/check.mjs dev/check-image-color-effects.ts",
     "check:editor-rightpress": "node dev/check.mjs dev/check-editor-rightpress.ts",
     "browser:touch-contextmenu": "node dev/check-touch-contextmenu.mjs",
     "browser:text-selection": "node dev/check-text-selection.mjs",
