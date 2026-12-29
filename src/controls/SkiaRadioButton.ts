@@ -84,7 +84,8 @@ export class SkiaRadioButton extends SkiaToggle {
     if (s === "Cupertino") this.ViewOn.BackgroundColor = this.ColorThumbOn;
     else this.ViewOn.StrokeColor = this.ColorThumbOn;
     if (this.dot && s !== "Cupertino") this.dot.BackgroundColor = this.ColorThumbOn;
-    this.ViewOn.IsVisible = this.IsToggled;
+    // shown or hidden: the part measures again, a dot measured while hidden had no canvas scale yet
+    if (this.ViewOn.IsVisible !== this.IsToggled) { this.ViewOn.IsVisible = this.IsToggled; this.ViewOn.Update(); }
     this.ViewText.Text = this.text;
     this.ViewText.TextColor = this.textColor;
     this.Update();
