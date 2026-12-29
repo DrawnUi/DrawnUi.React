@@ -510,6 +510,22 @@ export class SkiaControl {
   // ---- gesture events (single handler each; C# events map to one callback prop) ----
   Tapped?: (sender: SkiaControl, e: ControlTappedEventArgs) => void;
   /**
+   * Runs on the last tap of a series of NumberOfTaps quick taps (C# OnTapped(numberOfTaps, ...)); counting then starts
+   * over, so four quick taps are two doubles. Tapped still runs on every tap at once. Two taps follow each other when the
+   * pause between them is at most MultiTapGapMs, they land within 40 points of each other and, in a recycled cell, on the
+   * same item.
+   */
+  MultiTapped?: (sender: SkiaControl, e: ControlTappedEventArgs) => void;
+  private numberOfTaps = 2;
+  /** Taps in a MultiTapped series, 1 or more. Default: 2. */
+  get NumberOfTaps(): number { return this.numberOfTaps; }
+  set NumberOfTaps(v: number) { if (!(v >= 1)) throw new RangeError(`NumberOfTaps must be 1 or more, got ${v}`); this.numberOfTaps = Math.floor(v); }
+  /** Longest pause between two taps of a MultiTapped series, ms; negative = SkiaControl.MultiTapGapMsDefault. Default: -1. */
+  MultiTapGapMs = -1;
+  /** App-wide pause between two taps of a series, ms (C# TouchEffect.MultiTapGapMsDefault). Default: 350. */
+  static MultiTapGapMsDefault = 350;
+  private multiTap?: { count: number; time: number; x: number; y: number; item: unknown };
+  /**
    * Context-menu request over this control (right click, long press on touch, Menu key). Return true to handle it:
    * the browser's own canvas menu is suppressed. Routed deepest child first, then parents, then Canvas.ContextMenu.
    * Not in DrawnUi.Net (a web concept).
@@ -785,7 +801,7 @@ export class SkiaControl {
    */
   get AccessibilityCanInteract(): boolean { return (this.accessibilityCanInteract ?? this.DefaultAccessibilityCanInteract()) && this.CanReceiveGesture("Tapped"); }
   set AccessibilityCanInteract(v: boolean) { if (this.accessibilityCanInteract !== v) { this.accessibilityCanInteract = v; this.AccessibilityChanged(); } }
-  protected DefaultAccessibilityCanInteract(): boolean { return !!this.Tapped; }
+  protected DefaultAccessibilityCanInteract(): boolean { return !!this.Tapped || !!this.MultiTapped; }
   /**
    * Whether the mouse at this point (pixels, relative to DrawingRect's origin) is over something tappable, for the
    * host's pointer cursor. Default: the control as a whole (AccessibilityCanInteract); SkiaLabel adds its tappable spans.
@@ -1807,13 +1823,27 @@ export class SkiaControl {
 
   /** Fires Tapped (after AnimationTapped feedback); true when a handler existed (= consumed), like DrawnUi SendTapped. */
   protected SendTapped(args: SkiaGesturesParameters, apply: GestureEventProcessingInfo): boolean {
-    if (!this.Tapped) return false;
+    if (!this.Tapped && !this.MultiTapped) return false;
+    if (!this.Tapped) { this.CountMultiTap(args, apply); return true; }
     if (this.AnimationTapped === "Ripple" && SkiaControl.IsPrimaryPointer(args)) {
       const pts = this.GetOffsetInsideControlInPoints(apply.MappedLocation, apply.ChildOffset);
       this.PlayRippleAnimation(this.TouchEffectColor, pts.X, pts.Y, true, this.AnimationTappedSpeed);
     }
     this.Tapped(this, new ControlTappedEventArgs(this, args, apply));
+    if (this.MultiTapped) this.CountMultiTap(args, apply);
     return true;
+  }
+
+  /** C# MultiTapCounter: adds the tap, runs MultiTapped when it completes a series. */
+  private CountMultiTap(args: SkiaGesturesParameters, apply: GestureEventProcessingInfo): void {
+    const tap = args.Event, last = this.multiTap;
+    let item: unknown; for (let p: SkiaControl | undefined = this; p && item === undefined; p = p.Parent as SkiaControl | undefined) item = p.BindingContext;
+    const gap = this.MultiTapGapMs < 0 ? SkiaControl.MultiTapGapMsDefault : this.MultiTapGapMs;
+    const distance = 40 * (this.RenderingScale || 1), dx = tap.Location.X - (last?.x ?? 0), dy = tap.Location.Y - (last?.y ?? 0);
+    const follows = !!last && last.count > 0 && tap.Timestamp - last.time <= gap && dx * dx + dy * dy <= distance * distance && item === last.item;
+    const count = follows ? last!.count + 1 : 1;
+    this.multiTap = { count: count >= this.numberOfTaps ? 0 : count, time: tap.Timestamp, x: tap.Location.X, y: tap.Location.Y, item };
+    if (count >= this.numberOfTaps) this.MultiTapped?.(this, new ControlTappedEventArgs(this, args, apply));
   }
 
   /** Canvas-pixel touch location -> points relative to this control's top-left. */
