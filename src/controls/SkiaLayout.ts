@@ -493,31 +493,46 @@ export class SkiaLayout extends SkiaControl {
 
     // fit-content of the children on the cross axis (Fill children included, drawnui-cross 6an)
     let fitW = 0, fitH = 0;
-    const visible: LayoutChild[] = [];
-    for (const v of this.LayoutViews()) {
-      if (!v.IsVisible) continue;
+    const visible: LayoutChild[] = this.LayoutViews().filter((v) => v.IsVisible);
+    n = visible.length;
+    // C# CalculateFillSpace: on a bounded main axis, children that Fill it with no size request share what the others
+    // leave (each measured in its share); on an unbounded one (scroll content) they measure their content. Not in
+    // templated layouts, as in C#
+    const column = this.Type === "Column", row = this.Type === "Row";
+    const mainFill = (v: LayoutChild) => (column ? v.VerticalOptions === "Fill" && v.HeightRequest < 0 : row && v.HorizontalOptions === "Fill" && v.WidthRequest < 0);
+    const mainRoom = column ? h : row ? w : Infinity;
+    const fills = !this.IsTemplated && isFinite(mainRoom) ? visible.filter(mainFill).length : 0; // C# hasFillHandling = !isTemplated
+    let slot = Infinity;
+    if (fills > 0) {
+      let used = Math.max(0, n - 1) * gap;
+      for (const v of visible) if (!mainFill(v)) used += (column ? v.Measure(w, Infinity, scale).Pixels.Height : v.Measure(Infinity, h, scale).Pixels.Width);
+      slot = Math.max(0, mainRoom - used) / fills;
+    }
+    const slotOf = (v: LayoutChild) => (fills > 0 && mainFill(v) ? slot : Infinity);
+    for (const v of visible) {
       let s: ScaledSize;
-      if (this.Type === "Column") { s = v.Measure(w, Infinity, scale); cw = Math.max(cw, s.Pixels.Width); ch += s.Pixels.Height; }
-      else if (this.Type === "Row") { s = v.Measure(Infinity, h, scale); cw += s.Pixels.Width; ch = Math.max(ch, s.Pixels.Height); }
+      if (column) { s = v.Measure(w, slotOf(v), scale); cw = Math.max(cw, s.Pixels.Width); ch += s.Pixels.Height; }
+      else if (row) { s = v.Measure(slotOf(v), h, scale); cw += s.Pixels.Width; ch = Math.max(ch, s.Pixels.Height); }
       else { s = v.Measure(w, h, scale); cw = Math.max(cw, s.Pixels.Width); ch = Math.max(ch, s.Pixels.Height); }
       fitW = Math.max(fitW, v.FitPixels.Width); fitH = Math.max(fitH, v.FitPixels.Height);
-      visible.push(v);
-      n++;
     }
     // a stack that sizes itself on its cross axis (no request, not Fill, or Fill on an unbounded axis) is as wide / tall
     // as its widest / tallest child needs; its Fill children are measured again at that size, so their wrapped heights /
     // widths are the drawn ones
     if (this.Type === "Column" && (this.HorizontalOptions !== "Fill" || !isFinite(w)) && this.WidthRequest < 0 && this.LockRatio === 0) {
-      const size = isFinite(w) ? Math.min(fitW, w) : fitW;
+      let size = isFinite(w) ? Math.min(fitW, w) : fitW;
+      // only Fill children with no width of their own: the stack takes the width it is given (C# sawFillX)
+      if (size <= 0 && !this.IsTemplated && isFinite(w) && visible.some((v) => v.HorizontalOptions === "Fill")) size = w;
       if (size !== cw) {
         cw = size; ch = 0;
-        for (const v of visible) ch += (v.HorizontalOptions === "Fill" && v.WidthRequest < 0 ? v.Measure(size, Infinity, scale) : v.MeasuredSize).Pixels.Height;
+        for (const v of visible) ch += (v.HorizontalOptions === "Fill" && v.WidthRequest < 0 ? v.Measure(size, slotOf(v), scale) : v.MeasuredSize).Pixels.Height;
       }
     } else if (this.Type === "Row" && (this.VerticalOptions !== "Fill" || !isFinite(h)) && this.HeightRequest < 0 && this.LockRatio === 0) {
-      const size = isFinite(h) ? Math.min(fitH, h) : fitH;
+      let size = isFinite(h) ? Math.min(fitH, h) : fitH;
+      if (size <= 0 && !this.IsTemplated && isFinite(h) && visible.some((v) => v.VerticalOptions === "Fill")) size = h;
       if (size !== ch) {
         ch = size; cw = 0;
-        for (const v of visible) cw += (v.VerticalOptions === "Fill" && v.HeightRequest < 0 ? v.Measure(Infinity, size, scale) : v.MeasuredSize).Pixels.Width;
+        for (const v of visible) cw += (v.VerticalOptions === "Fill" && v.HeightRequest < 0 ? v.Measure(slotOf(v), size, scale) : v.MeasuredSize).Pixels.Width;
       }
     } else if (this.Type !== "Column" && this.Type !== "Row" && this.LockRatio === 0) {
       // a layer without its own size on an axis is as big as its children there, where a Fill child with no content of

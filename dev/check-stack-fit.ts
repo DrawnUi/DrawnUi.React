@@ -4,7 +4,7 @@
 // ones are then laid out at the stack's size and re-measured, nothing overlaps; an empty Fill child never widens it.
 import { readFileSync } from "node:fs";
 import {
-  Super, SKRect, SkiaAccessibilityManager, HoverManager, SkiaLayout, SkiaLabel, SkiaShape, SkiaButton, Thickness,
+  Super, SKRect, SkiaAccessibilityManager, HoverManager, SkiaLayout, SkiaScroll, SkiaLabel, SkiaShape, SkiaButton, Thickness,
   type Canvas, type AnimatorBase, type SkiaControl,
 } from "../src/index.ts";
 
@@ -125,14 +125,26 @@ const LONG = "DrawnUI draws every pixel itself: text is shaped and rasterized by
   }
 
   {
-    // a Fill Column on an unbounded axis (inside a Row) sizes by content too: its Fill divider takes the title's width
+    // a Fill Column in a Row that has room takes the room the Row gives it (C# CalculateFillSpace), its divider too
     const row = new SkiaLayout(); row.Type = "Row";
     const c = column(false); c.HorizontalOptions = "Fill";
     const title = text("Fill on an unbounded axis", false);
     const divider = new SkiaShape(); divider.HorizontalOptions = "Fill"; divider.HeightRequest = 1; divider.BackgroundColor = "#888888";
     c.AddSubView(title); c.AddSubView(divider); row.AddSubView(c);
     layout(row);
-    check("a Fill Column in a Row (unbounded width) is as wide as its title, the divider too", Math.abs(c.DrawingRect.Width - title.DrawingRect.Width) < 0.5 && Math.abs(divider.DrawingRect.Width - title.DrawingRect.Width) < 0.5,
+    check("a Fill Column in a Row with room takes the whole width, the divider too", Math.abs(c.DrawingRect.Width - W) < 0.5 && Math.abs(divider.DrawingRect.Width - W) < 0.5,
+      `stack ${c.DrawingRect.Width}, title ${title.DrawingRect.Width}, divider ${divider.DrawingRect.Width}`);
+  }
+  {
+    // a Fill Column on an unbounded axis (a Row in a horizontal scroll) sizes by content: its Fill divider takes the title's width
+    const row = new SkiaLayout(); row.Type = "Row";
+    const c = column(false); c.HorizontalOptions = "Fill";
+    const title = text("Fill on an unbounded axis", false);
+    const divider = new SkiaShape(); divider.HorizontalOptions = "Fill"; divider.HeightRequest = 1; divider.BackgroundColor = "#888888";
+    c.AddSubView(title); c.AddSubView(divider); row.AddSubView(c);
+    const sc = new SkiaScroll(); sc.Orientation = "Horizontal"; sc.HeightRequest = 100; sc.Content = row;
+    layout(sc);
+    check("a Fill Column in a Row in a horizontal scroll is as wide as its title, the divider too", Math.abs(c.DrawingRect.Width - title.DrawingRect.Width) < 0.5 && Math.abs(divider.DrawingRect.Width - title.DrawingRect.Width) < 0.5,
       `stack ${c.DrawingRect.Width}, title ${title.DrawingRect.Width}, divider ${divider.DrawingRect.Width}`);
   }
 
