@@ -348,13 +348,13 @@ export class SkiaAccessibilityManager {
   private remembered?: { Group: SkiaControl; Holder: SkiaControl; Item: unknown };
 
   /** The templated list item behind `node`: the group, the layout holding the rows, and the item the row shows. */
-  private static ItemFocus(node: SkiaControl): { Group: SkiaControl; Holder: SkiaControl; Item: unknown } | undefined {
+  private static ItemFocus(node: SkiaControl): { Group: SkiaControl; Holder: SkiaControl; Item: unknown; Index: number; Count: number } | undefined {
     const found = SkiaAccessibilityManager.TryFindGroup(node);
     if (!found || !asLayout(found.Holder)?.IsTemplated || found.Item.BindingContext === undefined) return undefined;
-    return { Group: found.Group, Holder: found.Holder, Item: found.Item.BindingContext };
+    return { Group: found.Group, Holder: found.Holder, Item: found.Item.BindingContext, Index: found.Item.ContextIndex, Count: asLayout(found.Holder)?.ItemsSource?.length ?? 0 };
   }
 
-  private focusItem?: { Group: SkiaControl; Holder: SkiaControl; Item: unknown; Node: SkiaControl };
+  private focusItem?: { Group: SkiaControl; Holder: SkiaControl; Item: unknown; Index: number; Count: number; Node: SkiaControl };
 
   /**
    * Frame end: the focused row of a recycled list still shows the item it was focused for. When the row got another item,
@@ -370,7 +370,11 @@ export class SkiaAccessibilityManager {
     const cell = SkiaAccessibilityManager.TryFindGroup(node)?.Item;
     if (cell && cell.BindingContext === tracked.Item && !node.IsDisposed) return;
     this.focusItem = undefined;
-    const index = asLayout(tracked.Holder)?.ItemsSource?.indexOf(tracked.Item) ?? -1;
+    const source = asLayout(tracked.Holder)?.ItemsSource;
+    let index = source?.indexOf(tracked.Item) ?? -1;
+    // its item object was replaced (a new object for the same row, immutable state; nothing added or removed): the row at
+    // the same index keeps it
+    if (index < 0 && source && source.length === tracked.Count && tracked.Index >= 0 && tracked.Index < source.length) index = tracked.Index;
     // a keyboard move on the way (End, Page): the target takes the focus once drawn, the old row only lets it go
     const moving = this.groupRequest?.Group === tracked.Holder;
     const row = index >= 0 && !moving ? ItemAt(tracked.Holder, index) : undefined;
@@ -379,7 +383,7 @@ export class SkiaAccessibilityManager {
     this.FocusedNode = undefined;
     for (const cb of this.keyboardFocusRequested) cb(undefined);
     this.dirty = true;
-    if (index >= 0 || moving) this.Remember({ Group: tracked.Group, Holder: tracked.Holder, Item: tracked.Item });
+    if (index >= 0 || moving) this.Remember({ Group: tracked.Group, Holder: tracked.Holder, Item: index >= 0 ? source![index] : tracked.Item });
   }
 
   private Remember(item: { Group: SkiaControl; Holder: SkiaControl; Item: unknown }): void {
