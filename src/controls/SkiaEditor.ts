@@ -331,8 +331,11 @@ export class SkiaEditor extends SkiaShape {
     this.ClampScroll(inner);
     const l = this.Label.MeasuredSize.Pixels;
     const lw = this.IsMultiline ? inner.Width : Math.max(l.Width, inner.Width);
-    const lh = Math.max(l.Height, inner.Height);
-    this.Label.Arrange(SKRect.Create(inner.Left - this.scrollX, inner.Top - this.scrollY, lw, lh), -1, -1, scale);
+    // the text sits in the padded box by VerticalTextAlignment (as in Rust); taller than the box it starts at the top
+    const free = inner.Height - l.Height;
+    const y = this.verticalTextAlignment === "Center" ? Math.max(0, free / 2) : this.verticalTextAlignment === "End" ? Math.max(0, free) : 0;
+    const lh = Math.max(l.Height, inner.Height - y);
+    this.Label.Arrange(SKRect.Create(inner.Left - this.scrollX, inner.Top + y - this.scrollY, lw, lh), -1, -1, scale);
     if (this.placeholder.IsVisible) this.placeholder.Arrange(inner, -1, -1, scale);
   }
 
