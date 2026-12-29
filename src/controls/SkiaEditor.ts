@@ -311,7 +311,8 @@ export class SkiaEditor extends SkiaShape {
     const aligns = this.horizontalTextAlignment !== "Start" || SkiaLabel.FirstStrongIsRtl(this.Label.Text);
     const minWidth = !this.IsMultiline && aligns && isFinite(innerW) && innerW > 0 ? innerW / scale : -1;
     if (this.Label.MinimumWidthRequest !== minWidth) { this.Label.MinimumWidthRequest = minWidth; this.Label.NeedMeasure = true; }
-    const labelSize = this.Label.Measure(this.IsMultiline ? innerW : Infinity, Infinity, scale);
+    this.labelWidthPx = this.IsMultiline ? innerW : Infinity;
+    const labelSize = this.Label.Measure(this.labelWidthPx, Infinity, scale);
     if (this.placeholder.IsVisible) this.placeholder.Measure(innerW, Infinity, scale);
     const lineH = this.Label.MeasuredLineHeight || this.placeholder.MeasuredLineHeight || this.GetSingleLineHeightPts() * scale;
     let contentH = lineH * (this.maxLines > 0 ? this.maxLines : 1);
@@ -364,7 +365,10 @@ export class SkiaEditor extends SkiaShape {
   // Rules shared with DrawnUi.Rust (drawnui-cross 6ak): boxes are visual, the caret at index i is the trailing edge of
   // character i - 1 on its line (the leading edge of the first character at a line start), taps and Left / Right go to
   // the grapheme boundary whose caret x is nearest.
+  private labelWidthPx?: number;
   private Boxes(): GlyphBox[] {
+    // text typed since the last frame: laid out now, so a key right after the letters moves over them (not the old layout)
+    if (this.Label.NeedMeasure && this.labelWidthPx !== undefined) this.Label.Measure(this.labelWidthPx, Infinity, this.RenderingScale);
     if (this.layoutVersion !== this.Label.LayoutVersion) {
       this.boxes = this.Label.GetGlyphBoxes(); this.layoutVersion = this.Label.LayoutVersion;
       this.boxAt.clear(); this.boxEnd.clear();
