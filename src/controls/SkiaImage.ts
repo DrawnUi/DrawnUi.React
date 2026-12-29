@@ -23,10 +23,10 @@ export class SkiaImage extends SkiaControl {
   ColorTint: Color = Colors.Transparent;
   /** How the tint color blends with the picture. Default: SrcIn. */
   EffectBlendMode: BlendMode = "SrcIn";
-  /** Amount for the Darken effect. Default: 5. */
-  Darken = 5;
-  /** Amount for the Lighten effect. Default: 5. */
-  Lighten = 5;
+  /** For the Darken effect: the share of black added, 0 = as it is, 1 = black. Default: 0.2. */
+  Darken = 0.2;
+  /** For the Lighten effect: the share of white added, 0 = as it is, 1 = white. Default: 0.2. */
+  Lighten = 0.2;
   /** Amount for the Contrast effect. 1 = unchanged. */
   Contrast = 1;
   /** Amount for the Brightness effect. 1 = unchanged. */
