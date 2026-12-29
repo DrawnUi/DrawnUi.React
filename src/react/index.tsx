@@ -391,7 +391,7 @@ function AccessibilityOverlay({ view }: { view: CanvasView }) {
             onContextMenu={(e) => { if (view.OpenContextMenuFromKeyboard(n.Source, e.nativeEvent)) e.preventDefault(); }}
             onKeyDown={(e) => {
               // the canvas navigation gets the key first; the app's KeyDown runs after it with IsKeyHandled (6az)
-              if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (activate()) KeyboardManager.MarkKeyHandled(e.nativeEvent.code); }
+              if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (view.AccessibilityManager.ActivateFromKeyboard(n.Source)) KeyboardManager.MarkKeyHandled(e.nativeEvent.code); }
               else if (e.key === "Tab" && view.AccessibilityManager.KeyboardScope) {
                 // an open popup window keeps the keyboard: Tab goes round its stops (a menu is one stop)
                 e.preventDefault();

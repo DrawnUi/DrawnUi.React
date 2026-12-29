@@ -184,7 +184,17 @@ export class SkiaAccessibilityManager {
 
   /** Last focused node of each group: where Tab enters the group. */
   private readonly groupFocus = new WeakMap<SkiaControl, SkiaControl>();
-  private groupRequest?: { Group: SkiaControl; Scroll?: GroupScroll; Index: number; Step: number; Deadline: number; ScrollIssued: boolean };
+  private groupRequest?: { Group: SkiaControl; Scroll?: GroupScroll; Index: number; Step: number; Deadline: number; ScrollIssued: boolean; Activate?: boolean };
+
+  /**
+   * Enter / Space on `node` from the keyboard: while the keyboard is still on its way to another item of the same group
+   * (End, Home, a far arrow jump), the activation goes to that item once it has the focus.
+   */
+  ActivateFromKeyboard(node: SkiaControl): boolean {
+    const r = this.groupRequest;
+    if (r && IsInside(node, r.Group)) { r.Activate = true; node.Superview?.Update(); return true; }
+    return SkiaAccessibilityManager.Activate(node);
+  }
 
   /**
    * The arrow-key group around `control`: its nearest ancestor with a composite role (Aria.IsCompositeRole, e.g.
@@ -397,12 +407,14 @@ export class SkiaAccessibilityManager {
     KeyboardManager.UnsubscribeNavigation(this.onRememberedKey);
   }
 
-  /** Keys while the remembered item has no row: the arrows, Home, End and Page go on from it; Enter and Space do nothing. */
+  /** Keys while the remembered item has no row: the arrows, Home, End and Page go on from it; Enter and Space act only on a move's target. */
   private readonly onRememberedKey = (key: InputKey, e: KeyboardEvent): boolean => {
     const r = this.remembered;
     if (!r || KeyboardManager.IsOwnedByElement(e) || e.defaultPrevented) return false;
     if (r.Holder.IsDisposed) { this.Forget(); return false; }
     const pending = this.groupRequest?.Group === r.Holder ? this.groupRequest.Index : -1; // an arrow during a move goes on from its target
+    // Enter / Space during a move (End, then Enter at once): it acts on the item the keyboard is moving to
+    if (pending >= 0 && (e.key === "Enter" || e.key === " ")) { this.groupRequest!.Activate = true; e.preventDefault(); return true; }
     const index = pending >= 0 ? pending : asLayout(r.Holder)?.ItemsSource?.indexOf(r.Item) ?? -1;
     if (index < 0) { this.Forget(); return false; } // the item was removed from the list
     if (!this.MoveByIndex(r.Group, r.Holder, undefined, index, key)) return false;
@@ -571,7 +583,7 @@ export class SkiaAccessibilityManager {
     const cell = ItemAt(request.Group, request.Index);
     if (cell && IsDrawn(cell)) {
       const node = FindTarget(cell);
-      if (node) { this.groupRequest = undefined; this.FocusFromKeyboard(node, scale, w, h); return; }
+      if (node) { this.groupRequest = undefined; this.FocusFromKeyboard(node, scale, w, h); if (request.Activate) SkiaAccessibilityManager.Activate(node); return; }
       // this item cannot take input: go on to the next one in the same direction
       request.Index += request.Step;
       if (request.Index < 0 || request.Index >= ItemCount(request.Group)) { this.groupRequest = undefined; return; }
