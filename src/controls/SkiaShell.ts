@@ -222,6 +222,8 @@ interface PageEntry {
   /** Arguments that cannot travel in the route string (objects), kept for the page's whole life. */
   Memory?: ShellArguments;
   Host: SkiaLayer;
+  /** What had the keyboard when this page was pushed: it gets it back when the page goes. */
+  Opener?: SkiaControl;
   Body: SkiaLayer;
   /** No bar with ShowNavBar false. */
   Bar?: SkiaLayer;
@@ -941,6 +943,9 @@ export class SkiaShell extends SkiaLayer {
 
   private RemovePageHost(p: PageEntry): void {
     if (p.Host.IsDisposed) return;
+    // the keyboard was on this page (or nowhere): back to what opened it; a focus the app sets later wins
+    const mgr = this.Superview?.AccessibilityManager, keyboard = mgr?.FocusedNode, opener = p.Opener;
+    if (mgr && opener && !opener.IsDisposed && (!keyboard || keyboard.IsDisposed || IsInsideOf(keyboard, p.Host))) mgr.RequestKeyboardFocus(opener);
     this.RemoveSubView(p.Host);
     this.Detach(p.Content);
     this.Detach(p.BarContent);
@@ -1011,6 +1016,8 @@ export class SkiaShell extends SkiaLayer {
     if (!this.CanNavigate(full, "Push", undefined, s[s.length - 1]?.Host)) return;
     const entry = this.CreatePage(full, args ? { ...fromRoute, ...args } : undefined, this.selected, s.length === 0);
     if (!entry) return;
+    const keyboard = this.Superview?.AccessibilityManager.FocusedNode;
+    if (keyboard && !keyboard.IsDisposed) entry.Opener = keyboard;
     Send(entry.Content, "OnAppearing");
     s.push(entry);
     this.PushHistory("page", this.NavigationStack);
@@ -1328,3 +1335,5 @@ export class SkiaShell extends SkiaLayer {
     })();
   }
 }
+
+function IsInsideOf(c: SkiaControl, root: SkiaControl): boolean { for (let p: SkiaControl | undefined = c; p; p = p.Parent) if (p === root) return true; return false; }
