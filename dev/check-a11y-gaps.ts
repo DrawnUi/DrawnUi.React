@@ -116,6 +116,19 @@ class FakeCanvas {
     o = frame(10); check(`closed again (header ${header})`, o === closed, o);
   }
   {
+    // a modal that closes on a tap of its backdrop, opened while the keyboard is in use: the keyboard goes to its first
+    // control, never to the backdrop layer itself (the overlay gives that one no element, the focus fell to the canvas)
+    const opener = box("Close trip", Aria.RoleButton, 0, 0, 100, 40, true);
+    const { mgr, frame } = show(opener);
+    let focused = "none"; mgr.OnKeyboardFocusRequested((n) => { focused = n?.AccessibilityLabel ?? "none"; });
+    mgr.NotifyFocused(opener); frame(2);
+    const modal = new SkiaLayer(); modal.HorizontalOptions = "Fill"; modal.VerticalOptions = "Fill"; modal.AccessibilityModal = true; modal.AccessibilityLabel = "Discard?"; modal.Tapped = () => {};
+    modal.AddSubView(box("Keep editing", Aria.RoleButton, 0, 100, 100, 40, true));
+    opener.Parent!.AddSubView(modal);
+    frame(5);
+    check("a modal opened from the keyboard takes it to its first control", focused === "Keep editing", focused);
+  }
+  {
     // a sheet always flagged AccessibilityModal counts only once its drawer slides it in (C# ASheetAlwaysFlaggedModal_...)
     const sheet = new SkiaLayer(); sheet.VerticalOptions = "Fill"; sheet.HorizontalOptions = "Fill"; sheet.BackgroundColor = "#FFFFFF"; sheet.AccessibilityModal = true; sheet.AccessibilityLabel = "Sheet";
     sheet.AddSubView(box("Close", Aria.RoleButton, 0, 5, 100, 40, true));

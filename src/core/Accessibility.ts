@@ -547,7 +547,8 @@ export class SkiaAccessibilityManager {
       const inside = (c: SkiaControl) => { for (let p: SkiaControl | undefined = c; p; p = p.Parent) if (p === root) return true; return false; };
       const choice = (role: string) => role === Aria.RoleRadio || role === Aria.RoleMenuItemRadio || role === "option" || role === "tab";
       // a popup: the items of its arrow-key group; a modal: its first control that takes input
-      const items = this.Snapshot.filter((n) => n.CanInteract && inside(n.Source) && (this.focusAnyInside || SkiaAccessibilityManager.TryFindGroup(n.Source)));
+      // never the modal layer itself (a backdrop that closes it on a tap): the overlay gives it no element to focus
+      const items = this.Snapshot.filter((n) => n.CanInteract && n.Source !== root && inside(n.Source) && (this.focusAnyInside || SkiaAccessibilityManager.TryFindGroup(n.Source)));
       const target = items.find((n) => n.IsPressed === true && choice(n.Role)) ?? items[0];
       if (target) { this.FocusFromKeyboard(target.Source, scale, w, h); return; }
       // a modal with nothing to take input yet (its buttons show a moment later): looked at again on the next frames, for a moment
