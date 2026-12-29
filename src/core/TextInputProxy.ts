@@ -120,6 +120,7 @@ export class TextInputProxy {
     if (TextInputProxy.owner !== editor) return;
     TextInputProxy.owner = undefined;
     const el = TextInputProxy.element;
+    if (el) { el.setAttribute("aria-hidden", "true"); el.removeAttribute("aria-label"); el.removeAttribute("aria-description"); }
     if (!el || document.activeElement !== el) return;
     // a touch press may be moving to another field: the input keeps focus (the keyboard stays up, no hide and show) until
     // the touch ends (AfterTouchEnd); with no field then, it lets go
@@ -144,6 +145,11 @@ export class TextInputProxy {
     const hints: Record<string, string> = { Done: "done", Go: "go", Next: "next", Search: "search", Send: "send" };
     el.enterKeyHint = hints[editor.ReturnType] ?? (editor.IsMultiline ? "enter" : "done");
     el.spellcheck = editor.IsSpellCheckEnabled;
+    // while it has the focus a screen reader is on this input: it carries the field's name (hidden again on Detach)
+    el.removeAttribute("aria-hidden");
+    Attr(el, "aria-label", editor.AccessibilityLabel);
+    Attr(el, "aria-description", editor.AccessibilityHint);
+    el.setAttribute("aria-multiline", String(editor.IsMultiline));
   }
 
   /** Editor text / selection changed: mirror it (never while an IME composition is in flight). */
@@ -218,3 +224,5 @@ export class TextInputProxy {
     if (TextInputProxy.owner) TextInputProxy.Sync(TextInputProxy.owner);
   }
 }
+
+function Attr(el: HTMLElement, name: string, value: string | undefined): void { if (value) el.setAttribute(name, value); else el.removeAttribute(name); }
