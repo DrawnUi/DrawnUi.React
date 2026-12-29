@@ -389,11 +389,21 @@ export class SkiaLabel extends SkiaControl {
         if (p > 0) { const next: Paragraph = []; if (seps[p - 1] === "\u2028") next.LineBreak = true; paragraphs.push(next); }
         const para = paragraphs[paragraphs.length - 1];
         const words = parts[p].split(" ");
+        // every space is kept: one is the gap before a word, more go into the word's text (at a paragraph's start all)
+        let prev = -1, last: Token | undefined;
         for (let w = 0; w < words.length; w++) {
           if (words[w] === "") continue;
-          para.push({ Text: words[w], Fonts: fonts, Span: span, SpaceBefore: w > 0 || (para.length > 0 && parts[p].startsWith(" ")) });
+          const spaces = prev < 0 ? w : w - prev;
+          prev = w;
+          const lead = para.length === 0 ? spaces : spaces - 1;
+          last = { Text: lead > 0 ? " ".repeat(lead) + words[w] : words[w], Fonts: fonts, Span: span, SpaceBefore: para.length > 0 && spaces > 0 };
+          para.push(last);
         }
-        if (parts[p].endsWith(" ") && para.length > 0) para[para.length - 1].TrailingSpace = true;
+        const trailing = prev < 0 ? 0 : words.length - 1 - prev;
+        // one trailing space stays the gap before the next span's word; several are text
+        if (trailing > 1 && last) last.Text += " ".repeat(trailing);
+        else if (trailing === 1 && last) last.TrailingSpace = true;
+        else if (parts[p].endsWith(" ") && para.length > 0) para[para.length - 1].TrailingSpace = true;
       }
     };
     if (this.Spans.length > 0) {
@@ -549,6 +559,9 @@ export class SkiaLabel extends SkiaControl {
   static FirstStrongIsRtl(text: string): boolean {
     for (const ch of text) {
       const cp = ch.codePointAt(0)!;
+      // direction marks count as the first strong letter: LRM left to right, RLM and ALM right to left
+      if (cp === 0x200e) return false;
+      if (cp === 0x200f || cp === 0x061c) return true;
       if (IsRtl(cp)) return true;
       if (/\p{L}/u.test(ch)) return false;
     }
