@@ -210,7 +210,8 @@ export class SkiaLayout extends SkiaControl {
     const k = n - o;
     const scale = this.RenderingScale, gap = this.Spacing * scale, w = this.measuredWidthPx;
     if (this.MeasureItemsStrategy === "MeasureFirst" && this.uniformHeight <= 0) return false;
-    const sameAt = (offset: number) => old[0] === items[offset] && old[o - 1] === items[offset + o - 1] && old[o >> 1] === items[offset + (o >> 1)];
+    // every old item at its place: a sample would miss a row replaced in the same change (it would keep the old height)
+    const sameAt = (offset: number) => { for (let i = 0; i < o; i++) if (old[i] !== items[offset + i]) return false; return true; };
     if (sameAt(0)) {
       // append: heights of the new tail are measured lazily (MeasureAll now, MeasureVisible on demand / in idle time)
       this.ChildrenFactory.UpdateItems(items);
