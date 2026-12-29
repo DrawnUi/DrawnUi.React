@@ -805,10 +805,13 @@ export class SkiaLayout extends SkiaControl {
 
   /** Binds a cell to items[index] (through the adapter, so MeasureFirst's cell 0 stays realized) and measures it. */
   private MeasureItem(index: number, widthPx: number, scale: number): number {
+    // a row already on screen keeps its cell: giving it back would rebind the visible rows to other cells on every full
+    // measure (a SkiaGrid around the scroll measures again), and the keyboard focus would sit on a row of another item
+    const shown = this.ChildrenFactory.GetViewForIndex(index)?.ContextIndex === index;
     const view = this.ChildrenFactory.GetOrCreateViewForIndex(index);
     if (!view) return 0;
     const h = view.Measure(widthPx, Infinity, scale).Pixels.Height;
-    if (this.MeasureItemsStrategy === "MeasureAll" && this.RecyclingTemplate === "Enabled") this.ChildrenFactory.ReleaseViewAt(index);
+    if (!shown && this.MeasureItemsStrategy === "MeasureAll" && this.RecyclingTemplate === "Enabled") this.ChildrenFactory.ReleaseViewAt(index);
     return h;
   }
 
