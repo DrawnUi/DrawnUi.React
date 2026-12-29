@@ -116,6 +116,14 @@ class FakeCanvas {
     o = frame(10); check(`closed again (header ${header})`, o === closed, o);
   }
   {
+    // OnFocusChanged (C# FocusChanged): raised with the node on every move, and with nothing when the focus goes
+    const one = box("One", Aria.RoleButton, 0, 0, 100, 40, true), two = box("Two", Aria.RoleButton, 0, 50, 100, 40, true);
+    const { mgr } = show(one, two);
+    const seen: string[] = []; const off = mgr.OnFocusChanged((n) => seen.push(n?.AccessibilityLabel ?? "none"));
+    mgr.NotifyFocused(one); mgr.NotifyFocused(one); mgr.NotifyFocused(two); mgr.NotifyFocused(undefined); off(); mgr.NotifyFocused(one);
+    check("OnFocusChanged: each move once, nothing at the end, none after unsubscribe", seen.join() === "One,Two,none", seen.join());
+  }
+  {
     // a modal that closes on a tap of its backdrop, opened while the keyboard is in use: the keyboard goes to its first
     // control, never to the backdrop layer itself (the overlay gives that one no element, the focus fell to the canvas)
     const opener = box("Close trip", Aria.RoleButton, 0, 0, 100, 40, true);

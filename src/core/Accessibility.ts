@@ -118,7 +118,20 @@ export class SkiaAccessibilityManager {
   /** Minimum milliseconds between snapshot rebuilds. */
   MinUpdateIntervalMs = 1000;
   Snapshot: AccessibilityNode[] = [];
-  FocusedNode?: SkiaControl;
+  /** The control with the keyboard and screen-reader focus; every change raises OnFocusChanged. */
+  get FocusedNode(): SkiaControl | undefined { return this.focusedNode; }
+  set FocusedNode(node: SkiaControl | undefined) {
+    if (this.focusedNode === node) return;
+    this.focusedNode = node;
+    for (const cb of [...this.focusChanged]) cb(node);
+  }
+  private focusedNode?: SkiaControl;
+  private readonly focusChanged = new Set<(node: SkiaControl | undefined) => void>();
+  /**
+   * The keyboard and screen-reader focus moved, to `node` or to nothing (C# FocusChanged, Rust
+   * on_accessibility_focus_changed): an app lights the menu row the keyboard is on. Returns the unsubscribe function.
+   */
+  OnFocusChanged(cb: (node: SkiaControl | undefined) => void): () => void { this.focusChanged.add(cb); return () => this.focusChanged.delete(cb); }
 
   /** Subscribes to snapshot changes; returns the unsubscribe function. */
   OnChanged(cb: () => void): () => void { this.changed.add(cb); return () => this.changed.delete(cb); }
