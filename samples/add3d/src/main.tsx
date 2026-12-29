@@ -25,7 +25,7 @@ SkiaLabel.DefaultAccessibilityRole = Aria.RoleText;
 // Tooltips look like the active button: accent gold, its dark text, the buttons' font, no border.
 Super.TooltipStyle = Object.assign(new TooltipStyle(), { BackgroundColor: Theme.Accent, TextColor: "#281C06", BorderColor: undefined, FontFamily: Theme.Title });
 
-const root = new GalleryRoot("Add3D addon to DrawnUI for React");
+const root = new GalleryRoot("DrawnUI for React");
 
 /** The canvas and one layer: the gallery's tree, built with the engine API, goes into that layer. */
 function App() {
