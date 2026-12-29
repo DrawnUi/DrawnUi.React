@@ -1297,8 +1297,8 @@ export class Canvas {
   private ArmLongPress(id: number, down: TouchActionEventArgs): void {
     this.DisarmLongPress(id);
     this.longPressed.delete(id);
-    this.longPressTimers.set(id, window.setTimeout(() => {
-      this.longPressTimers.delete(id);
+    const due = performance.now() + Canvas.LongPressTimeMs;
+    const fire = () => {
       if (!this.activeTouchIds.has(id)) return;
       this.longPressed.add(id);
       const args = new TouchActionEventArgs();
@@ -1311,7 +1311,16 @@ export class Canvas {
         const rect = this.Element.getBoundingClientRect(), scale = Math.max(0.1, this.RenderingScale);
         this.touchMenuDue = { X: rect.left + args.Location.X / scale, Y: rect.top + args.Location.Y / scale };
       }
-    }, Canvas.LongPressTimeMs));
+    };
+    // the page was busy past the due time: the release may still wait in the queue. The decision waits until a short
+    // timer runs on time again (the queue is drained), so the release's own time decides between tap and long press.
+    const wait = (at: number, ms: number) => this.longPressTimers.set(id, window.setTimeout(() => {
+      const late = performance.now() - at - ms;
+      if (late > 30 && performance.now() - due < 1000) { wait(performance.now(), 16); return; }
+      this.longPressTimers.delete(id);
+      fire();
+    }, ms));
+    wait(performance.now(), Canvas.LongPressTimeMs);
   }
 
   /** The long press of a held touch, now (the browser's context menu came first): queued gestures first, then it; its timer is off. */
