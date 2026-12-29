@@ -43,7 +43,7 @@ DrawnUi name and semantics; nothing here is a redesign, only an omission.
 | Hot reload hook | skipped | Vite HMR reloads the page. |
 | Second measure pass / fill-in-auto re-measure rules | skipped | Column/Row give children an infinite main axis; cross axis = available. |
 | `ScaledSize` as class with `IsEmpty` etc. | partial | Only `Pixels`/`Units`. |
-| `Colors` | partial | Small subset; any CSS hex/rgb() string works. Named CSS colors ("red") do not. |
+| `Colors` | ported | The 148 names of `Microsoft.Maui.Graphics.Colors` (the CSS names, Gray and Grey both), in `Colors` and as color strings in any case ("Red", "red"), as .NET reads them; hex and CSS rgb() strings too. |
 
 ## Canvas / host
 
