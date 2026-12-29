@@ -578,14 +578,20 @@ export class SkiaControl {
    * A control that was not invalidated and gets the same constraints + scale returns its previous size —
    * this is what keeps a cached tree from re-measuring text every frame.
    */
+  private lastWidthRequest = -1;
+  private lastHeightRequest = -1;
   Measure(widthConstraint: number, heightConstraint: number, scale: number): ScaledSize {
     if (!this.styledInitially) this.ApplyInitialStyles(false);
+    // the size requests are plain fields: one set by code (a recycled cell's SetContent) is seen here too
     if (!this.NeedMeasure && this.RenderingScale === scale
-      && Object.is(this.lastWidthConstraint, widthConstraint) && Object.is(this.lastHeightConstraint, heightConstraint)) {
+      && Object.is(this.lastWidthConstraint, widthConstraint) && Object.is(this.lastHeightConstraint, heightConstraint)
+      && this.lastWidthRequest === this.WidthRequest && this.lastHeightRequest === this.HeightRequest) {
       return this.MeasuredSize;
     }
     this.lastWidthConstraint = widthConstraint;
     this.lastHeightConstraint = heightConstraint;
+    this.lastWidthRequest = this.WidthRequest;
+    this.lastHeightRequest = this.HeightRequest;
     this.RenderingScale = scale;
     const mx = this.Margin.HorizontalThickness * scale;
     const my = this.Margin.VerticalThickness * scale;
