@@ -101,6 +101,15 @@ class FakeCanvas {
   check("GoBackAsync: the page is popped, the root shown again", !shown(page) && shown(root) && shell.NavigationStack.length === 0 && shell.Route === "", shell.NavigationStack.join());
   check("Navigated Pop for the page, to the root route", popped.length === 3 && popped[2] === "", popped.join(", "));
 
+  // a second GoToAsync while a page is still opening is ignored (C# _navigating); Back gives the keyboard to the opener
+  mgr.NotifyFocused(opener); await frames(2);
+  const opening = shell.GoToAsync("detail", true, { id: 1 });
+  await settle(Promise.all([opening, shell.GoToAsync("detail", true, { id: 2 })]));
+  check("GoToAsync while a page opens: the second call is ignored", shell.NavigationStack.join() === "detail?id=1", shell.NavigationStack.join());
+  mgr.NotifyFocused(undefined); await frames(2);
+  await settle(shell.GoBackAsync(false)); await frames(3);
+  check("Back: the keyboard is on what opened the page", mgr.FocusedNode === opener, mgr.FocusedNode?.AccessibilityLabel ?? "none");
+
   // a page whose factory throws (.NET: the shell does not take the route): logged, not current, not in the stack
   const logged: unknown[] = [], error = console.error;
   console.error = (...a: unknown[]) => { logged.push(a[0]); };

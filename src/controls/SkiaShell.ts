@@ -987,12 +987,19 @@ export class SkiaShell extends SkiaLayer {
 
   /** Pops the top page; false when Navigating cancelled it (C# NavigationSource.Pop). */
   private async PopPage(animated: boolean): Promise<boolean> {
+    if (this.navigating) return false;
     const s = this.Stack;
     const current = s[s.length - 1];
     if (!current) return false;
     const below = s[s.length - 2];
     const belowRoute = below?.Route ?? "";
     if (!this.CanNavigate(belowRoute, "Pop", current.Host, current.Host)) return false;
+    this.navigating = true;
+    try { await this.RemoveTopPage(current, below, belowRoute, animated); } finally { this.navigating = false; }
+    return true;
+  }
+
+  private async RemoveTopPage(current: PageEntry, below: PageEntry | undefined, belowRoute: string, animated: boolean): Promise<void> {
     Send(current.Content, "OnDisappearing");
     await this.SlideOut(current, animated);
     for (const stack of this.stacks) { const i = stack.indexOf(current); if (i >= 0) stack.splice(i, 1); }
@@ -1003,11 +1010,11 @@ export class SkiaShell extends SkiaLayer {
     this.Notify();
     this.NotifyNavigated(belowRoute, "Pop", below && !below.Host.IsDisposed ? below.Host : undefined);
     this.CheckRoute();
-    return true;
   }
 
   /** Pushes a registered route; `route` may carry a query ("detail?id=42") and/or explicit arguments (C# GoToAsync(route, animate, arguments)). */
   async GoToAsync(route: string, animated = true, args?: ShellArguments): Promise<void> {
+    if (this.navigating) return; // a page is opening or closing: a second call is ignored (C# _navigating)
     const { name, args: fromRoute } = SplitRoute(route);
     if (!this.Routes[name]) throw new Error(`DrawnUi: route '${name}' is not registered in SkiaShell.Routes`);
     this.EnsureContainers();
@@ -1016,6 +1023,13 @@ export class SkiaShell extends SkiaLayer {
     if (!this.CanNavigate(full, "Push", undefined, s[s.length - 1]?.Host)) return;
     const entry = this.CreatePage(full, args ? { ...fromRoute, ...args } : undefined, this.selected, s.length === 0);
     if (!entry) return;
+    this.navigating = true;
+    try { await this.PushPage(entry, full, animated); } finally { this.navigating = false; }
+  }
+  private navigating = false;
+
+  private async PushPage(entry: PageEntry, full: string, animated: boolean): Promise<void> {
+    const s = this.Stack;
     const keyboard = this.Superview?.AccessibilityManager.FocusedNode;
     if (keyboard && !keyboard.IsDisposed) entry.Opener = keyboard;
     Send(entry.Content, "OnAppearing");
