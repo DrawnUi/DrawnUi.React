@@ -55,20 +55,54 @@ const cases: [string, () => SkiaLayout, string][] = [
   ["stack Start max250: wrapped label + Fill h5", () => L(new SkiaStack(), { HorizontalOptions: "Start", MaximumWidthRequest: 250 }, [T(LONG), S(-1, 5, "Fill")]), "root 0,0,233x71 | 0,0,233x66 ; 0,66,233x5[]"],
 ];
 
+// the same trees at scale 2 and 3 (pixels), DrawnUi.Net headless at that scale
+const atScale: Record<number, string[]> = {
+ "2": [
+  "root 0,0,799x90 | 0,0,799x88 ; 0,88,799x2[]",
+  "root 0,0,800x44 | 0,0,57x44 ; 57,0,667x20[] ; 724,0,76x44",
+  "root 0,0,800x108 | 0,0,600x20[] ; 0,20,800x88[0,20,799x88]",
+  "root 0,0,800x132 | 0,0,200x40[] ; 200,0,600x132",
+  "root 0,0,204x44 | 0,0,81x44 ; 97,0,4x44[] ; 117,0,87x44",
+  "root 0,0,400x176 | 0,0,386x176",
+  "root 0,0,386x178 | 0,0,386x176 ; 0,176,386x2[]",
+  "root 0,0,222x44 | 0,0,90x44 ; 90,0,55x44 ; 145,0,77x44",
+  "root 0,0,72x41 | 0,0,72x41",
+  "root 0,0,773x82 | 0,0,773x82",
+  "root 0,0,467x142 | 0,0,467x132 ; 0,132,467x10[]"
+ ],
+ "3": [
+  "root 0,0,1198x133 | 0,0,1198x130 ; 0,130,1198x3[]",
+  "root 0,0,1200x65 | 0,0,85x65 ; 85,0,1000x30[] ; 1085,0,115x65",
+  "root 0,0,1200x160 | 0,0,900x30[] ; 0,30,1200x130[0,30,1198x130]",
+  "root 0,0,1200x195 | 0,0,300x60[] ; 300,0,900x195",
+  "root 0,0,305x65 | 0,0,121x65 ; 145,0,6x65[] ; 175,0,130x65",
+  "root 0,0,600x260 | 0,0,578x260",
+  "root 0,0,578x263 | 0,0,578x260 ; 0,260,578x3[]",
+  "root 0,0,334x65 | 0,0,135x65 ; 135,0,83x65 ; 218,0,116x65",
+  "root 0,0,108x61 | 0,0,108x61",
+  "root 0,0,1160x122 | 0,0,1160x122",
+  "root 0,0,700x210 | 0,0,700x195 ; 0,195,700x15[]"
+ ]
+};
+
 (async () => {
   const CK = await CanvasKitInit({ locateFile: () => `${process.cwd()}/node_modules/canvaskit-wasm/bin/full/canvaskit.wasm` });
   (Super as unknown as { CK: unknown }).CK = CK;
   const face = CK.Typeface.MakeFreeTypeFaceFromData((await import("node:fs")).readFileSync(`${process.cwd()}/samples/public/fonts/OpenSans-Regular.ttf`).buffer);
   Super.Fonts.set("FontText", new Map([[400, face]]));
   (Super as any).DefaultTypeface = face; (Super as any).DefaultFontAlias = "FontText";
-  const surface = CK.MakeSurface(400, 600);
+
   let fail = 0;
   const R = (c: SkiaControl) => {
     const r = c.DrawingRect;
     return `${Math.round(r.Left)},${Math.round(r.Top)},${Math.round(r.Width)}x${Math.round(r.Height)}`;
   };
 
-  for (const [name, make, expected] of cases) {
+  for (const scale of [1, 2, 3]) for (const [k, [name0, make, expected1]] of cases.entries()) {
+    const name = scale === 1 ? name0 : `${name0}, scale ${scale}`;
+    const expected = scale === 1 ? expected1 : atScale[scale][k];
+    const W = 400 * scale, H = 600 * scale;
+    const surface = CK.MakeSurface(W, H);
     const root = make();
     const layer = new SkiaLayer();
     layer.HorizontalOptions = "Fill";
@@ -76,9 +110,9 @@ const cases: [string, () => SkiaLayout, string][] = [
     layer.AddSubView(root);
     layer._superview = new FakeCanvas() as unknown as Canvas;
     for (let i = 0; i < 3; i++) {
-      layer.Measure(400, 600, 1);
-      layer.Arrange(new SKRect(0, 0, 400, 600), 400, 600, 1);
-      layer.Render({ Context: { Canvas: surface.getCanvas(), Surface: surface }, Destination: new SKRect(0, 0, 400, 600), Scale: 1 });
+      layer.Measure(W, H, scale);
+      layer.Arrange(new SKRect(0, 0, W, H), W, H, scale);
+      layer.Render({ Context: { Canvas: surface.getCanvas(), Surface: surface }, Destination: new SKRect(0, 0, W, H), Scale: scale });
     }
     const got = `root ${R(root)} | ` + root.Views.map((v) => R(v) + ("Views" in v && (v as SkiaLayout).Views ? "[" + (v as SkiaLayout).Views.map(R).join(" ") + "]" : "")).join(" ; ");
     const ok = got === expected;
@@ -86,6 +120,6 @@ const cases: [string, () => SkiaLayout, string][] = [
     console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : `\n  got      ${got}\n  expected ${expected}`}`);
   }
 
-  console.log(`${cases.length - fail} of ${cases.length} pass`);
+  console.log(`${cases.length * 3 - fail} of ${cases.length * 3} pass`);
   process.exit(fail ? 1 : 0);
 })();
