@@ -492,7 +492,7 @@ export class SkiaLayout extends SkiaControl {
     if (this.Type === "Grid") { const s = this.MeasureGrid(w, h, scale); return ScaledSize.FromPixels(s.w + px, s.h + py, scale); }
 
     // fit-content of the children on the cross axis (Fill children included, drawnui-cross 6an)
-    let fitW = 0, fitH = 0;
+    let fitW = 0, fitH = 0, sizeW = 0, sizeH = 0;
     const visible: LayoutChild[] = this.LayoutViews().filter((v) => v.IsVisible);
     n = visible.length;
     // C# CalculateFillSpace: on a bounded main axis, children that Fill it with no size request share what the others
@@ -514,13 +514,17 @@ export class SkiaLayout extends SkiaControl {
       if (column) { s = v.Measure(w, slotOf(v), scale); cw = Math.max(cw, s.Pixels.Width); ch += s.Pixels.Height; }
       else if (row) { s = v.Measure(slotOf(v), h, scale); cw += s.Pixels.Width; ch = Math.max(ch, s.Pixels.Height); }
       else { s = v.Measure(w, h, scale); cw = Math.max(cw, s.Pixels.Width); ch = Math.max(ch, s.Pixels.Height); }
+      // C#: a cross-axis Fill child counts with its fit-content size, any other child with the size it measured
+      const fillX = v.HorizontalOptions === "Fill" && v.WidthRequest < 0, fillY = v.VerticalOptions === "Fill" && v.HeightRequest < 0;
+      sizeW = Math.max(sizeW, column && !fillX ? s.Pixels.Width : v.FitPixels.Width);
+      sizeH = Math.max(sizeH, row && !fillY ? s.Pixels.Height : v.FitPixels.Height);
       fitW = Math.max(fitW, v.FitPixels.Width); fitH = Math.max(fitH, v.FitPixels.Height);
     }
     // a stack that sizes itself on its cross axis (no request, not Fill, or Fill on an unbounded axis) is as wide / tall
     // as its widest / tallest child needs; its Fill children are measured again at that size, so their wrapped heights /
     // widths are the drawn ones
     if (this.Type === "Column" && (this.HorizontalOptions !== "Fill" || !isFinite(w)) && this.WidthRequest < 0 && this.LockRatio === 0) {
-      let size = isFinite(w) ? Math.min(fitW, w) : fitW;
+      let size = isFinite(w) ? Math.min(sizeW, w) : sizeW;
       // only Fill children with no width of their own: the stack takes the width it is given (C# sawFillX)
       if (size <= 0 && !this.IsTemplated && isFinite(w) && visible.some((v) => v.HorizontalOptions === "Fill")) size = w;
       if (size !== cw) {
@@ -528,7 +532,7 @@ export class SkiaLayout extends SkiaControl {
         for (const v of visible) ch += (v.HorizontalOptions === "Fill" && v.WidthRequest < 0 ? v.Measure(size, slotOf(v), scale) : v.MeasuredSize).Pixels.Height;
       }
     } else if (this.Type === "Row" && (this.VerticalOptions !== "Fill" || !isFinite(h)) && this.HeightRequest < 0 && this.LockRatio === 0) {
-      let size = isFinite(h) ? Math.min(fitH, h) : fitH;
+      let size = isFinite(h) ? Math.min(sizeH, h) : sizeH;
       if (size <= 0 && !this.IsTemplated && isFinite(h) && visible.some((v) => v.VerticalOptions === "Fill")) size = h;
       if (size !== ch) {
         ch = size; cw = 0;
@@ -564,8 +568,8 @@ export class SkiaLayout extends SkiaControl {
     if (this.Type === "Row") cw += gaps;
     // what this layout's own content needs, for a stack around it (a Fill layout still returns the whole constraint)
     this.fitContentPixels = {
-      Width: (this.Type === "Row" ? cw : Math.min(cw, fitW)) + px,
-      Height: (this.Type === "Column" ? ch : Math.min(ch, fitH)) + py,
+      Width: (this.Type === "Row" ? cw : fitW) + px,
+      Height: (this.Type === "Column" ? ch : fitH) + py,
     };
     return ScaledSize.FromPixels(cw + px, ch + py, scale);
   }

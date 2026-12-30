@@ -719,7 +719,10 @@ export class SkiaLabel extends SkiaControl {
       left = Math.max(left, firstX - ends(first, firstX)[0]);
       right = Math.max(right, ends(last, lastX0)[1] - (last.X === undefined ? line.Width : lastEnd));
     }
-    return [Math.max(0, left), Math.max(0, right)];
+    // the box is rounded to whole pixels, so the widest line can end up to half a pixel past it
+    let widest = 0;
+    for (const line of this.lines) widest = Math.max(widest, line.Width);
+    return [Math.max(0, left), Math.max(0, right) + Math.max(0, widest - Math.round(widest))];
   }
 
   /**
@@ -761,7 +764,8 @@ export class SkiaLabel extends SkiaControl {
     for (const l of this.lines) width = Math.max(width, l.Width);
     const extra = this.EffectsExtra(scale);
     this.LayoutVersion++;
-    const size = ScaledSize.FromPixels(Math.ceil(width + extra.W) + px, Math.ceil(this.BlockHeight() + extra.H) + py, scale);
+    // whole pixels rounded, as C#: "Tab" at 16 px (27.56) is 28 wide, "Left" (28.35) 28
+    const size = ScaledSize.FromPixels(Math.round(width + extra.W) + px, Math.ceil(this.BlockHeight() + extra.H) + py, scale);
     // fit-content (drawnui-cross 6an): text that had to wrap needs the whole width it was given (min of max-content and it)
     if (this.wrapped && isFinite(widthConstraint)) this.fitContentPixels = { Width: widthConstraint, Height: size.Pixels.Height };
     return size;
