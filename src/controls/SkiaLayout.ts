@@ -503,16 +503,17 @@ export class SkiaLayout extends SkiaControl {
     const mainRoom = column ? h : row ? w : Infinity;
     const fills = !this.IsTemplated && isFinite(mainRoom) ? visible.filter(mainFill).length : 0; // C# hasFillHandling = !isTemplated
     let slot = Infinity;
+    const premeasured = new Map<LayoutChild, ScaledSize>();
     if (fills > 0) {
       let used = Math.max(0, n - 1) * gap;
-      for (const v of visible) if (!mainFill(v)) used += (column ? v.Measure(w, Infinity, scale).Pixels.Height : v.Measure(Infinity, h, scale).Pixels.Width);
+      for (const v of visible) if (!mainFill(v)) { const m = column ? v.Measure(w, Infinity, scale) : v.Measure(Infinity, h, scale); premeasured.set(v, m); used += column ? m.Pixels.Height : m.Pixels.Width; }
       slot = Math.max(0, mainRoom - used) / fills;
     }
     const slotOf = (v: LayoutChild) => (fills > 0 && mainFill(v) ? slot : Infinity);
     for (const v of visible) {
       let s: ScaledSize;
-      if (column) { s = v.Measure(w, slotOf(v), scale); cw = Math.max(cw, s.Pixels.Width); ch += s.Pixels.Height; }
-      else if (row) { s = v.Measure(slotOf(v), h, scale); cw += s.Pixels.Width; ch = Math.max(ch, s.Pixels.Height); }
+      if (column) { s = premeasured.get(v) ?? v.Measure(w, slotOf(v), scale); cw = Math.max(cw, s.Pixels.Width); ch += s.Pixels.Height; }
+      else if (row) { s = premeasured.get(v) ?? v.Measure(slotOf(v), h, scale); cw += s.Pixels.Width; ch = Math.max(ch, s.Pixels.Height); }
       else { s = v.Measure(w, h, scale); cw = Math.max(cw, s.Pixels.Width); ch = Math.max(ch, s.Pixels.Height); }
       // C#: a cross-axis Fill child counts with its fit-content size, any other child with the size it measured
       const fillX = v.HorizontalOptions === "Fill" && v.WidthRequest < 0, fillY = v.VerticalOptions === "Fill" && v.HeightRequest < 0;
