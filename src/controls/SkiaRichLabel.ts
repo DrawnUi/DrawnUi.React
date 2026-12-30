@@ -3,14 +3,19 @@ import type { GestureEventProcessingInfo, SkiaGesturesParameters } from "../core
 import { type Color, Colors } from "../core/Types";
 import { SkiaLabel } from "./SkiaLabel";
 import { TextSpan } from "./TextSpan";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmStrikethroughFromMarkdown } from "mdast-util-gfm-strikethrough";
+import { gfmStrikethrough } from "micromark-extension-gfm-strikethrough";
+import type { Definition, Nodes, PhrasingContent, RootContent } from "mdast";
 
 /** Inline emphasis state while walking markdown (C# isBold / isItalic / isStrikethrough / heading flags). */
 interface InlineState { bold: boolean; italic: boolean; strike: boolean; heading: 0 | 1 | 2 | 3; code: boolean }
 
 /**
  * Mirrors DrawnUi SkiaRichLabel: a SkiaLabel whose Text is markdown, rendered as TextSpans.
- * Lightweight parser like the C# one (display-oriented, not full CommonMark): headings, paragraphs, bullet and
- * numbered lists, fenced code blocks, inline code, bold, italic, strikethrough, links (tap -> LinkTapped).
+ * Reads CommonMark, as C# (CommonMark.NET) does, plus ~~strikethrough~~: headings, paragraphs, quotes, bullet and
+ * numbered lists, fenced and indented code, inline code, bold, italic, links (tap -> LinkTapped). HTML and
+ * images show as text.
  */
 export class SkiaRichLabel extends SkiaLabel {
   // DrawnUi static defaults
@@ -83,6 +88,8 @@ export class SkiaRichLabel extends SkiaLabel {
 
   // ---- markdown -> spans ----
   private hadParagraph = false;
+  /** Link reference definitions of the document: identifier -> address. */
+  private readonly definitions = new Map<string, string>();
 
   private RebuildSpans(): void {
     for (const s of this.Spans) s.Parent = undefined;
@@ -124,64 +131,58 @@ export class SkiaRichLabel extends SkiaLabel {
   }
 
   private RenderDocument(text: string): void {
-    const lines = text.replace(/\r\n?/g, "\n").split("\n");
-    let i = 0;
-    const paragraph: string[] = [];
-    const flushParagraph = (prefix?: string) => {
-      if (paragraph.length === 0) return;
-      this.BeginBlock();
-      if (prefix) this.AddTextSpan(prefix, SkiaRichLabel.Plain());
-      this.RenderInlines(paragraph.join("\n"), SkiaRichLabel.Plain());
-      paragraph.length = 0;
+    const tree = fromMarkdown(text, {
+      extensions: [gfmStrikethrough({ singleTilde: false })],
+      mdastExtensions: [gfmStrikethroughFromMarkdown()],
+    });
+    this.definitions.clear();
+    const collect = (node: Nodes) => {
+      if (node.type === "definition") this.definitions.set((node as Definition).identifier, (node as Definition).url);
+      else if ("children" in node) for (const child of node.children) collect(child as Nodes);
     };
-    while (i < lines.length) {
-      const line = lines[i];
-      const fence = /^\s*```/.exec(line);
-      const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
-      const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
-      const numbered = /^\s*(\d+)[.)]\s+(.*)$/.exec(line);
-      if (fence) {
-        flushParagraph();
-        const code: string[] = [];
-        i++;
-        while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
-        i++; // closing fence
+    collect(tree);
+    for (const block of tree.children) this.RenderBlock(block, SkiaRichLabel.Plain());
+  }
+
+  /** C# RenderBlock: every block starts on a line of its own; a list item's first block carries its prefix. */
+  private RenderBlock(block: RootContent, state: InlineState, prefix?: string): void {
+    switch (block.type) {
+      case "heading":
         this.BeginBlock();
-        code.forEach((l, n) => {
+        this.RenderInlines(block.children, { ...state, heading: Math.min(3, block.depth) as 1 | 2 | 3 });
+        break;
+      case "paragraph":
+        this.BeginBlock();
+        if (prefix) this.AddTextSpan(prefix, state);
+        this.RenderInlines(block.children, state);
+        break;
+      case "code":
+        this.BeginBlock();
+        if (prefix) this.AddTextSpan(prefix, state);
+        block.value.split("\n").forEach((line, n) => {
           if (n > 0) this.LineBreak();
-          this.AddTextSpan(l, { ...SkiaRichLabel.Plain(), code: true }, (s) => { s.TextColor = this.codeTextColor; s.BackgroundColor = this.codeBlockBackgroundColor; });
+          this.AddTextSpan(line, { ...state, code: true }, (s) => { s.TextColor = this.codeTextColor; s.BackgroundColor = this.codeBlockBackgroundColor; });
         });
-        continue;
-      }
-      if (heading) {
-        flushParagraph();
+        break;
+      case "html": // shown as written, not interpreted
         this.BeginBlock();
-        const level = Math.min(3, heading[1].length) as 1 | 2 | 3;
-        this.RenderInlines(heading[2], { ...SkiaRichLabel.Plain(), heading: level });
-        i++;
-        continue;
-      }
-      if (bullet || numbered) {
-        flushParagraph();
-        let itemNumber = 1;
-        while (i < lines.length) {
-          const b = /^\s*[-*+]\s+(.*)$/.exec(lines[i]);
-          const n = /^\s*(\d+)[.)]\s+(.*)$/.exec(lines[i]);
-          if (!b && !n) break;
-          this.BeginBlock();
-          this.AddTextSpan(b ? this.prefixBullet : this.prefixNumbered.replace("{0}", String(n ? itemNumber++ : 0)), SkiaRichLabel.Plain());
-          this.RenderInlines(b ? b[1] : n![2], SkiaRichLabel.Plain());
-          i++;
-          // continuation lines of the same item (indented, not blank, not a new item)
-          while (i < lines.length && /^\s+\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) { this.LineBreak(); this.RenderInlines(lines[i].trim(), SkiaRichLabel.Plain()); i++; }
+        if (prefix) this.AddTextSpan(prefix, state);
+        this.AddText(block.value, state);
+        break;
+      case "list": {
+        let number = block.start ?? 1;
+        for (const item of block.children) {
+          const mark = block.ordered ? this.prefixNumbered.replace("{0}", String(number++)) : this.prefixBullet;
+          item.children.forEach((child, n) => this.RenderBlock(child, state, n === 0 ? mark : undefined));
         }
-        continue;
+        break;
       }
-      if (line.trim() === "") { flushParagraph(); i++; continue; }
-      paragraph.push(line);
-      i++;
+      case "blockquote":
+        block.children.forEach((child, n) => this.RenderBlock(child, state, n === 0 ? prefix : undefined));
+        break;
+      default: // thematic break, link definitions: nothing to draw
+        break;
     }
-    flushParagraph();
   }
 
   /** Blocks are separated by one line break once something was emitted (C# hadParagraph). */
@@ -190,62 +191,64 @@ export class SkiaRichLabel extends SkiaLabel {
     this.hadParagraph = true;
   }
 
-  /** Inline markdown: `code`, ***bold italic***, ___bold italic___, **bold**, __bold__, *italic*, _italic_, ~~strike~~, [text](url), backslash escapes. */
-  private RenderInlines(text: string, state: InlineState): void {
-    let literal = "";
-    const flush = () => { if (literal) { this.AddTextSpan(literal, state); literal = ""; } };
-    let i = 0;
-    const n = text.length;
-    const closes = (marker: string, from: number): number => {
-      let k = text.indexOf(marker, from);
-      while (k > 0 && text[k - 1] === "\\") k = text.indexOf(marker, k + 1);
-      return k;
-    };
-    while (i < n) {
-      const ch = text[i];
-      if (ch === "\\" && i + 1 < n) { literal += text[i + 1]; i += 2; continue; }
-      if (ch === "`") {
-        const end = text.indexOf("`", i + 1);
-        if (end > i) { flush(); this.AddTextSpan(text.slice(i + 1, end), { ...state, code: true }, (s) => { s.TextColor = this.codeTextColor; s.BackgroundColor = this.codeBackgroundColor; }); i = end + 1; continue; }
-      }
-      if (ch === "[") {
-        const m = /^\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(text.slice(i));
-        if (m) {
-          flush();
-          this.AddTextSpan(m[1] || m[2], state, (s) => { s.Tag = m[2]; s.TextColor = this.linkColor; s.Underline = this.underlineLink; s.UnderlineWidth = this.underlineWidth; s.ForceCaptureInput = true; });
-          i += m[0].length; continue;
+  /** Text where every "\n" (a soft line break) ends the span before it, as C# RenderInline(SoftBreak). */
+  private AddText(text: string, state: InlineState): void {
+    text.split("\n").forEach((part, n) => {
+      if (n > 0) this.LineBreak();
+      this.AddTextSpan(part, state);
+    });
+  }
+
+  /** C# RenderInline: emphasis, strong and strikethrough add to the state of their children. */
+  private RenderInlines(nodes: PhrasingContent[], state: InlineState): void {
+    for (const node of nodes) {
+      switch (node.type) {
+        case "text":
+        case "html": // shown as written, not interpreted
+          this.AddText(node.value, state);
+          break;
+        case "break":
+          this.LineBreak();
+          break;
+        case "inlineCode":
+          this.AddTextSpan(node.value, { ...state, code: true }, (s) => { s.TextColor = this.codeTextColor; s.BackgroundColor = this.codeBackgroundColor; });
+          break;
+        case "strong":
+          this.RenderInlines(node.children, { ...state, bold: true });
+          break;
+        case "emphasis":
+          this.RenderInlines(node.children, { ...state, italic: true });
+          break;
+        case "delete":
+          this.RenderInlines(node.children, { ...state, strike: true });
+          break;
+        case "image":
+        case "imageReference":
+          this.AddText(node.alt ?? "", state);
+          break;
+        case "link":
+        case "linkReference": {
+          const url = node.type === "link" ? node.url : this.definitions.get(node.identifier) ?? "";
+          if (node.type === "linkReference" && !url) { this.RenderInlines(node.children, state); break; }
+          const label = SkiaRichLabel.LabelText(node.children) || url;
+          this.AddTextSpan(label, state, (s) => { s.Tag = url; s.TextColor = this.linkColor; s.Underline = this.underlineLink; s.UnderlineWidth = this.underlineWidth; s.ForceCaptureInput = true; });
+          break;
         }
+        default:
+          break;
       }
-      const three = text.slice(i, i + 3);
-      if (three === "***" || three === "___") {
-        const end = closes(three, i + 3);
-        if (end > i + 3) {
-          flush();
-          this.RenderInlines(text.slice(i + 3, end), { ...state, bold: true, italic: true });
-          i = end + 3; continue;
-        }
-      }
-      const two = text.slice(i, i + 2);
-      if (two === "**" || two === "__" || two === "~~") {
-        const end = closes(two, i + 2);
-        if (end > i + 2) {
-          flush();
-          const inner = text.slice(i + 2, end);
-          this.RenderInlines(inner, two === "~~" ? { ...state, strike: true } : { ...state, bold: true });
-          i = end + 2; continue;
-        }
-      }
-      if ((ch === "*" || ch === "_") && i + 1 < n && !/\s/.test(text[i + 1])) {
-        const end = closes(ch, i + 1);
-        if (end > i + 1 && !/\s/.test(text[end - 1])) {
-          flush();
-          this.RenderInlines(text.slice(i + 1, end), { ...state, italic: true });
-          i = end + 1; continue;
-        }
-      }
-      literal += ch;
-      i++;
     }
-    flush();
+  }
+
+  /** C# GetLinkLabelText: the words of a link label without their markup. */
+  private static LabelText(nodes: PhrasingContent[]): string {
+    let text = "";
+    for (const node of nodes) {
+      if (node.type === "text" || node.type === "inlineCode" || node.type === "html") text += node.value;
+      else if (node.type === "break") text += "\n";
+      else if (node.type === "image" || node.type === "imageReference") text += node.alt ?? "";
+      else if ("children" in node) text += SkiaRichLabel.LabelText(node.children as PhrasingContent[]);
+    }
+    return text;
   }
 }

@@ -85,6 +85,7 @@
     "check:animation": "node dev/check.mjs dev/check-animation.ts",
     "check:shape": "node dev/check.mjs dev/check-shape.ts",
     "check:label": "node dev/check.mjs dev/check-label.ts",
+    "check:markdown-samples": "node dev/check.mjs dev/check-markdown-samples.ts",
     "check:label-baseline": "node dev/check.mjs dev/check-label-baseline.ts",
     "check:image": "node dev/check.mjs dev/check-image.ts",
     "check:longpress": "node dev/check.mjs dev/check-longpress.ts",
@@ -234,6 +235,9 @@
   },
   "dependencies": {
     "canvaskit-wasm": "^0.42.0",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-gfm-strikethrough": "^2.0.1",
+    "micromark-extension-gfm-strikethrough": "^2.1.0",
     "react-reconciler": "^0.33.0"
   },
   "devDependencies": {
