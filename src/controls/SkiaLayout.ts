@@ -548,6 +548,9 @@ export class SkiaLayout extends SkiaControl {
           sw = Math.max(sw, emptyX(v) ? v.FitPixels.Width : v.MeasuredSize.Pixels.Width);
           sh = Math.max(sh, emptyY(v) ? v.FitPixels.Height : v.MeasuredSize.Pixels.Height);
         }
+        // only Fill children with no content: the layer takes the size it is given (C# sawFillX / sawFillY)
+        if (autoW && sw <= 0 && isFinite(w) && visible.some(emptyX)) sw = w;
+        if (autoH && sh <= 0 && isFinite(h) && visible.some(emptyY)) sh = h;
         if (!autoW) sw = cw;
         if (!autoH) sh = ch;
         if (sw !== cw || sh !== ch) {

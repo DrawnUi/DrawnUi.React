@@ -1,7 +1,7 @@
 // Stacks and rows with Fill children, compared with DrawnUi.Net 1.11 headless (HeadlessCanvasHost, the same tree,
 // 400x600, scale 1): a Fill child on a bounded main axis takes what the other children leave, shared between the Fill
 // children; an auto stack whose only children are Fill on its cross axis takes the width (height) it is given.
-import { Super, SKRect, SkiaAccessibilityManager, SkiaShape, SkiaStack, SkiaRow, SkiaLayer, type SkiaControl, type SkiaLayout, type AnimatorBase, type Canvas, type LayoutOptions } from "../src/index.ts";
+import { Super, SKRect, SkiaAccessibilityManager, SkiaShape, SkiaStack, SkiaRow, SkiaLayer, SkiaWrap, Thickness, type SkiaControl, type SkiaLayout, type AnimatorBase, type Canvas, type LayoutOptions } from "../src/index.ts";
 
 declare const CanvasKitInit: (o: { locateFile: () => string }) => Promise<any>;
 
@@ -34,6 +34,9 @@ const L = <T extends SkiaLayout>(l: T, props: Partial<T>, kids: SkiaControl[]) =
 };
 
 // [name, tree, what DrawnUi.Net draws: root rect | each child rect [its children]]
+const M = <T extends SkiaControl>(c: T, m: number) => { c.Margin = new Thickness(m); return c; };
+const Mn = <T extends SkiaControl>(c: T, m: number) => { c.MinimumWidthRequest = m; return c; };
+
 const cases: [string, () => SkiaLayout, string][] = [
   ["stack Start: 120x30 + Fill h20", () => L(new SkiaStack(), { HorizontalOptions: "Start" }, [S(120, 30), S(-1, 20, "Fill")]),
     "root 0,0,120x50 | 0,0,120x30[] ; 0,30,120x20[]"],
@@ -59,6 +62,18 @@ const cases: [string, () => SkiaLayout, string][] = [
     "root 0,0,70x80 | 0,0,40x80[] ; 40,30,30x20[]"],
   ["stack Start holding a Fill stack", () => L(new SkiaStack(), { HorizontalOptions: "Start" }, [S(150, 10), L(new SkiaStack(), { HorizontalOptions: "Fill" }, [S(-1, 20, "Fill")])]),
     "root 0,0,150x30 | 0,0,150x10[] ; 0,10,150x20[0,10,150x20]"],
+  ["auto layer: 120x30 + Fill", () => L(new SkiaLayer(), { HorizontalOptions: "Start", VerticalOptions: "Start" }, [S(120, 30), S(-1, -1, "Fill", "Fill")]), "root 0,0,120x30 | 0,0,120x30[] ; 0,0,120x30[]"],
+  ["auto layer: only a Fill with no content", () => L(new SkiaLayer(), { HorizontalOptions: "Start", VerticalOptions: "Start" }, [S(-1, -1, "Fill", "Fill")]), "root 0,0,400x600 | 0,0,400x600[]"],
+  ["stack Start with Padding 10: 120x30 + Fill h20", () => L(new SkiaStack(), { HorizontalOptions: "Start", Padding: new Thickness(10) }, [S(120, 30), S(-1, 20, "Fill")]), "root 0,0,140x70 | 10,10,120x30[] ; 10,40,120x20[]"],
+  ["stack Start, margins 5: 120x30 + Fill h20", () => L(new SkiaStack(), { HorizontalOptions: "Start" }, [M(S(120, 30), 5), M(S(-1, 20, "Fill"), 5)]), "root 0,0,130x70 | 5,5,120x30[] ; 5,45,120x20[]"],
+  ["row Fill: 50 + Fill max100 + Fill", () => L(new SkiaRow(), { HorizontalOptions: "Fill" }, [S(50, 30), S(-1, 30, "Fill", undefined, 100), S(-1, 30, "Fill")]), "root 0,0,400x30 | 0,0,50x30[] ; 50,0,100x30[] ; 150,0,175x30[]"],
+  ["row Fill: Fill min300 + Fill", () => L(new SkiaRow(), { HorizontalOptions: "Fill" }, [Mn(S(-1, 30, "Fill"), 300), S(-1, 30, "Fill")]), "root 0,0,400x30 | 0,0,300x30[] ; 300,0,200x30[]"],
+  ["stack h300: vertical Fill + vertical Fill", () => L(new SkiaStack(), { HeightRequest: 300 }, [S(-1, -1, "Fill", "Fill"), S(-1, -1, "Fill", "Fill")]), "root 0,0,400x300 | 0,0,400x150[] ; 0,150,400x150[]"],
+  ["stack h300, Spacing 10: h50 + vertical Fill", () => L(new SkiaStack(), { HeightRequest: 300, Spacing: 10 }, [S(-1, 50, "Fill"), S(-1, -1, "Fill", "Fill")]), "root 0,0,400x300 | 0,0,400x50[] ; 0,60,400x240[]"],
+  ["auto wrap, Spacing 8: five 100x30", () => L(new SkiaWrap(), { Spacing: 8 }, [S(100, 30), S(100, 30), S(100, 30), S(100, 30), S(100, 30)]), "root 0,0,400x68 | 0,0,100x30[] ; 108,0,100x30[] ; 216,0,100x30[] ; 0,38,100x30[] ; 108,38,100x30[]"],
+  ["row Fill, Spacing 10: 50 + Fill + 50", () => L(new SkiaRow(), { HorizontalOptions: "Fill", Spacing: 10 }, [S(50, 30), S(-1, 30, "Fill"), S(50, 30)]), "root 0,0,400x30 | 0,0,50x30[] ; 60,0,280x30[] ; 350,0,50x30[]"],
+  ["stack Start: 80x20 + vertical Fill w60", () => L(new SkiaStack(), { HorizontalOptions: "Start", VerticalOptions: "Start" }, [S(80, 20), S(60, -1, undefined, "Fill")]), "root 0,0,80x600 | 0,0,80x20[] ; 0,20,60x580[]"],
+  ["row Start, margins 5: 50x30 + Fill h30", () => L(new SkiaRow(), { HorizontalOptions: "Start" }, [M(S(50, 30), 5), M(S(-1, 30, "Fill"), 5)]), "root 0,0,400x40 | 5,5,50x30[] ; 65,5,330x30[]"],
 ];
 
 (async () => {
