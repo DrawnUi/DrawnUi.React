@@ -179,17 +179,34 @@ export const CanvasLeaveWatchers = new Set<SkiaControl>();
 
 export class SkiaControl {
   // ---- layout properties (points) ----
-  HorizontalOptions: LayoutOptions = "Start";
-  VerticalOptions: LayoutOptions = "Start";
+  // a change of these measures the control again, as the C# bindable properties do (NeedInvalidateMeasure)
+  private _horizontalOptions: LayoutOptions = "Start";
+  get HorizontalOptions(): LayoutOptions { return this._horizontalOptions; }
+  set HorizontalOptions(v: LayoutOptions) { if (this._horizontalOptions === v) return; this._horizontalOptions = v; this.LayoutPropertyChanged(); }
+  private _verticalOptions: LayoutOptions = "Start";
+  get VerticalOptions(): LayoutOptions { return this._verticalOptions; }
+  set VerticalOptions(v: LayoutOptions) { if (this._verticalOptions === v) return; this._verticalOptions = v; this.LayoutPropertyChanged(); }
+  private _widthRequest: number = -1;
   /** -1 = auto. */
-  WidthRequest = -1;
-  HeightRequest = -1;
+  get WidthRequest(): number { return this._widthRequest; }
+  set WidthRequest(v: number) { if (this._widthRequest === v) return; this._widthRequest = v; this.LayoutPropertyChanged(); }
+  private _heightRequest: number = -1;
+  get HeightRequest(): number { return this._heightRequest; }
+  set HeightRequest(v: number) { if (this._heightRequest === v) return; this._heightRequest = v; this.LayoutPropertyChanged(); }
+  private _maximumWidthRequest: number = -1;
   /** Caps the available size (points); a Fill control fills only up to it and stays start-aligned, like DrawnUi. -1 = none. */
-  MaximumWidthRequest = -1;
-  MaximumHeightRequest = -1;
+  get MaximumWidthRequest(): number { return this._maximumWidthRequest; }
+  set MaximumWidthRequest(v: number) { if (this._maximumWidthRequest === v) return; this._maximumWidthRequest = v; this.LayoutPropertyChanged(); }
+  private _maximumHeightRequest: number = -1;
+  get MaximumHeightRequest(): number { return this._maximumHeightRequest; }
+  set MaximumHeightRequest(v: number) { if (this._maximumHeightRequest === v) return; this._maximumHeightRequest = v; this.LayoutPropertyChanged(); }
+  private _minimumWidthRequest: number = -1;
   /** Floors the measured size (points). -1 = none. */
-  MinimumWidthRequest = -1;
-  MinimumHeightRequest = -1;
+  get MinimumWidthRequest(): number { return this._minimumWidthRequest; }
+  set MinimumWidthRequest(v: number) { if (this._minimumWidthRequest === v) return; this._minimumWidthRequest = v; this.LayoutPropertyChanged(); }
+  private _minimumHeightRequest: number = -1;
+  get MinimumHeightRequest(): number { return this._minimumHeightRequest; }
+  set MinimumHeightRequest(v: number) { if (this._minimumHeightRequest === v) return; this._minimumHeightRequest = v; this.LayoutPropertyChanged(); }
   // Port of the C# attached properties SkiaLayout.Column / Row / ColumnSpan / RowSpan.
   /** Place of the control in its parent SkiaGrid: Column and Row count from 0, ColumnSpan and RowSpan count tracks. */
   Column = 0;
@@ -199,12 +216,18 @@ export class SkiaControl {
   private margin: Thickness = Thickness.Zero;
   /** Space around the control in points. A single number applies to every side. */
   get Margin(): Thickness { return this.margin; }
-  set Margin(v: ThicknessValue) { this.margin = Thickness.From(v); }
+  set Margin(v: ThicknessValue) { const t = Thickness.From(v); if (Thickness.Same(this.margin, t)) return; this.margin = t; this.LayoutPropertyChanged(); }
   /**
    * DrawnUi LockRatio: 0 = off; positive = square of the LARGER of the two sizes (requests or constraints),
    * negative = square of the SMALLER one. Infinite sides are ignored, so WidthRequest=150 + LockRatio=1 = 150x150.
    */
-  LockRatio = 0;
+  private _lockRatio = 0;
+  get LockRatio(): number { return this._lockRatio; }
+  set LockRatio(v: number) { if (this._lockRatio === v) return; this._lockRatio = v; this.LayoutPropertyChanged(); }
+  /** Set while the React reconciler applies props: it measures the control again once, after all of them. */
+  static applyingProps = false;
+  /** A layout property changed: measure again (nothing while it is being built: NeedMeasure is still true). */
+  protected LayoutPropertyChanged(): void { if (!SkiaControl.applyingProps && !this.NeedMeasure) this.InvalidateMeasure(); }
   BackgroundColor?: Color;
   /** Gradient painted as the background (over BackgroundColor). */
   FillGradient?: SkiaGradient;
