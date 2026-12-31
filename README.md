@@ -49,6 +49,18 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.8.0
+
+- Lists draw rows that scroll into view without a stall: rows ahead are prepared between frames
+- Lists reach their true end when a row on screen grows or shrinks
+- ScrollToBottom lands exactly on the last row of long lists
+- Fill children in stacks share the space as in DrawnUI for .NET, labels included at every screen scale
+- Changing a size, margin, spacing or padding lays the control out again by itself
+- Dragging keeps going to the row you started on, also through a long press
+- Touch input stays correct after a finger leaves the screen unseen
+- Types work with moduleResolution node16 and nodenext
+- Strikethrough with ~~text~~ in SkiaRichLabel
+
 ## What's new in 1.7.5
 
 - `SkiaGrid`: flexible (`*`) columns and rows share the grid's space as in DrawnUI for .NET, whatever controls they hold. If your grid has flexible columns or rows, check its layout.
