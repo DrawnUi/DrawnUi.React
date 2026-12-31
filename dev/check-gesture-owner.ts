@@ -137,6 +137,29 @@ function robot(root: SkiaControl) {
       `menus ${menus}, first row ${before[0]} -> ${pans[0]} pans, second row ${pans[1]}`);
   }
 
+  {
+    // drawnui-cross 6n-5: the grip is pressed and held still until the long press fires, only then dragged; the page
+    // root (BlockGesturesBelow) takes the long press and the touch context menu before the first move: the row follows
+    const pans = [0, 0];
+    const root = new SkiaLayer(); root.WidthRequest = W; root.HeightRequest = H; root.BlockGesturesBelow = true;
+    root.ConsumeGestures = (_, e) => { if (e.Args.Type === "LongPressing") e.Consumed = true; };
+    let menus = 0;
+    root.ContextMenu = () => { menus++; return true; };
+    for (let i = 0; i < 2; i++) {
+      const row = new SkiaLayout(); row.HorizontalOptions = "Fill"; row.HeightRequest = 100; row.Margin = new Thickness(0, 100 + i * 120, 0, 0);
+      row.ConsumeGestures = (_, e) => { if (e.Args.Type === "Down" || e.Args.Type === "Panning") { if (e.Args.Type === "Panning") pans[i]++; e.Consumed = true; } };
+      root.AddSubView(row);
+    }
+    const r = robot(root);
+    r.down(200, 150);
+    r.longPress(200, 150); // held still past the long press
+    r.contextMenu(200, 150);
+    for (let i = 1; i <= 10; i++) r.move(200, 150 + i * 15); // then dragged down over the second row
+    r.up(200, 300);
+    check("held until the long press, taken by the page root with its context menu, then dragged: the row follows", menus === 1 && pans[0] > 3 && pans[1] === 0,
+      `menus ${menus}, first row ${pans[0]} pans, second row ${pans[1]}`);
+  }
+
   console.log(failures ? `FAIL: ${failures} checks` : "OK: the gesture stays with its owner");
   process.exit(failures ? 1 : 0);
 })();
