@@ -338,7 +338,7 @@ export class SkiaLabel extends SkiaControl {
       const cps = Array.from(r.Text), widths = r.Font.getGlyphWidths(r.Font.getGlyphIDs(r.Text, cps.length));
       for (let i = 0; i < cps.length; i++) {
         if (k > 0 && SkiaLabel.CanBreakBetween(before, cps[i])) {
-          if (Math.round(x - sp) > maxWidth) return best;
+          if (x - sp - maxWidth > 1) return best; // C# FitAtBreak: 1 px of room, as a word
           best = k;
         }
         x += widths[i] + sp; before = cps[i]; k++;
@@ -539,8 +539,8 @@ export class SkiaLabel extends SkiaControl {
         const fonts = tailRun ? tailRun.Fonts : this.mainFonts!;
         const ell = this.Segment("…", fonts, tailRun?.Span);
         const ellW = this.Width(ell);
-        // C# CutLineToFit: a character fits while its rounded width stays within the line
-        while (last.Runs.length > 0 && Math.round(last.Width + ellW - sp) > maxWidth) {
+        // C# CutLineToFit: the line with its ellipsis stays within the width
+        while (last.Runs.length > 0 && last.Width + ellW - sp > maxWidth) {
           const r = last.Runs[last.Runs.length - 1];
           const cps = Array.from(r.Text);
           cps.pop();
