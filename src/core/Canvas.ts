@@ -819,8 +819,12 @@ export class Canvas {
     }
     if ((type === "Released" || type === "Cancelled") && !this.activeTouchIds.has(e.pointerId)) return; // Up of a pointer that never pressed here
     // Capture so Up outside the element still arrives; throws for synthetic events (tests) — harmless.
+    // the browser's own count of fingers decides who is down (drawnui-cross 6n-2): a primary touch means no finger was
+    // down, so a finger whose end the browser never sent (iOS Safari's page swipe) is cancelled, no tap
+    if (type === "Pressed" && e.pointerType === "touch" && e.isPrimary) this.CancelLostTouches();
     if (type === "Pressed") this.tooltip.CloseOnInput();
     if (type === "Pressed") { try { this.Element.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ } }
+    if (type === "Pressed" && e.pointerType === "touch") this.lastTouchId = e.pointerId;
 
     const rect = this.Element.getBoundingClientRect();
     const args = new TouchActionEventArgs();
@@ -850,6 +854,68 @@ export class Canvas {
     // the touch taps the browser delivered, for a double tap whose second tap it kept (onDoubleClick)
     if (type === "Released" && e.pointerType !== "mouse" && !this.replayingTap) { this.touchUps.push(performance.now()); if (this.touchUps.length > 2) this.touchUps.shift(); }
   };
+  /** The touch pressed last: a lone finger the browser reports while more are counted is this one. */
+  private lastTouchId = -1;
+  /** Cancels every touch still counted as down, except `keep` (as a cancel: no tap). */
+  private CancelLostTouches(keep = -1, lost?: (id: number) => boolean): void {
+    for (const id of [...this.activeTouchIds]) {
+      const last = this.previousTouchArgs.get(id);
+      if (id === keep || !last || last.Pointer?.DeviceType !== "Touch" || (lost && !lost(id))) continue;
+      this.touchOfPointer.delete(id);
+      const args = new TouchActionEventArgs();
+      args.Timestamp = performance.now();
+      args.Id = id;
+      args.Type = "Cancelled";
+      args.Scale = this.RenderingScale;
+      args.Location = last.Location;
+      args.Pointer = last.Pointer;
+      this.OnTouchAction(args);
+      this.claimedTouches.delete(id);
+    }
+    this.UpdateTouchAction();
+  }
+  /** Pointer id of a touch -> its Touch.identifier (any 32-bit number on Safari), matched by place at its touchstart. */
+  private readonly touchOfPointer = new Map<number, number>();
+  private readonly onTouchCount = (e: TouchEvent) => {
+    if (e.type === "touchstart") this.MatchNewTouches(e);
+    // the touch events' own list is the truth (drawnui-cross 6n-2, second case): a finger counted down whose touch is
+    // gone from e.touches lost its end (one of two fingers lost while the other stays down); a touchend's own finger is
+    // ended by its pointerup
+    if (this.touchOfPointer.size > 0) {
+      const present = new Set<number>(), ending = new Set<number>();
+      for (let i = 0; i < e.touches.length; i++) present.add(e.touches[i].identifier);
+      if (e.type === "touchend") for (let i = 0; i < e.changedTouches.length; i++) ending.add(e.changedTouches[i].identifier);
+      const lost = (id: number) => { const t = this.touchOfPointer.get(id); return t !== undefined && !present.has(t) && !ending.has(t); };
+      if ([...this.activeTouchIds].some(lost)) this.CancelLostTouches(-1, lost);
+    }
+    if (e.touches.length === 0) { this.CancelLostTouches(); this.touchOfPointer.clear(); }
+    else if (e.type === "touchstart" && e.touches.length === 1 && this.TouchesDown() > 1) this.CancelLostTouches(this.lastTouchId);
+  };
+  /** Each new touch of a touchstart belongs to the pressed pointer with no touch yet nearest to it. */
+  private MatchNewTouches(e: TouchEvent): void {
+    for (const id of [...this.touchOfPointer.keys()]) if (!this.activeTouchIds.has(id)) this.touchOfPointer.delete(id);
+    const rect = this.Element.getBoundingClientRect();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const x = (t.clientX - rect.left) * this.RenderingScale, y = (t.clientY - rect.top) * this.RenderingScale;
+      let best = -1, bestD = Infinity;
+      for (const id of this.activeTouchIds) {
+        if (this.touchOfPointer.has(id)) continue;
+        const down = this.pointerDownArgs.get(id);
+        if (!down || down.Pointer?.DeviceType !== "Touch") continue;
+        const d = Math.hypot(down.Location.X - x, down.Location.Y - y);
+        if (d < bestD) { bestD = d; best = id; }
+      }
+      if (best >= 0) this.touchOfPointer.set(best, t.identifier);
+    }
+  }
+  private readonly onPageHidden = () => { if (document.visibilityState === "hidden") this.CancelLostTouches(); };
+  private readonly onPageHide = () => this.CancelLostTouches();
+  private TouchesDown(): number {
+    let n = 0;
+    for (const id of this.activeTouchIds) if (this.previousTouchArgs.get(id)?.Pointer?.DeviceType === "Touch") n++;
+    return n;
+  }
   /** The mouse left the canvas: hover ends at once, also while content moves. */
   private readonly onPointerLeave = (e: PointerEvent) => {
     if (e.pointerType === "touch") return;
@@ -1161,6 +1227,9 @@ export class Canvas {
     el.addEventListener("contextmenu", this.onContextMenu);
     el.addEventListener("touchend", this.onTouchEnd);
     el.addEventListener("mousedown", this.onMouseDown);
+    for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"]) el.addEventListener(t, this.onTouchCount as EventListener, { passive: true });
+    window.addEventListener("pagehide", this.onPageHide);
+    document.addEventListener("visibilitychange", this.onPageHidden);
     el.addEventListener("dblclick", this.onDoubleClick);
     window.visualViewport?.addEventListener("resize", this.onViewportResize);
     el.addEventListener("wheel", this.onWheel, { passive: false });
@@ -1188,6 +1257,9 @@ export class Canvas {
     el.removeEventListener("contextmenu", this.onContextMenu);
     el.removeEventListener("touchend", this.onTouchEnd);
     el.removeEventListener("mousedown", this.onMouseDown);
+    for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"]) el.removeEventListener(t, this.onTouchCount as EventListener);
+    window.removeEventListener("pagehide", this.onPageHide);
+    document.removeEventListener("visibilitychange", this.onPageHidden);
     el.removeEventListener("dblclick", this.onDoubleClick);
     window.visualViewport?.removeEventListener("resize", this.onViewportResize);
     this.textDrag = undefined;
