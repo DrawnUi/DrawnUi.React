@@ -29,7 +29,7 @@ export function AnimationsPage() {
         <SkiaLabel Text="Lottie & GIF" FontSize={24} TextColor={Colors.White} HorizontalOptions="Center" AccessibilityRole={Aria.RolePresentation} />
 
         <Card title={`SkiaLottie — Source="lottie/shield.json" Repeat={-1} · ${status}`}>
-          <SkiaRow Spacing={16}>
+          <SkiaWrap Spacing={16}>
             <SkiaLottie ref={lottie} Source="lottie/shield.json" WidthRequest={160} HeightRequest={160} Repeat={-1} SpeedRatio={speed}
               Success={(c) => setStatus(`loaded, ${c.TotalFrames} frames, playing`)} Error={(_, e) => setStatus(`error: ${e.message}`)}
               Started={() => setStatus("Started")} Finished={() => setStatus("Finished")} />
@@ -40,34 +40,34 @@ export function AnimationsPage() {
                 <SkiaButton Text="Seek(30)" BackgroundColor="#6C757D" FontSize={13} Tapped={() => { lottie.current?.Stop(); lottie.current?.Seek(30); }} />
                 <SkiaButton Text="GoToEnd" BackgroundColor="#6C757D" FontSize={13} Tapped={() => { lottie.current?.Stop(); lottie.current?.GoToEnd(); }} />
               </SkiaWrap>
-              <SkiaRow Spacing={8}>
+              <SkiaWrap Spacing={8}>
                 <SkiaLabel Text="SpeedRatio" FontSize={13} TextColor="#ADB5BD" VerticalOptions="Center" />
                 {[0.5, 1, 2].map((v) => <SkiaButton key={v} Text={`${v}x`} BackgroundColor={speed === v ? "#533483" : "#495057"} FontSize={13} Tapped={() => setSpeed(v)} />)}
-              </SkiaRow>
+              </SkiaWrap>
               <SkiaLabel Text="Skottie renders the vector animation every frame into an Operations cache (a picture); the animator is the C# RangeAnimator over InPoint..OutPoint." FontSize={12} TextColor="#ADB5BD" HorizontalOptions="Fill" />
             </SkiaStack>
-          </SkiaRow>
+          </SkiaWrap>
         </Card>
 
         <Card title="ColorTint / Colors — colors replaced in the JSON before parsing (C# ApplyTint)">
-          <SkiaRow Spacing={12}>
+          <SkiaWrap Spacing={12}>
             <SkiaLottie Source="lottie/ok.json" WidthRequest={90} HeightRequest={90} Repeat={-1} />
             <SkiaLottie Source="lottie/ok.json" WidthRequest={90} HeightRequest={90} Repeat={-1} ColorTint="#20C997" />
             <SkiaLottie Source="lottie/ok.json" WidthRequest={90} HeightRequest={90} Repeat={-1} Colors={["#D63384", "#FFC107"]} />
             <SkiaLottie Source="lottie/shield.json" WidthRequest={90} HeightRequest={90} Repeat={-1} ColorTint="#0DCAF0" SpeedRatio={0.5} />
-          </SkiaRow>
+          </SkiaWrap>
         </Card>
 
         <Card title={`IsOn toggle — AutoPlay={false}, DefaultFrame=0 / DefaultFrameWhenOn=-1 · IsOn=${toggle}`}>
-          <SkiaRow Spacing={16}>
+          <SkiaWrap Spacing={16}>
             <SkiaLottie Source="lottie/ok.json" WidthRequest={90} HeightRequest={90} AutoPlay={false} DefaultFrame={0} DefaultFrameWhenOn={-1} IsOn={toggle} />
             <SkiaButton Text={toggle ? "IsOn = false" : "IsOn = true"} BackgroundColor="#6610F2" VerticalOptions="Center" Tapped={() => setToggle((v) => !v)} />
             <SkiaLabel Text="Stopped animations show DefaultFrame, or DefaultFrameWhenOn (-1 = last frame) when IsOn: the C# recipe for animated checkboxes." FontSize={12} TextColor="#ADB5BD" VerticalOptions="Center" HorizontalOptions="Fill" />
-          </SkiaRow>
+          </SkiaWrap>
         </Card>
 
         <Card title={`SkiaGif — Source="images/banana.gif" Aspect=AspectFitFill · ${gifStatus}`}>
-          <SkiaRow Spacing={16}>
+          <SkiaWrap Spacing={16}>
             <SkiaGif ref={gif} Source="images/banana.gif" WidthRequest={140} HeightRequest={140} Repeat={-1} BackgroundColor="#212529"
               Started={(c) => { const a = (c as SkiaGifCtrl).Animation; setGifStatus(`${a?.TotalFrames ?? 0} frames, ${a?.DurationMs ?? 0} ms, playing`); }} Finished={() => setGifStatus("Finished")} Error={(_, e) => setGifStatus(`error: ${e.message}`)} />
             <SkiaGif Source="images/banana.gif" WidthRequest={70} HeightRequest={140} Repeat={-1} SpeedRatio={2} Aspect="AspectCover" BackgroundColor="#212529" />
@@ -79,7 +79,7 @@ export function AnimationsPage() {
               </SkiaWrap>
               <SkiaLabel Text="Every frame is decoded once (CanvasKit AnimatedImage); the animator runs over 0..DurationMs and picks the frame by time, like C# GifAnimation." FontSize={12} TextColor="#ADB5BD" HorizontalOptions="Fill" />
             </SkiaStack>
-          </SkiaRow>
+          </SkiaWrap>
         </Card>
       </SkiaStack>
     </SkiaScroll>

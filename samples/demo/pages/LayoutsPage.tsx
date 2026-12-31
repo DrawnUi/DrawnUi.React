@@ -144,7 +144,7 @@ export function LayoutsPage() {
         </Card>
 
         <Card title="IsClippedToBounds — a child larger than its parent">
-          <SkiaRow Spacing={24}>
+          <SkiaWrap Spacing={24}>
             <SkiaLayer WidthRequest={140} HeightRequest={70} BackgroundColor="#1F2937">
               <SkiaShape Type="Circle" BackgroundColor="#D63384" WidthRequest={110} LockRatio={1} HorizontalOptions="End" VerticalOptions="End" Margin={new Thickness(0, 0, -30, -30)} />
               <SkiaLabel Text="overflows (default)" FontSize={11} TextColor={Colors.White} Padding={new Thickness(6)} />
@@ -157,7 +157,7 @@ export function LayoutsPage() {
               <SkiaShape Type="Rectangle" CornerRadius={8} BackgroundColor="#20C997" WidthRequest={100} HeightRequest={40} HorizontalOptions="Center" VerticalOptions="Center" Shadows={[{ X: 0, Y: 0, Blur: 12, Opacity: 1, Color: "#20C997" }]} />
               <SkiaLabel Text="ClipEffects={false}" FontSize={11} TextColor={Colors.White} Padding={new Thickness(6)} />
             </SkiaLayer>
-          </SkiaRow>
+          </SkiaWrap>
         </Card>
 
         <SkiaLabel Text="Column · SkiaStack" FontSize={20} TextColor={Colors.White} HorizontalOptions="Center" Margin={new Thickness(0, 8, 0, 0)} />

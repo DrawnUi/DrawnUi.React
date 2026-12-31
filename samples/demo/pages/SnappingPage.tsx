@@ -87,11 +87,11 @@ export function SnappingPage() {
             {SLIDES.map((s, i) => <SkiaShape key={s.title} Type="Rectangle" CornerRadius={4} WidthRequest={i === index ? 24 : 8} HeightRequest={8} BackgroundColor={s.color} />)}
           </SkiaRow>
           <SkiaLabel Text={`Selected Index: ${index}   ·   InTransition: ${inTransition}   ·   ${looped ? "Looping enabled - infinite scroll" : "Looping disabled - bounded scroll"}   ·   ${appeared}`} FontSize={13} TextColor="#ADB5BD" HorizontalOptions="Fill" />
-          <SkiaRow Spacing={8} VerticalOptions="Center">
+          <SkiaWrap Spacing={8} VerticalOptions="Center">
             <SkiaLabel Text="Swipe Speed" FontSize={14} TextColor={Colors.White} VerticalOptions="Center" />
             {[0.5, 1, 2].map((v) => <SkiaButton key={v} Text={`${v.toFixed(1)}x`} BackgroundColor={speed === v ? "#533483" : "#495057"} FontSize={13} Tapped={() => setSpeed(v)} />)}
             <SkiaLabel Text={`Current: ${speed.toFixed(1)}x`} FontSize={12} TextColor="#ADB5BD" VerticalOptions="Center" />
-          </SkiaRow>
+          </SkiaWrap>
         </Card>
 
         <Card title={`SidesOffset={40} Spacing={12} — neighbours peek in · SelectedIndex=${peekIndex}`}>
