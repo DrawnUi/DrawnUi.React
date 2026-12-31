@@ -205,6 +205,8 @@ export class SkiaSlider extends SkiaControl {
   }
 
   // ---- gestures (port of C# SkiaSlider.ProcessGestures, single pointer) ----
+  // pressed where both thumbs stand: the first move decides which one is dragged
+  private thumbsTogether = false;
   override ProcessGestures(args: SkiaGesturesParameters, apply: GestureEventProcessingInfo): SkiaControl | null {
     if (!this.RespondsToGestures) return super.ProcessGestures(args, apply);
     const scale = this.RenderingScale || 1;
@@ -212,9 +214,16 @@ export class SkiaSlider extends SkiaControl {
     const H = this.SliderHeight, more = this.MoreHotspotSize;
     if (args.Type === "Down") {
       this.IsUserPanning = false;
-      if (this.EnableRange && localX >= this.StartThumbX - more && localX <= this.StartThumbX + H + more) this.touchArea = "Start";
-      else if (localX >= this.EndThumbX - more && localX <= this.EndThumbX + H + more) this.touchArea = "End";
-      else this.touchArea = "Unknown";
+      let onStart = this.EnableRange && localX >= this.StartThumbX - more && localX <= this.StartThumbX + H + more;
+      const onEnd = localX >= this.EndThumbX - more && localX <= this.EndThumbX + H + more;
+      this.thumbsTogether = false;
+      if (onStart && onEnd) {
+        // both under the finger: the nearer one; at the same place the way of the drag tells which
+        this.thumbsTogether = Math.abs(this.StartThumbX - this.EndThumbX) < 1;
+        const center = localX - H / 2;
+        onStart = Math.abs(center - this.StartThumbX) <= Math.abs(center - this.EndThumbX);
+      }
+      this.touchArea = onStart ? "Start" : onEnd ? "End" : "Unknown";
       this.IsPressed = true;
       if (this.touchArea === "Unknown" && this.ClickOnTrailEnabled) {
         const half = H / 2;
@@ -227,6 +236,11 @@ export class SkiaSlider extends SkiaControl {
     }
     if (args.Type === "Panning") {
       if (this.touchArea === "Unknown") return null;
+      if (this.thumbsTogether && args.Event.Distance.Total.X !== 0) {
+        this.thumbsTogether = false;
+        this.touchArea = args.Event.Distance.Total.X > 0 ? "End" : "Start";
+        this.lastTouchX = this.touchArea === "Start" ? this.StartThumbX : this.EndThumbX;
+      }
       this.IsUserPanning = true;
       const maybe = this.lastTouchX + args.Event.Distance.Total.X / scale;
       if (this.touchArea === "Start") this.SetStartOffsetClamped(maybe); else this.SetEndOffsetClamped(maybe);
@@ -246,12 +260,12 @@ export class SkiaSlider extends SkiaControl {
   /**
    * Keyboard adjustment while the slider holds keyboard focus (C# SkiaSlider.OnAccessibilityKey): Right / Up increase and
    * Left / Down decrease by Step (a hundredth of the range when Step is 0), PageUp / PageDown move a tenth of the range,
-   * Home / End go to Min / Max. A ranged slider moves its End thumb, which stops at Start.
+   * Home / End go to Min / Max. A ranged slider moves its End thumb, which stops RangeMin above Start.
    */
   override OnAccessibilityKey(key: string): boolean {
     if (!this.RespondsToGestures) return false;
     const range = this.Max - this.Min, small = this.Step > 0 ? this.Step : range / 100, large = Math.max(small, range / 10);
-    const low = this.EnableRange ? this.Start : this.Min;
+    const low = this.EnableRange ? Math.min(this.Start + this.RangeMin, this.Max) : this.Min;
     let value: number;
     switch (key) {
       case "ArrowRight": case "ArrowUp": value = this.End + small; break;

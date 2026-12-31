@@ -23,10 +23,10 @@ export class SkiaImage extends SkiaControl {
   ColorTint: Color = Colors.Transparent;
   /** How the tint color blends with the picture. Default: SrcIn. */
   EffectBlendMode: BlendMode = "SrcIn";
-  /** Amount for the Darken effect. Default: 5. */
-  Darken = 5;
-  /** Amount for the Lighten effect. Default: 5. */
-  Lighten = 5;
+  /** For the Darken effect: the share of black added, 0 = as it is, 1 = black. Default: 0.2. */
+  Darken = 0.2;
+  /** For the Lighten effect: the share of white added, 0 = as it is, 1 = white. Default: 0.2. */
+  Lighten = 0.2;
   /** Amount for the Contrast effect. 1 = unchanged. */
   Contrast = 1;
   /** Amount for the Brightness effect. 1 = unchanged. */
@@ -74,7 +74,7 @@ export class SkiaImage extends SkiaControl {
       case "Gamma": return null; // drawn with CreateBlender
       case "Contrast": return this.Contrast >= 1 ? SkiaImageEffects.Contrast(this.Contrast) : null;
       case "Saturation": return this.Saturation >= 0 ? SkiaImageEffects.Saturation(this.Saturation) : null;
-      case "Brightness": return this.Brightness >= 1 ? SkiaImageEffects.Brightness(this.Brightness) : null;
+      case "Brightness": return this.Brightness >= 1 ? SkiaImageEffects.Brightness(this.Brightness - 1) : null; // 1 = as it is, 1.2 = 20% of white added
       case "TSL": return this.BackgroundColor && this.BackgroundColor !== Colors.Transparent ? SkiaImageEffects.TintSL(this.BackgroundColor, this.Saturation, this.Brightness, this.EffectBlendMode) : null;
       case "Recolor": return this.ColorTint !== Colors.Transparent ? SkiaImageEffects.Recolor(this.ColorTint, this.Contrast) : null;
       case "HSL": return this.BackgroundColor && this.BackgroundColor !== Colors.Transparent ? SkiaImageEffects.HSL(this.Gamma, this.Saturation, this.Brightness, this.EffectBlendMode) : null;

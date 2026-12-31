@@ -1,6 +1,7 @@
 import type { DrawingContext, SkiaControl } from "../core/SkiaControl";
 import { type GestureEventProcessingInfo, SKPoint, type SkiaGesturesParameters } from "../core/Gestures";
 import { Easing } from "../core/Easing";
+import type { InputKey } from "../core/KeyboardManager";
 import { Spring } from "../core/ScrollAnimators";
 import { SKRect, ScaledSize, Thickness } from "../core/Types";
 import { SnappingLayout } from "./SnappingLayout";
@@ -117,6 +118,36 @@ export class SkiaCarousel extends SnappingLayout {
     this.lastIndex = this.selectedIndex;
     this.selectedIndex = i;
     this.OnSelectedIndexChanged();
+  }
+
+  // ---- keyboard and screen readers (C# SkiaCarousel ACCESSIBILITY) ----
+
+  /**
+   * Whether keyboard and screen readers stop inside this slide: only inside the current one. The neighbours that peek in
+   * at the sides are reached by turning the carousel, so Tab always leaves it, also when it is looped.
+   */
+  IsCurrentSlide(slide: SkiaControl): boolean {
+    return (this.IsTemplated ? slide.ContextIndex : this.Children.indexOf(slide)) === this.selectedIndex;
+  }
+
+  /**
+   * Turns the carousel by one slide for the keyboard: Left / Right, or Up / Down when IsVertical. False when it cannot
+   * turn that way (an end of a carousel that is not looped, RespondsToGestures = false); `probe` only answers that.
+   */
+  AccessibilityPage(vertical: boolean, forward: boolean, probe = false): boolean {
+    if (vertical !== this.IsVertical || this.MaxIndex < 1 || (!this.IsLooped && (forward ? this.IsAtEnd : this.IsAtStart)) || !this.CanReceiveGesture("Panning")) return false;
+    if (!probe) {
+      if (forward) this.GoNext(); else this.GoPrev();
+      this.Superview?.AccessibilityManager.FocusSlideOf(this);
+      this.Update();
+    }
+    return true;
+  }
+
+  /** An arrow key along the carousel turns it (the control in focus and its group did not use it). */
+  TurnFromKey(key: InputKey): boolean {
+    const next = this.IsVertical ? "ArrowDown" : "ArrowRight", prev = this.IsVertical ? "ArrowUp" : "ArrowLeft";
+    return key === next ? this.AccessibilityPage(this.IsVertical, true) : key === prev && this.AccessibilityPage(this.IsVertical, false);
   }
 
   GoNext(): void {

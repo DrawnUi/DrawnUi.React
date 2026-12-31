@@ -929,7 +929,11 @@ export class Canvas {
     // and take the keyboard away again
     if (t && TextInputProxy.FocusFromTap(t.clientX, t.clientY, true) && e.cancelable) e.preventDefault();
     TextInputProxy.AfterTouchEnd();
+    // a field still focused keeps its input's focus (and the phone keyboard): the compatibility mousedown would move it to the host
+    if (TextInputProxy.HoldsFocus() && e.cancelable) e.preventDefault();
   };
+  /** A press on the canvas never takes the browser's focus from the input of a focused field (DrawnUi.Web drawnui-web.js). */
+  private readonly onMouseDown = (e: MouseEvent) => { if (TextInputProxy.HoldsFocus()) e.preventDefault(); };
   /** Gestures="Enabled": touch / pen pointers whose Down a control used (see OnTouchAction). */
   private readonly claimedTouches = new Set<number>();
   /** Gestures="Enabled": while a claimed touch is down the page may not take its drag. */
@@ -1156,6 +1160,7 @@ export class Canvas {
     el.addEventListener("pointerleave", this.onPointerLeave);
     el.addEventListener("contextmenu", this.onContextMenu);
     el.addEventListener("touchend", this.onTouchEnd);
+    el.addEventListener("mousedown", this.onMouseDown);
     el.addEventListener("dblclick", this.onDoubleClick);
     window.visualViewport?.addEventListener("resize", this.onViewportResize);
     el.addEventListener("wheel", this.onWheel, { passive: false });
@@ -1182,6 +1187,7 @@ export class Canvas {
     el.removeEventListener("pointerleave", this.onPointerLeave);
     el.removeEventListener("contextmenu", this.onContextMenu);
     el.removeEventListener("touchend", this.onTouchEnd);
+    el.removeEventListener("mousedown", this.onMouseDown);
     el.removeEventListener("dblclick", this.onDoubleClick);
     window.visualViewport?.removeEventListener("resize", this.onViewportResize);
     this.textDrag = undefined;
@@ -1291,8 +1297,8 @@ export class Canvas {
   private ArmLongPress(id: number, down: TouchActionEventArgs): void {
     this.DisarmLongPress(id);
     this.longPressed.delete(id);
-    this.longPressTimers.set(id, window.setTimeout(() => {
-      this.longPressTimers.delete(id);
+    const due = performance.now() + Canvas.LongPressTimeMs;
+    const fire = () => {
       if (!this.activeTouchIds.has(id)) return;
       this.longPressed.add(id);
       const args = new TouchActionEventArgs();
@@ -1305,7 +1311,16 @@ export class Canvas {
         const rect = this.Element.getBoundingClientRect(), scale = Math.max(0.1, this.RenderingScale);
         this.touchMenuDue = { X: rect.left + args.Location.X / scale, Y: rect.top + args.Location.Y / scale };
       }
-    }, Canvas.LongPressTimeMs));
+    };
+    // the page was busy past the due time: the release may still wait in the queue. The decision waits until a short
+    // timer runs on time again (the queue is drained), so the release's own time decides between tap and long press.
+    const wait = (at: number, ms: number) => this.longPressTimers.set(id, window.setTimeout(() => {
+      const late = performance.now() - at - ms;
+      if (late > 30 && performance.now() - due < 1000) { wait(performance.now(), 16); return; }
+      this.longPressTimers.delete(id);
+      fire();
+    }, ms));
+    wait(performance.now(), Canvas.LongPressTimeMs);
   }
 
   /** The long press of a held touch, now (the browser's context menu came first): queued gestures first, then it; its timer is off. */

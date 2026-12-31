@@ -58,7 +58,8 @@ export function AccessibilityPage() {
         <SkiaLabel Text="Press Tab to move between the drawn controls, Enter or Space to activate. Screen readers see the same overlay: roles, labels, hints, pressed state, live regions." FontSize={14} TextColor={Colors.LightGray} HorizontalOptions="Fill" HorizontalTextAlignment="Center" />
 
         <Card title="Accessibility snapshot (Canvas.AccessibilityManager)">
-          <SkiaLabel Text={`Nodes in the overlay: ${nodes} · focused: ${focused} · last activated: ${lastActivated}`} FontSize={14} TextColor="#DEE2E6" HorizontalOptions="Fill" AccessibilityRole={Aria.RoleStatus} AccessibilityLive={Aria.LivePolite} />
+          <SkiaLabel Text={`Nodes in the overlay: ${nodes} · focused: ${focused}`} FontSize={14} TextColor="#DEE2E6" HorizontalOptions="Fill" />
+          <SkiaLabel Text={`Last activated: ${lastActivated}`} FontSize={14} TextColor="#DEE2E6" HorizontalOptions="Fill" AccessibilityRole={Aria.RoleStatus} AccessibilityLive={Aria.LivePolite} />
         </Card>
 
         <Card title="AccessibilityTextSelectable — real selectable text over the drawn label (opt-in)">

@@ -636,7 +636,10 @@ export class SkiaScroll extends SkiaControl {
     const f = field.GetAccessibilityPixelRect(), viewport = this.GetAccessibilityPixelRect();
     if (f.Width <= 0 || f.Height <= 0) return Number.NaN;
     const visibleBottom = Math.min(viewport.Bottom, top * k);
-    const need = (f.Bottom - visibleBottom) / k + this.AdaptToKeyboardGap;
+    // the gap only as far as the field still fits under the viewport's top: a field taller than the room keeps its bottom on
+    // the keyboard's top, never its top under what sits above the scroll (C# gap used = clamp(room - field, 0, gap))
+    const gap = Math.max(0, Math.min(this.AdaptToKeyboardGap, (visibleBottom - viewport.Top - f.Height) / k));
+    const need = (f.Bottom - visibleBottom) / k + gap;
     return need > 0 ? this.offsetY - need : Number.NaN;
   }
 
@@ -903,7 +906,7 @@ export class SkiaScroll extends SkiaControl {
     if (!horizontal && layout.Type === "Column" && layout.Split <= 1) {
       // The virtualized list: cells past the viewport are not realized, the structure knows their offsets.
       itemStart = (layout.DrawingRect.Top - this.content.DrawingRect.Top + layout.GetItemOffsetPixels(i)) / scale;
-      itemSize = (layout.GetItemOffsetPixels(i + 1) - layout.GetItemOffsetPixels(i)) / scale;
+      itemSize = (layout.GetItemOffsetPixels(i + 1) - layout.GetItemOffsetPixels(i)) / scale - layout.Spacing; // the row, not its gap
     } else {
       // A templated Row / Wrap / Grid realizes every item (C# non-list layouts are not virtualized): read the cell's
       // arranged rect, like C# reads the structure cell's Destination.

@@ -2,8 +2,8 @@
 // Node (`npm run check:scroll-keyboard`) on a real engine Canvas. Port of DrawnUi.Net ScrollKeyboardRoomTests (exp/keyboard-
 // auto dd76ad496): with AdaptToKeyboardAuto the keyboard's cover is room at the content end, so the LAST field rises above
 // the keyboard (gap 8) and stays there after a tap; the keyboard closing settles the page at the content end. Without the
-// setting the scroll gets no room. A field already above the keyboard does not move.
-import { Super, SKRect, Canvas, SkiaScroll, SkiaStack, SkiaShape, SkiaControl } from "../src/index.ts";
+// setting the scroll gets no room. A field already above the keyboard does not move; with little room the gap shrinks so the field top stays at the viewport top.
+import { Super, SKRect, Canvas, SkiaScroll, Thickness, SkiaStack, SkiaShape, SkiaControl } from "../src/index.ts";
 
 declare const CanvasKitInit: (o: { locateFile: () => string }) => Promise<any>;
 const ROOT = process.cwd();
@@ -20,7 +20,7 @@ const g = globalThis as unknown as Record<string, unknown>;
 g.window = Object.assign(g.window ?? {}, { devicePixelRatio: 1, addEventListener: on, removeEventListener() {}, focus() {}, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, self: g, top: g, innerHeight: H, innerWidth: W });
 g.requestAnimationFrame = () => 1;
 g.cancelAnimationFrame = () => {};
-g.document = { documentElement: { style: style() }, body: { style: style(), appendChild() {} }, createElement: () => ({ style: style(), dataset: {}, setAttribute() {}, addEventListener() {}, removeEventListener() {}, focus() {}, blur() {}, remove() {}, value: "" }), activeElement: null, addEventListener() {}, removeEventListener() {} };
+g.document = { documentElement: { style: style() }, body: { style: style(), appendChild() {} }, createElement: () => ({ style: style(), dataset: {}, setAttribute() {}, removeAttribute() {}, addEventListener() {}, removeEventListener() {}, focus() {}, blur() {}, remove() {}, value: "" }), activeElement: null, addEventListener() {}, removeEventListener() {} };
 g.ResizeObserver = class { observe() {} disconnect() {} };
 g.getComputedStyle = () => ({ overflowX: "visible", overflowY: "visible" });
 g.PointerEvent = class { constructor(public type: string, o: object) { Object.assign(this, o); } };
@@ -88,7 +88,24 @@ const element = {
     scroll.AdaptToKeyboardFor = first; scroll.AdaptToKeyboardSize = KEYBOARD;
     await sleep(200); await settle();
     check("a field already above the keyboard does not move", Math.abs(before - 140) <= 1 && Math.abs(bottom(first) - before) <= 1, `${before} -> ${bottom(first)}`);
+  }  for (const extra of [-4, 50]) {
+    // little room under a header: the scroll starts 100 below the canvas top, the room is 100 .. the keyboard's top.
+    // The gap shrinks so the field's top stays at the viewport's top; a field taller than the room keeps its bottom on the keyboard.
+    const room = H - KEYBOARD - 100;
+    const scroll = new SkiaScroll(); scroll.AdaptToKeyboardAuto = true; scroll.HorizontalOptions = "Fill"; scroll.VerticalOptions = "Fill"; scroll.Margin = new Thickness(0, 100, 0, 0);
+    const stack = new SkiaStack(); stack.Spacing = 0;
+    const head = new SkiaControl(); head.HeightRequest = 600; head.HorizontalOptions = "Fill";
+    const tall = new SkiaShape(); tall.HeightRequest = room + extra; tall.HorizontalOptions = "Fill"; tall.BackgroundColor = "#FFFFFF";
+    const rest = new SkiaControl(); rest.HeightRequest = 1200; rest.HorizontalOptions = "Fill";
+    stack.AddSubView(head); stack.AddSubView(tall); stack.AddSubView(rest); scroll.Content = stack;
+    canvas.Content = scroll; await settle();
+    scroll.AdaptToKeyboardFor = tall; scroll.AdaptToKeyboardSize = KEYBOARD;
+    await sleep(200); await settle();
+    const r = tall.GetAccessibilityPixelRect();
+    if (extra < 0) check("a field that fits without the whole gap ends with its top at the viewport's top", Math.abs(r.Top - 100) <= 1, `top ${r.Top}`);
+    else check("a field taller than the room keeps its bottom on the keyboard's top", Math.abs(r.Bottom - (H - KEYBOARD)) <= 1, `bottom ${r.Bottom}`);
   }
+
 
   for (const keyboardFirst of [true, false]) {
     // the phone turns with the keyboard up: the browser tells the keyboard's new edge before or after the canvas' new size

@@ -40,7 +40,7 @@ g.requestAnimationFrame = () => 1;
 g.cancelAnimationFrame = () => {};
 g.document = {
   documentElement: { style: style() }, body: { style: style(), appendChild() {}, removeChild() {} },
-  createElement: () => ({ style: style(), dataset: {}, setAttribute() {}, ...target(), setSelectionRange() {}, focus() {}, blur() {}, remove() {}, value: "" }),
+  createElement: () => ({ style: style(), dataset: {}, setAttribute() {}, removeAttribute() {}, ...target(), setSelectionRange() {}, focus() {}, blur() {}, remove() {}, value: "" }),
   activeElement: null, addEventListener() {}, removeEventListener() {},
 };
 g.ResizeObserver = class { observe() {} disconnect() {} };

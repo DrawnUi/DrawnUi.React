@@ -221,7 +221,7 @@ export class SkiaEditor extends SkiaShape {
   /** True while the editor has the keyboard. */
   get IsFocused(): boolean { return this.isFocused; }
   set IsFocused(v: boolean) {
-    if (this.isFocused === v) return;
+    if (this.isFocused === v) { if (v) TextInputProxy.Refocus(this); return; }
     this.isFocused = v;
     if (v) {
       if (SkiaEditor.Focused && SkiaEditor.Focused !== this) SkiaEditor.Focused.IsFocused = false;
@@ -311,7 +311,8 @@ export class SkiaEditor extends SkiaShape {
     const aligns = this.horizontalTextAlignment !== "Start" || SkiaLabel.FirstStrongIsRtl(this.Label.Text);
     const minWidth = !this.IsMultiline && aligns && isFinite(innerW) && innerW > 0 ? innerW / scale : -1;
     if (this.Label.MinimumWidthRequest !== minWidth) { this.Label.MinimumWidthRequest = minWidth; this.Label.NeedMeasure = true; }
-    const labelSize = this.Label.Measure(this.IsMultiline ? innerW : Infinity, Infinity, scale);
+    this.labelWidthPx = this.IsMultiline ? innerW : Infinity;
+    const labelSize = this.Label.Measure(this.labelWidthPx, Infinity, scale);
     if (this.placeholder.IsVisible) this.placeholder.Measure(innerW, Infinity, scale);
     const lineH = this.Label.MeasuredLineHeight || this.placeholder.MeasuredLineHeight || this.GetSingleLineHeightPts() * scale;
     let contentH = lineH * (this.maxLines > 0 ? this.maxLines : 1);
@@ -331,8 +332,11 @@ export class SkiaEditor extends SkiaShape {
     this.ClampScroll(inner);
     const l = this.Label.MeasuredSize.Pixels;
     const lw = this.IsMultiline ? inner.Width : Math.max(l.Width, inner.Width);
-    const lh = Math.max(l.Height, inner.Height);
-    this.Label.Arrange(SKRect.Create(inner.Left - this.scrollX, inner.Top - this.scrollY, lw, lh), -1, -1, scale);
+    // the text sits in the padded box by VerticalTextAlignment (as in Rust); taller than the box it starts at the top
+    const free = inner.Height - l.Height;
+    const y = this.verticalTextAlignment === "Center" ? Math.max(0, free / 2) : this.verticalTextAlignment === "End" ? Math.max(0, free) : 0;
+    const lh = Math.max(l.Height, inner.Height - y);
+    this.Label.Arrange(SKRect.Create(inner.Left - this.scrollX, inner.Top + y - this.scrollY, lw, lh), -1, -1, scale);
     if (this.placeholder.IsVisible) this.placeholder.Arrange(inner, -1, -1, scale);
   }
 
@@ -361,7 +365,10 @@ export class SkiaEditor extends SkiaShape {
   // Rules shared with DrawnUi.Rust (drawnui-cross 6ak): boxes are visual, the caret at index i is the trailing edge of
   // character i - 1 on its line (the leading edge of the first character at a line start), taps and Left / Right go to
   // the grapheme boundary whose caret x is nearest.
+  private labelWidthPx?: number;
   private Boxes(): GlyphBox[] {
+    // text typed since the last frame: laid out now, so a key right after the letters moves over them (not the old layout)
+    if (this.Label.NeedMeasure && this.labelWidthPx !== undefined) this.Label.Measure(this.labelWidthPx, Infinity, this.RenderingScale);
     if (this.layoutVersion !== this.Label.LayoutVersion) {
       this.boxes = this.Label.GetGlyphBoxes(); this.layoutVersion = this.Label.LayoutVersion;
       this.boxAt.clear(); this.boxEnd.clear();
@@ -573,7 +580,10 @@ export class SkiaEditor extends SkiaShape {
   /** While editing, arrows, Home / End and PageUp / PageDown belong to the text: they never move a surrounding group. */
   override OnAccessibilityKey(_key: string): boolean { return this.IsFocused; }
   /** The typed text, else the placeholder. A password field never exposes its text: only the placeholder (C# SkiaEditor). */
-  protected override DefaultAccessibilityLabel(): string | undefined { return (!this.isPassword && this.text) || this.placeholderText || undefined; }
+  /** A field is named by its placeholder unless the app gives it a name; the typed text is its value (GetAccessibilityText). */
+  protected override DefaultAccessibilityLabel(): string | undefined { return this.placeholderText || undefined; }
+  /** The typed text; undefined for a password, whose text is never given out. */
+  override GetAccessibilityText(): string | undefined { return this.isPassword ? undefined : this.text; }
 
   // ---- editing API (C# names) ----
   Submit(): void {
@@ -647,12 +657,14 @@ export class SkiaEditor extends SkiaShape {
 
   private OnKeyDown(key: InputKey, e: KeyboardEvent): void {
     const shift = KeyboardManager.IsShiftPressed, ctrl = KeyboardManager.IsControlPressed, alt = KeyboardManager.IsAltPressed;
+    // shortcuts need Ctrl or Cmd without Alt: on Windows AltGr arrives as Ctrl + Alt and types a letter ("ą")
+    const shortcut = ctrl && !alt;
     const handled = () => e.preventDefault();
     // keys of another element (a page field or button, an overlay node) and of the input method are not the editor's:
     // a composition keeps its arrows, Escape and Backspace (C# 845b26e9, GitHub #231)
     if (KeyboardManager.IsInputMethodKey(e) || (KeyboardManager.IsOwnedByElement(e) && !TextInputProxy.IsProxyTarget(e.target))) return;
     // with the hidden textarea focused these keys become input / clipboard events there and are applied from those
-    if (TextInputProxy.IsActive(this) && TextInputProxy.IsProxyTarget(e.target) && (key === "Backspace" || key === "Delete" || key === "Enter" || key === "NumpadEnter" || (ctrl && (key === "KeyC" || key === "KeyX" || key === "KeyV")))) return;
+    if (TextInputProxy.IsActive(this) && TextInputProxy.IsProxyTarget(e.target) && (key === "Backspace" || key === "Delete" || key === "Enter" || key === "NumpadEnter" || (shortcut && (key === "KeyC" || key === "KeyX" || key === "KeyV")))) return;
     switch (key) {
       case "Backspace": handled(); this.StubBackspace(); break;
       case "Delete": handled(); this.StubDelete(); break;
@@ -664,10 +676,10 @@ export class SkiaEditor extends SkiaShape {
       case "Home": handled(); this.StubMoveCursor(-this.cursorPosition, shift); break;
       case "End": handled(); this.StubMoveCursor(this.text.length - this.cursorPosition, shift); break;
       case "Escape": handled(); this.IsFocused = false; break;
-      case "KeyA": if (ctrl) { handled(); this.StubSelectAll(); } break;
-      case "KeyC": if (ctrl) { handled(); this.CopySelection(); } break;
-      case "KeyX": if (ctrl) { handled(); this.CutSelection(); } break;
-      case "KeyV": if (ctrl) { handled(); this.PasteFromClipboard(); } break;
+      case "KeyA": if (shortcut) { handled(); this.StubSelectAll(); } break;
+      case "KeyC": if (shortcut) { handled(); this.CopySelection(); } break;
+      case "KeyX": if (shortcut) { handled(); this.CutSelection(); } break;
+      case "KeyV": if (shortcut) { handled(); this.PasteFromClipboard(); } break;
     }
   }
 
