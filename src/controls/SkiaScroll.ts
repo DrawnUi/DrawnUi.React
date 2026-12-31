@@ -829,6 +829,14 @@ export class SkiaScroll extends SkiaControl {
   ScrollToTop(maxTimeSecs: number): void { this.ScrollTo(this.Orientation === "Horizontal" ? 0 : this.offsetX, this.Orientation === "Horizontal" ? this.offsetY : 0, maxTimeSecs); }
 
   ScrollToBottom(maxTimeSecs: number): void {
+    // a templated list sizes rows it has not measured by an estimate: the end is aimed again, as an index order, until
+    // the last row is measured (padding and footer included, it is the end of the content)
+    if (this.content instanceof SkiaLayout && this.content.IsTemplated && (this.content.ItemsSource?.length ?? 0) > 0) {
+      this.indexOrder = { Index: this.content.ItemsSource!.length - 1, Option: "End", Secs: maxTimeSecs, Stalled: 0, ContentEnd: true };
+      this.PursueIndexOrder();
+      this.Repaint();
+      return;
+    }
     if (this.Orientation === "Horizontal") this.ScrollTo(this.ContentOffsetBounds.Left, this.offsetY, maxTimeSecs);
     else this.ScrollTo(this.offsetX, this.ContentOffsetBounds.Top, maxTimeSecs);
   }
@@ -851,7 +859,7 @@ export class SkiaScroll extends SkiaControl {
    * viewport stands on it; an animated move goes on to a moved target in the time it has left, later corrections jump.
    * A press, the wheel or another scroll drops it; while it is open LoadMore waits.
    */
-  private indexOrder?: { Index: number; Option: RelativePositionType; Secs: number; Stalled: number };
+  private indexOrder?: { Index: number; Option: RelativePositionType; Secs: number; Stalled: number; ContentEnd?: boolean };
   private pursuing = false;
 
   /** One step of the open order (C# ExecuteScrollToIndexOrder, Rust `pursue`), at the start of every paint. */
@@ -861,7 +869,9 @@ export class SkiaScroll extends SkiaControl {
     const horizontal = this.Orientation === "Horizontal";
     const before = horizontal ? this.offsetX : this.offsetY;
     const running = horizontal ? this.animatorFlingX : this.animatorFlingY;
-    const aim = this.AimIndex(order.Index, order.Option);
+    let aim = this.AimIndex(order.Index, order.Option);
+    // ScrollToBottom: the end of the content, exact once its last row is measured
+    if (aim && order.ContentEnd) aim = { Offset: horizontal ? this.ContentOffsetBounds.Left : this.ContentOffsetBounds.Top, Exact: aim.Exact };
     let done = false;
     if (aim) {
       const c = this.ClampOffset(horizontal ? aim.Offset : this.offsetX, horizontal ? this.offsetY : aim.Offset, this.ContentOffsetBounds, true);
