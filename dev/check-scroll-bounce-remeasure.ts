@@ -24,6 +24,7 @@ class FakeCanvas {
   FrameTimeNanos = 0;
   Update(): void {}
   DisposeObject(o: { Dispose(): void }): void { o.Dispose(); }
+  ControlLeft(): void {}
   RegisterAnimator(a: AnimatorBase): boolean { this.AnimatingControls.set(a.Uid, a); return true; }
   UnregisterAnimator(uid: number): void { this.AnimatingControls.delete(uid); }
 }
@@ -34,7 +35,7 @@ class FakeCanvas {
   const face = CK.Typeface.MakeFreeTypeFaceFromData(readFileSync(`${ROOT}/samples/public/fonts/OpenSans-Regular.ttf`).buffer);
   Super.Fonts.set("FontText", new Map([[400, face]])); Super.DefaultTypeface = face; Super.DefaultFontAlias = "FontText";
 
-  for (const end of [false, true]) {
+  for (const [end, change] of [[false, 0], [true, 0], [true, -10], [true, 10]] as const) {
     const fake = new FakeCanvas();
     const label = new SkiaLabel(); label.Text = "0"; label.FontSize = 16;
     const list = new SkiaStack(); list.Spacing = 4;
@@ -71,11 +72,19 @@ class FakeCanvas {
     await sleep(16);
     send("Released", 300 + dir * 150);
     // springing back, the text beside the list changes every frame: the grid measures the list again
-    for (let k = 0; k < 120; k++) { label.Text = `${k} ${"x".repeat(k % 5)}`; frame(); await sleep(16); }
+    for (let k = 0; k < 120; k++) {
+      if (change === 0) label.Text = `${k} ${"x".repeat(k % 5)}`;
+      // the end itself moves while it springs back: rows removed or added
+      if (k === 3 && change < 0) for (let i = 0; i < -change; i++) list.RemoveSubView(list.Children[list.Children.length - 1]);
+      if (k === 3 && change > 0) for (let i = 0; i < change; i++) { const r = new SkiaShape(); r.HeightRequest = 60; r.HorizontalOptions = "Fill"; list.AddSubView(r); }
+      frame(); await sleep(16);
+    }
     const now = scroll.ViewportOffsetY, bounds = scroll.ContentOffsetBounds;
-    const target = end ? bounds.Top : 0;
-    check(`pulled past its ${end ? "end" : "top"} and measured again on the way: it springs back`, Math.abs(pulled) > 10 && Math.abs(now - target) < 1,
-      `pulled ${pulled.toFixed(0)}, now ${now.toFixed(1)}, edge ${target.toFixed(1)}`);
+    // the old end lies past a shorter list: the new end; inside a longer one: it stays at the old end
+    const target = !end ? 0 : change > 0 ? edge : bounds.Top;
+    const what = change < 0 ? "10 rows removed on the way: it ends at the new end" : change > 0 ? "10 rows added on the way: it ends where it was, inside the content" : "measured again on the way: it springs back";
+    check(`pulled past its ${end ? "end" : "top"}, ${what}`, Math.abs(pulled) > 10 && Math.abs(now - target) < 1 && now >= bounds.Top - 0.5 && now <= 0.5,
+      `pulled ${pulled.toFixed(0)}, now ${now.toFixed(1)}, expected ${target.toFixed(1)}, bounds ${bounds.Top.toFixed(0)}..0`);
   }
 
   console.log(failures ? `FAIL: ${failures} checks` : "OK: spring-back survives a measure");
