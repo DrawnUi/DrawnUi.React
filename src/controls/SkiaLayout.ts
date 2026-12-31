@@ -158,6 +158,16 @@ export class SkiaLayout extends SkiaControl {
   // ---- MeasureVisible (DrawnUi experimental strategy): measured prefix + average estimate for the rest ----
   /** Items measured per idle slice before the estimate is refreshed (DrawnUi BackgroundMeasurementBatchSize). */
   BackgroundMeasurementBatchSize = 10;
+  /** Free template views kept ready besides the visible ones; the pool is warmed up to it after the first paint (DrawnUi). */
+  ReserveTemplates = 2;
+  /** The pool was warmed for the current ItemsSource. */
+  private warmed = false;
+  /** MeasureVisible + recycling: rows bound and measured ahead between frames (DrawnUi UsePreparedViews). */
+  private prepWant: number[] = [];
+  private prepTimer = 0;
+  private prepPrevFirst = 0;
+  /** Time a preparation slice may take between two frames (ms), as DrawnUi's inline drain on WebAssembly. */
+  static PrepareBudgetMs = 4;
   /** Pixel heights of measured items (0 = not measured yet), any order: visible cells are measured on demand. */
   private mvHeights = new Float64Array(0);
   /** mvPrefix[i] = offset of item i (inside padding, gaps included) for i <= mvMeasured; items 0..mvMeasured-1 are exact. */
@@ -195,6 +205,7 @@ export class SkiaLayout extends SkiaControl {
     this.itemsSource = value;
     if (value && old && this.IsTemplated && !this.IsMasonry && !this.structureDirty && this.ApplyIncrementalChange(old, value)) { this.InvalidateMeasure(); return; }
     if (value && this.IsTemplated) this.ChildrenFactory.UpdateItems(value);
+    this.warmed = false;
     this.structureDirty = true;
     this.InvalidateMeasure();
   }
@@ -344,6 +355,7 @@ export class SkiaLayout extends SkiaControl {
   /** Drops realized cells and rebuilds the structure (DrawnUi ApplyItemsSource). */
   ApplyItemsSource(): void {
     this.ChildrenFactory.Initialize(this.itemTemplate, this.itemsSource ?? [], this.recyclingTemplate);
+    this.warmed = false;
     this.slots = undefined;
     this.structureDirty = true;
     this.InvalidateMeasure();
@@ -1050,6 +1062,7 @@ export class SkiaLayout extends SkiaControl {
 
     this.ChildrenFactory.ReleaseOutside(first, last);
     let resized = false;
+    this.WarmAfterFirstPaint(last - first + 1);
     for (let i = first; i <= last; i++) {
       const view = this.ChildrenFactory.GetOrCreateViewForIndex(i);
       if (!view) continue;
@@ -1111,7 +1124,54 @@ export class SkiaLayout extends SkiaControl {
       d.view.Arrange(SKRect.Create(left, d.top, width, d.h), d.view.WidthRequest, d.view.HeightRequest, scale);
       d.view.Render(ctx);
     }
+    this.WarmAfterFirstPaint(last - first + 1);
+    this.PostPreparation(first, last, width);
     this.MvScheduleBackground();
+  }
+
+  /** First paint of a fresh ItemsSource: the rest of the pool is created a moment later, between frames (DrawnUi). */
+  private WarmAfterFirstPaint(visible: number): void {
+    if (this.warmed || this.RecyclingTemplate !== "Enabled") return;
+    this.warmed = true;
+    this.ChildrenFactory.WarmPool(Math.max(visible + this.ReserveTemplates, Math.max(1, this.Split) * 3));
+  }
+
+  /**
+   * DrawnUi PostCellPreparationWants: the rows two viewports ahead of the scroll direction and one behind are bound and
+   * measured between frames, a few ms at a time, so a row entering the screen is drawn without binding or measuring it.
+   */
+  private PostPreparation(first: number, last: number, width: number): void {
+    if (this.RecyclingTemplate !== "Enabled" || !this.Superview) return;
+    const n = this.mvHeights.length, visible = last - first + 1;
+    const forward = first >= this.prepPrevFirst;
+    this.prepPrevFirst = first;
+    const ahead = visible * 2, behind = visible;
+    const want: number[] = [];
+    const keep = new Set<number>();
+    const add = (i: number) => { if (i < 0 || i >= n) return; keep.add(i); if (!this.ChildrenFactory.IsViewPrepared(i)) want.push(i); };
+    if (forward) { for (let i = last + 1; i <= last + ahead; i++) add(i); for (let i = first - 1; i >= first - behind; i--) add(i); }
+    else { for (let i = first - 1; i >= first - ahead; i--) add(i); for (let i = last + 1; i <= last + behind; i++) add(i); }
+    this.ChildrenFactory.ReleasePreparedExcept(keep);
+    this.prepWant = want;
+    if (want.length === 0 || this.prepTimer) return;
+    const drain = () => {
+      this.prepTimer = 0;
+      if (this.IsDisposed || this.MeasureItemsStrategy !== "MeasureVisible" || !this.IsTemplated) return;
+      const scale = this.RenderingScale, gap = this.Spacing * scale;
+      const before = this.MvContentHeight(gap);
+      const started = performance.now();
+      while (this.prepWant.length > 0 && performance.now() - started < SkiaLayout.PrepareBudgetMs) {
+        const i = this.prepWant.shift()!;
+        const view = this.ChildrenFactory.PrepareViewForIndex(i);
+        if (!view) continue;
+        const h = view.Measure(width, Infinity, scale).Pixels.Height;
+        if (!(this.mvHeights[i] > 0)) { this.mvHeights[i] = h; this.mvSum += h; this.mvCount++; }
+      }
+      this.MvExtendPrefix(gap);
+      if (Math.abs(this.MvContentHeight(gap) - before) > 0.5) this.InvalidateMeasure();
+      if (this.prepWant.length > 0) this.prepTimer = setTimeout(drain, 0) as unknown as number;
+    };
+    this.prepTimer = setTimeout(drain, 0) as unknown as number;
   }
 }
 
