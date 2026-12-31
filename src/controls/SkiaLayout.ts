@@ -798,6 +798,14 @@ export class SkiaLayout extends SkiaControl {
     return h;
   }
 
+  /** A measured row has a new height: the sum and the exact offsets after it move by the difference. */
+  private MvResize(index: number, h: number, _gap: number): void {
+    const delta = h - this.mvHeights[index];
+    this.mvHeights[index] = h;
+    this.mvSum += delta;
+    for (let j = index + 1; j <= this.mvMeasured; j++) this.mvPrefix[j] += delta;
+  }
+
   /** Grows the exact prefix over every already-measured item that follows it. */
   private MvExtendPrefix(gap: number): void {
     const n = this.mvHeights.length;
@@ -1041,15 +1049,19 @@ export class SkiaLayout extends SkiaControl {
     if (first < 0) { this.ChildrenFactory.ReleaseOutside(1, 0); return; }
 
     this.ChildrenFactory.ReleaseOutside(first, last);
+    let resized = false;
     for (let i = first; i <= last; i++) {
       const view = this.ChildrenFactory.GetOrCreateViewForIndex(i);
       if (!view) continue;
       const top = r.Top + this.GetItemOffsetPixels(i);
+      const real = view.Measure(width, Infinity, scale).Pixels.Height; // recycled cells carry new content
+      // MeasureAll: a row on screen that took a new size moves the rows after it and the list length (drawnui-cross 6n-5)
+      if (this.MeasureItemsStrategy === "MeasureAll" && this.itemHeights[i] !== undefined && real !== this.itemHeights[i]) { this.itemHeights[i] = real; resized = true; }
       const h = this.ItemHeightPixels(i);
-      view.Measure(width, Infinity, scale); // recycled cells carry new content; height stays the structure's
       view.Arrange(SKRect.Create(left, top, width, h), view.WidthRequest, view.HeightRequest, scale);
       view.Render(ctx);
     }
+    if (resized) this.InvalidateMeasure();
   }
 
   /**
@@ -1079,14 +1091,18 @@ export class SkiaLayout extends SkiaControl {
 
     let y = top0 + this.GetItemOffsetPixels(first) - this.Padding.Top * scale;
     const drawn: { view: SkiaControl; top: number; h: number }[] = [];
+    let resized = false;
     for (let i = first; i < n && y <= visBottom; i++) {
-      const h = this.MvMeasure(i, width, scale, false);
+      let h = this.MvMeasure(i, width, scale, false);
       const view = this.ChildrenFactory.GetOrCreateViewForIndex(i);
+      // a row on screen that took a new size: the rows after it and the list length follow (drawnui-cross 6n-5)
+      if (view) { const real = view.Measure(width, Infinity, scale).Pixels.Height; if (real !== h) { this.MvResize(i, real, gap); h = real; resized = true; } }
       if (view && y + h >= visTop) drawn.push({ view, top: y, h });
       last = i;
       y += h + gap;
     }
     this.MvExtendPrefix(gap);
+    if (resized) this.InvalidateMeasure(); // the scroll picks up the new length
     this.FirstVisibleIndex = first;
     this.LastVisibleIndex = last;
     this.ChildrenFactory.ReleaseOutside(first, last);

@@ -1542,6 +1542,9 @@ export class Canvas {
     // never makes an owner: a wheel over a second scroll moves that one, not the last one the wheel moved
     // (DrawnUi.Rust input_router "the wheel goes to the owner of the press first"; C# keeps the last wheel consumer)
     const wheel = args.Type === "Wheel";
+    // a long press never takes a drag (drawnui-cross 6n-5): whoever consumes it gets that event only, the moves stay
+    // with the control that already takes them
+    const held = args.Type === "LongPressing" ? this.gestureOwner : null;
     if (args.Type === "Down") this.gestureOwner = null;
     else if (this.gestureOwner && Canvas.IsSavedGesture(args.Type) && (!wheel || this.activeTouchIds.size > 0)) {
       const owner = this.gestureOwner;
@@ -1562,7 +1565,7 @@ export class Canvas {
       const popupRoot = popups.At(at.X, at.Y);
       if (popupRoot) {
         const used = popupRoot.ProcessGestures(args, info()) ?? popupRoot;
-        if (!wheel && args.Type !== "Pointer") this.gestureOwner = args.Type !== "Up" ? used : null;
+        if (!wheel && args.Type !== "Pointer") this.gestureOwner = held ?? (args.Type !== "Up" ? used : null);
         return used;
       }
       if (args.Type === "Down") {
@@ -1577,7 +1580,7 @@ export class Canvas {
     const consumed = root.ProcessGestures(args, info());
     // a mouse move never makes an owner (DrawnUi.Net 62608ca7): a focused field takes every hover, and as the owner it
     // would get the next release of a press that began elsewhere
-    if (!wheel && args.Type !== "Pointer") this.gestureOwner = consumed && args.Type !== "Up" ? consumed : null;
+    if (!wheel && args.Type !== "Pointer") this.gestureOwner = held ?? (consumed && args.Type !== "Up" ? consumed : null);
     return consumed;
   }
 }
