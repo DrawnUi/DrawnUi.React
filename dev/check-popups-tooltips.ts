@@ -26,7 +26,7 @@ g.window = Object.assign(g.window ?? {}, {
 });
 g.requestAnimationFrame = () => 1;
 g.cancelAnimationFrame = () => {};
-g.document = { documentElement: { style: style() }, body: { style: style(), appendChild() {} }, createElement: () => ({ style: style(), dataset: {}, setAttribute() {}, addEventListener() {}, removeEventListener() {}, setSelectionRange() {}, focus() {}, blur() {}, remove() {}, value: "" }), activeElement: null };
+g.document = { documentElement: { style: style() }, body: { style: style(), appendChild() {} }, createElement: () => ({ style: style(), dataset: {}, setAttribute() {}, removeAttribute() {}, addEventListener() {}, removeEventListener() {}, setSelectionRange() {}, focus() {}, blur() {}, remove() {}, value: "" }), activeElement: null, addEventListener() {}, removeEventListener() {} };
 g.ResizeObserver = class { observe() {} disconnect() {} };
 g.getComputedStyle = () => ({ overflowX: "visible", overflowY: "visible" });
 const element = {

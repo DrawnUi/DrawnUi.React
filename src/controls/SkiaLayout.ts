@@ -88,11 +88,13 @@ export class SkiaLayout extends SkiaControl {
    */
   Type: LayoutType | ShapeType = "Absolute";
   /** Space between children in points, for Column, Row and Wrap. */
-  Spacing = 0;
+  private _spacing = 0;
+  get Spacing(): number { return this._spacing; }
+  set Spacing(v: number) { if (this._spacing === v) return; this._spacing = v; this.LayoutPropertyChanged(); }
   private padding: Thickness = Thickness.Zero;
   /** Space inside the layout around its children (points); a number is the same on every side (`Thickness.From`). */
   get Padding(): Thickness { return this.padding; }
-  set Padding(v: ThicknessValue) { this.padding = Thickness.From(v); }
+  set Padding(v: ThicknessValue) { const t = Thickness.From(v); if (Thickness.Same(this.padding, t)) return; this.padding = t; this.LayoutPropertyChanged(); }
 
   // ---- grid (same names as DrawnUi; definitions as "*, 2*, Auto, 100" or an array) ----
   ColumnDefinitions?: string | GridLength[];
@@ -156,6 +158,16 @@ export class SkiaLayout extends SkiaControl {
   // ---- MeasureVisible (DrawnUi experimental strategy): measured prefix + average estimate for the rest ----
   /** How many items are measured in each idle moment before the estimate is refreshed. */
   BackgroundMeasurementBatchSize = 10;
+  /** Free template views kept ready besides the visible ones; the pool is warmed up to it after the first paint (DrawnUi). */
+  ReserveTemplates = 2;
+  /** The pool was warmed for the current ItemsSource. */
+  private warmed = false;
+  /** MeasureVisible + recycling: rows bound and measured ahead between frames (DrawnUi UsePreparedViews). */
+  private prepWant: number[] = [];
+  private prepTimer = 0;
+  private prepPrevFirst = 0;
+  /** Time a preparation slice may take between two frames (ms), as DrawnUi's inline drain on WebAssembly. */
+  static PrepareBudgetMs = 4;
   /** Pixel heights of measured items (0 = not measured yet), any order: visible cells are measured on demand. */
   private mvHeights = new Float64Array(0);
   /** mvPrefix[i] = offset of item i (inside padding, gaps included) for i <= mvMeasured; items 0..mvMeasured-1 are exact. */
@@ -170,6 +182,12 @@ export class SkiaLayout extends SkiaControl {
   private mvLastTop = Number.NaN;
   /** A row a scroll waits for (ScrollToIndex): measured ahead to it without waiting for the list to rest. */
   private mvWanted = -1;
+  /**
+   * The measured rows of the other widths this list was measured at, for the same items: a grid sizing an Auto column
+   * measures the list at other widths first (unbounded, then narrow), and starting over at each width would throw away
+   * the rows measured at the real width in every frame, so the extent never left the estimate.
+   */
+  private widthStates = new Map<number, { items: readonly unknown[]; itemHeights: number[]; uniformHeight: number; mvHeights: Float64Array<ArrayBuffer>; mvPrefix: Float64Array<ArrayBuffer>; mvMeasured: number; mvSum: number; mvCount: number }>();
   /**
    * MeasureVisible measures the rows past the screen ahead only once the list rested this long (ms); while it moves, only
    * the rows coming on screen are measured (on demand, in the frame that shows them). Single-thread hosts, where measuring
@@ -187,6 +205,7 @@ export class SkiaLayout extends SkiaControl {
     this.itemsSource = value;
     if (value && old && this.IsTemplated && !this.IsMasonry && !this.structureDirty && this.ApplyIncrementalChange(old, value)) { this.InvalidateMeasure(); return; }
     if (value && this.IsTemplated) this.ChildrenFactory.UpdateItems(value);
+    this.warmed = false;
     this.structureDirty = true;
     this.InvalidateMeasure();
   }
@@ -210,7 +229,8 @@ export class SkiaLayout extends SkiaControl {
     const k = n - o;
     const scale = this.RenderingScale, gap = this.Spacing * scale, w = this.measuredWidthPx;
     if (this.MeasureItemsStrategy === "MeasureFirst" && this.uniformHeight <= 0) return false;
-    const sameAt = (offset: number) => old[0] === items[offset] && old[o - 1] === items[offset + o - 1] && old[o >> 1] === items[offset + (o >> 1)];
+    // every old item at its place: a sample would miss a row replaced in the same change (it would keep the old height)
+    const sameAt = (offset: number) => { for (let i = 0; i < o; i++) if (old[i] !== items[offset + i]) return false; return true; };
     if (sameAt(0)) {
       // append: heights of the new tail are measured lazily (MeasureAll now, MeasureVisible on demand / in idle time)
       this.ChildrenFactory.UpdateItems(items);
@@ -335,6 +355,7 @@ export class SkiaLayout extends SkiaControl {
   /** Drops realized cells and rebuilds the structure (DrawnUi ApplyItemsSource). */
   ApplyItemsSource(): void {
     this.ChildrenFactory.Initialize(this.itemTemplate, this.itemsSource ?? [], this.recyclingTemplate);
+    this.warmed = false;
     this.slots = undefined;
     this.structureDirty = true;
     this.InvalidateMeasure();
@@ -485,32 +506,52 @@ export class SkiaLayout extends SkiaControl {
     if (this.Type === "Grid") { const s = this.MeasureGrid(w, h, scale); return ScaledSize.FromPixels(s.w + px, s.h + py, scale); }
 
     // fit-content of the children on the cross axis (Fill children included, drawnui-cross 6an)
-    let fitW = 0, fitH = 0;
-    const visible: LayoutChild[] = [];
-    for (const v of this.LayoutViews()) {
-      if (!v.IsVisible) continue;
+    let fitW = 0, fitH = 0, sizeW = 0, sizeH = 0;
+    const visible: LayoutChild[] = this.LayoutViews().filter((v) => v.IsVisible);
+    n = visible.length;
+    // C# CalculateFillSpace: on a bounded main axis, children that Fill it with no size request share what the others
+    // leave (each measured in its share); on an unbounded one (scroll content) they measure their content. Not in
+    // templated layouts, as in C#
+    const column = this.Type === "Column", row = this.Type === "Row";
+    const mainFill = (v: LayoutChild) => (column ? v.VerticalOptions === "Fill" && v.HeightRequest < 0 : row && v.HorizontalOptions === "Fill" && v.WidthRequest < 0);
+    const mainRoom = column ? h : row ? w : Infinity;
+    const fills = !this.IsTemplated && isFinite(mainRoom) ? visible.filter(mainFill).length : 0; // C# hasFillHandling = !isTemplated
+    let slot = Infinity;
+    const premeasured = new Map<LayoutChild, ScaledSize>();
+    if (fills > 0) {
+      let used = Math.max(0, n - 1) * gap;
+      for (const v of visible) if (!mainFill(v)) { const m = column ? v.Measure(w, Infinity, scale) : v.Measure(Infinity, h, scale); premeasured.set(v, m); used += column ? m.Pixels.Height : m.Pixels.Width; }
+      slot = Math.max(0, mainRoom - used) / fills;
+    }
+    const slotOf = (v: LayoutChild) => (fills > 0 && mainFill(v) ? slot : Infinity);
+    for (const v of visible) {
       let s: ScaledSize;
-      if (this.Type === "Column") { s = v.Measure(w, Infinity, scale); cw = Math.max(cw, s.Pixels.Width); ch += s.Pixels.Height; }
-      else if (this.Type === "Row") { s = v.Measure(Infinity, h, scale); cw += s.Pixels.Width; ch = Math.max(ch, s.Pixels.Height); }
+      if (column) { s = premeasured.get(v) ?? v.Measure(w, slotOf(v), scale); cw = Math.max(cw, s.Pixels.Width); ch += s.Pixels.Height; }
+      else if (row) { s = premeasured.get(v) ?? v.Measure(slotOf(v), h, scale); cw += s.Pixels.Width; ch = Math.max(ch, s.Pixels.Height); }
       else { s = v.Measure(w, h, scale); cw = Math.max(cw, s.Pixels.Width); ch = Math.max(ch, s.Pixels.Height); }
+      // C#: a cross-axis Fill child counts with its fit-content size, any other child with the size it measured
+      const fillX = v.HorizontalOptions === "Fill" && v.WidthRequest < 0, fillY = v.VerticalOptions === "Fill" && v.HeightRequest < 0;
+      sizeW = Math.max(sizeW, column && !fillX ? s.Pixels.Width : v.FitPixels.Width);
+      sizeH = Math.max(sizeH, row && !fillY ? s.Pixels.Height : v.FitPixels.Height);
       fitW = Math.max(fitW, v.FitPixels.Width); fitH = Math.max(fitH, v.FitPixels.Height);
-      visible.push(v);
-      n++;
     }
     // a stack that sizes itself on its cross axis (no request, not Fill, or Fill on an unbounded axis) is as wide / tall
     // as its widest / tallest child needs; its Fill children are measured again at that size, so their wrapped heights /
     // widths are the drawn ones
     if (this.Type === "Column" && (this.HorizontalOptions !== "Fill" || !isFinite(w)) && this.WidthRequest < 0 && this.LockRatio === 0) {
-      const size = isFinite(w) ? Math.min(fitW, w) : fitW;
+      let size = isFinite(w) ? Math.min(sizeW, w) : sizeW;
+      // only Fill children with no width of their own: the stack takes the width it is given (C# sawFillX)
+      if (size <= 0 && !this.IsTemplated && isFinite(w) && visible.some((v) => v.HorizontalOptions === "Fill")) size = w;
       if (size !== cw) {
         cw = size; ch = 0;
-        for (const v of visible) ch += (v.HorizontalOptions === "Fill" && v.WidthRequest < 0 ? v.Measure(size, Infinity, scale) : v.MeasuredSize).Pixels.Height;
+        for (const v of visible) ch += (v.HorizontalOptions === "Fill" && v.WidthRequest < 0 ? v.Measure(size, slotOf(v), scale) : v.MeasuredSize).Pixels.Height;
       }
     } else if (this.Type === "Row" && (this.VerticalOptions !== "Fill" || !isFinite(h)) && this.HeightRequest < 0 && this.LockRatio === 0) {
-      const size = isFinite(h) ? Math.min(fitH, h) : fitH;
+      let size = isFinite(h) ? Math.min(sizeH, h) : sizeH;
+      if (size <= 0 && !this.IsTemplated && isFinite(h) && visible.some((v) => v.VerticalOptions === "Fill")) size = h;
       if (size !== ch) {
         ch = size; cw = 0;
-        for (const v of visible) cw += (v.VerticalOptions === "Fill" && v.HeightRequest < 0 ? v.Measure(Infinity, size, scale) : v.MeasuredSize).Pixels.Width;
+        for (const v of visible) cw += (v.VerticalOptions === "Fill" && v.HeightRequest < 0 ? v.Measure(slotOf(v), size, scale) : v.MeasuredSize).Pixels.Width;
       }
     } else if (this.Type !== "Column" && this.Type !== "Row" && this.LockRatio === 0) {
       // a layer without its own size on an axis is as big as its children there, where a Fill child with no content of
@@ -526,6 +567,9 @@ export class SkiaLayout extends SkiaControl {
           sw = Math.max(sw, emptyX(v) ? v.FitPixels.Width : v.MeasuredSize.Pixels.Width);
           sh = Math.max(sh, emptyY(v) ? v.FitPixels.Height : v.MeasuredSize.Pixels.Height);
         }
+        // only Fill children with no content: the layer takes the size it is given (C# sawFillX / sawFillY)
+        if (autoW && sw <= 0 && isFinite(w) && visible.some(emptyX)) sw = w;
+        if (autoH && sh <= 0 && isFinite(h) && visible.some(emptyY)) sh = h;
         if (!autoW) sw = cw;
         if (!autoH) sh = ch;
         if (sw !== cw || sh !== ch) {
@@ -539,8 +583,8 @@ export class SkiaLayout extends SkiaControl {
     if (this.Type === "Row") cw += gaps;
     // what this layout's own content needs, for a stack around it (a Fill layout still returns the whole constraint)
     this.fitContentPixels = {
-      Width: (this.Type === "Row" ? cw : Math.min(cw, fitW)) + px,
-      Height: (this.Type === "Column" ? ch : Math.min(ch, fitH)) + py,
+      Width: (this.Type === "Row" ? cw : fitW) + px,
+      Height: (this.Type === "Column" ? ch : fitH) + py,
     };
     return ScaledSize.FromPixels(cw + px, ch + py, scale);
   }
@@ -689,6 +733,19 @@ export class SkiaLayout extends SkiaControl {
     const w = isFinite(widthConstraint) ? widthConstraint - px : 0;
     const gap = this.Spacing * scale;
 
+    if (!this.structureDirty && this.measuredWidthPx !== w) {
+      const st = this.widthStates;
+      st.set(this.measuredWidthPx, { items, itemHeights: this.itemHeights, uniformHeight: this.uniformHeight, mvHeights: this.mvHeights, mvPrefix: this.mvPrefix, mvMeasured: this.mvMeasured, mvSum: this.mvSum, mvCount: this.mvCount });
+      if (st.size > 4) st.delete(st.keys().next().value!);
+      const saved = st.get(w);
+      if (saved && saved.items === items) {
+        st.delete(w);
+        this.MvCancelBackground(); this.mvWanted = -1;
+        this.measuredWidthPx = w;
+        ({ itemHeights: this.itemHeights, uniformHeight: this.uniformHeight, mvHeights: this.mvHeights, mvPrefix: this.mvPrefix, mvMeasured: this.mvMeasured, mvSum: this.mvSum, mvCount: this.mvCount } = saved);
+      }
+    }
+    if (this.structureDirty) this.widthStates.clear();
     if (this.structureDirty || this.measuredWidthPx !== w) {
       this.measuredWidthPx = w;
       this.itemHeights = [];
@@ -753,6 +810,14 @@ export class SkiaLayout extends SkiaControl {
     return h;
   }
 
+  /** A measured row has a new height: the sum and the exact offsets after it move by the difference. */
+  private MvResize(index: number, h: number, _gap: number): void {
+    const delta = h - this.mvHeights[index];
+    this.mvHeights[index] = h;
+    this.mvSum += delta;
+    for (let j = index + 1; j <= this.mvMeasured; j++) this.mvPrefix[j] += delta;
+  }
+
   /** Grows the exact prefix over every already-measured item that follows it. */
   private MvExtendPrefix(gap: number): void {
     const n = this.mvHeights.length;
@@ -805,10 +870,13 @@ export class SkiaLayout extends SkiaControl {
 
   /** Binds a cell to items[index] (through the adapter, so MeasureFirst's cell 0 stays realized) and measures it. */
   private MeasureItem(index: number, widthPx: number, scale: number): number {
+    // a row already on screen keeps its cell: giving it back would rebind the visible rows to other cells on every full
+    // measure (a SkiaGrid around the scroll measures again), and the keyboard focus would sit on a row of another item
+    const shown = this.ChildrenFactory.GetViewForIndex(index)?.ContextIndex === index;
     const view = this.ChildrenFactory.GetOrCreateViewForIndex(index);
     if (!view) return 0;
     const h = view.Measure(widthPx, Infinity, scale).Pixels.Height;
-    if (this.MeasureItemsStrategy === "MeasureAll" && this.RecyclingTemplate === "Enabled") this.ChildrenFactory.ReleaseViewAt(index);
+    if (!shown && this.MeasureItemsStrategy === "MeasureAll" && this.RecyclingTemplate === "Enabled") this.ChildrenFactory.ReleaseViewAt(index);
     return h;
   }
 
@@ -993,15 +1061,20 @@ export class SkiaLayout extends SkiaControl {
     if (first < 0) { this.ChildrenFactory.ReleaseOutside(1, 0); return; }
 
     this.ChildrenFactory.ReleaseOutside(first, last);
+    let resized = false;
+    this.WarmAfterFirstPaint(last - first + 1);
     for (let i = first; i <= last; i++) {
       const view = this.ChildrenFactory.GetOrCreateViewForIndex(i);
       if (!view) continue;
       const top = r.Top + this.GetItemOffsetPixels(i);
+      const real = view.Measure(width, Infinity, scale).Pixels.Height; // recycled cells carry new content
+      // MeasureAll: a row on screen that took a new size moves the rows after it and the list length (drawnui-cross 6n-5)
+      if (this.MeasureItemsStrategy === "MeasureAll" && this.itemHeights[i] !== undefined && real !== this.itemHeights[i]) { this.itemHeights[i] = real; resized = true; }
       const h = this.ItemHeightPixels(i);
-      view.Measure(width, Infinity, scale); // recycled cells carry new content; height stays the structure's
       view.Arrange(SKRect.Create(left, top, width, h), view.WidthRequest, view.HeightRequest, scale);
       view.Render(ctx);
     }
+    if (resized) this.InvalidateMeasure();
   }
 
   /**
@@ -1031,14 +1104,18 @@ export class SkiaLayout extends SkiaControl {
 
     let y = top0 + this.GetItemOffsetPixels(first) - this.Padding.Top * scale;
     const drawn: { view: SkiaControl; top: number; h: number }[] = [];
+    let resized = false;
     for (let i = first; i < n && y <= visBottom; i++) {
-      const h = this.MvMeasure(i, width, scale, false);
+      let h = this.MvMeasure(i, width, scale, false);
       const view = this.ChildrenFactory.GetOrCreateViewForIndex(i);
+      // a row on screen that took a new size: the rows after it and the list length follow (drawnui-cross 6n-5)
+      if (view) { const real = view.Measure(width, Infinity, scale).Pixels.Height; if (real !== h) { this.MvResize(i, real, gap); h = real; resized = true; } }
       if (view && y + h >= visTop) drawn.push({ view, top: y, h });
       last = i;
       y += h + gap;
     }
     this.MvExtendPrefix(gap);
+    if (resized) this.InvalidateMeasure(); // the scroll picks up the new length
     this.FirstVisibleIndex = first;
     this.LastVisibleIndex = last;
     this.ChildrenFactory.ReleaseOutside(first, last);
@@ -1047,7 +1124,54 @@ export class SkiaLayout extends SkiaControl {
       d.view.Arrange(SKRect.Create(left, d.top, width, d.h), d.view.WidthRequest, d.view.HeightRequest, scale);
       d.view.Render(ctx);
     }
+    this.WarmAfterFirstPaint(last - first + 1);
+    this.PostPreparation(first, last, width);
     this.MvScheduleBackground();
+  }
+
+  /** First paint of a fresh ItemsSource: the rest of the pool is created a moment later, between frames (DrawnUi). */
+  private WarmAfterFirstPaint(visible: number): void {
+    if (this.warmed || this.RecyclingTemplate !== "Enabled") return;
+    this.warmed = true;
+    this.ChildrenFactory.WarmPool(Math.max(visible + this.ReserveTemplates, Math.max(1, this.Split) * 3));
+  }
+
+  /**
+   * DrawnUi PostCellPreparationWants: the rows two viewports ahead of the scroll direction and one behind are bound and
+   * measured between frames, a few ms at a time, so a row entering the screen is drawn without binding or measuring it.
+   */
+  private PostPreparation(first: number, last: number, width: number): void {
+    if (this.RecyclingTemplate !== "Enabled" || !this.Superview) return;
+    const n = this.mvHeights.length, visible = last - first + 1;
+    const forward = first >= this.prepPrevFirst;
+    this.prepPrevFirst = first;
+    const ahead = visible * 2, behind = visible;
+    const want: number[] = [];
+    const keep = new Set<number>();
+    const add = (i: number) => { if (i < 0 || i >= n) return; keep.add(i); if (!this.ChildrenFactory.IsViewPrepared(i)) want.push(i); };
+    if (forward) { for (let i = last + 1; i <= last + ahead; i++) add(i); for (let i = first - 1; i >= first - behind; i--) add(i); }
+    else { for (let i = first - 1; i >= first - ahead; i--) add(i); for (let i = last + 1; i <= last + behind; i++) add(i); }
+    this.ChildrenFactory.ReleasePreparedExcept(keep);
+    this.prepWant = want;
+    if (want.length === 0 || this.prepTimer) return;
+    const drain = () => {
+      this.prepTimer = 0;
+      if (this.IsDisposed || this.MeasureItemsStrategy !== "MeasureVisible" || !this.IsTemplated) return;
+      const scale = this.RenderingScale, gap = this.Spacing * scale;
+      const before = this.MvContentHeight(gap);
+      const started = performance.now();
+      while (this.prepWant.length > 0 && performance.now() - started < SkiaLayout.PrepareBudgetMs) {
+        const i = this.prepWant.shift()!;
+        const view = this.ChildrenFactory.PrepareViewForIndex(i);
+        if (!view) continue;
+        const h = view.Measure(width, Infinity, scale).Pixels.Height;
+        if (!(this.mvHeights[i] > 0)) { this.mvHeights[i] = h; this.mvSum += h; this.mvCount++; }
+      }
+      this.MvExtendPrefix(gap);
+      if (Math.abs(this.MvContentHeight(gap) - before) > 0.5) this.InvalidateMeasure();
+      if (this.prepWant.length > 0) this.prepTimer = setTimeout(drain, 0) as unknown as number;
+    };
+    this.prepTimer = setTimeout(drain, 0) as unknown as number;
   }
 }
 

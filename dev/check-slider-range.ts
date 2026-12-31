@@ -21,7 +21,7 @@ g.window = Object.assign(g.window ?? {}, {
 });
 g.requestAnimationFrame = () => 1;
 g.cancelAnimationFrame = () => {};
-g.document = { documentElement: { style: style() }, body: { style: style(), appendChild() {} }, createElement: () => ({ style: style(), dataset: {}, setAttribute() {}, addEventListener() {}, removeEventListener() {}, setSelectionRange() {}, focus() {}, blur() {}, remove() {}, value: "" }), activeElement: null };
+g.document = { documentElement: { style: style() }, body: { style: style(), appendChild() {} }, createElement: () => ({ style: style(), dataset: {}, setAttribute() {}, removeAttribute() {}, addEventListener() {}, removeEventListener() {}, setSelectionRange() {}, focus() {}, blur() {}, remove() {}, value: "" }), activeElement: null, addEventListener() {}, removeEventListener() {} };
 g.ResizeObserver = class { observe() {} disconnect() {} };
 g.getComputedStyle = () => ({ overflowX: "visible", overflowY: "visible" });
 const element = {
@@ -89,6 +89,39 @@ const element = {
       }
       check(`Step ${step}, RangeMin 50: ${dragEnd ? "End" : "Start"} stops 50 from the other`, failed.length === 0, failed.join("; "));
     }
+  }
+
+  const make = (start: number, end: number, rangeMin = 0, step = 10) => {
+    const root = new SkiaLayer(); root.WidthRequest = W; root.HeightRequest = H;
+    const slider = new SkiaSlider();
+    slider.Min = 0; slider.Max = 400; slider.Step = step; slider.EnableRange = true; slider.RangeMin = rangeMin; slider.WidthRequest = 300;
+    slider.End = end; slider.Start = start;
+    root.AddSubView(slider); canvas.Content = root; frame(); frame();
+    return slider;
+  };
+  const midY = (s: SkiaSlider) => (s.DrawingRect.Top + s.DrawingRect.Bottom) / 2;
+  // thumbs at the same place: the way of the drag picks the thumb (C# Thumbs_at_the_same_place_part_both_ways)
+  for (const [at, by] of [[200, 40], [200, -40], [400, -40], [0, 40]]) {
+    const s = make(at, at);
+    const x = s.DrawingRect.Left + s.StartThumbX + s.SliderHeight / 2;
+    drag(x, x + by, midY(s));
+    const ok = by > 0 ? s.Start === at && s.End > at : s.End === at && s.Start < at;
+    check(`thumbs together at ${at}, dragged ${by}: they part`, ok, `${s.Start} - ${s.End}`);
+  }
+  // overlapping thumbs: the nearer one is dragged
+  for (const dragEnd of [true, false]) {
+    const s = make(200, 216, 0, 0);
+    const x = s.DrawingRect.Left + (dragEnd ? s.EndThumbX : s.StartThumbX) + s.SliderHeight / 2 + (dragEnd ? 6 : -6);
+    drag(x, x + (dragEnd ? 40 : -40), midY(s));
+    const ok = dragEnd ? s.Start === 200 && s.End > 216 : s.End === 216 && s.Start < 200;
+    check(`overlapping thumbs: the nearer (${dragEnd ? "End" : "Start"}) is dragged`, ok, `${s.Start} - ${s.End}`);
+  }
+  {
+    const s = make(80, 240, 50);
+    for (let i = 0; i < 30; i++) s.OnAccessibilityKey("ArrowLeft");
+    check("keys keep RangeMin", s.Start === 80 && s.End === 130, `${s.Start} - ${s.End}`);
+    s.Start = 380; s.OnAccessibilityKey("Home");
+    check("less than RangeMin left: up to Max", s.End === 400, `${s.End}`);
   }
 
   console.log(failures ? `${failures} FAILED` : "all ok");

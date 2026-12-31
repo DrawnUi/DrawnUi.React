@@ -95,7 +95,9 @@ export class KeyboardManager {
       for (const h of [...KeyboardManager.keyDown]) h(code, e);
     } finally { KeyboardManager.IsDispatchingKeyDown = false; KeyboardManager.IsKeyHandled = false; }
     const proxied = (e.target as HTMLElement | null)?.dataset?.drawnuiTextInput === "1"; // TextInputProxy: characters come through its input events
-    if (!proxied && e.key && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) for (const h of [...KeyboardManager.keyChar]) h(e.key, e);
+    // AltGr types a letter: Windows reports it as Ctrl + Alt
+    const altGr = !!e.getModifierState?.("AltGraph") || (e.ctrlKey && e.altKey && !e.metaKey);
+    if (!proxied && e.key && e.key.length === 1 && (altGr || (!e.ctrlKey && !e.altKey && !e.metaKey))) for (const h of [...KeyboardManager.keyChar]) h(e.key, e);
   }
 
   /** For the canvas: keyboard navigation that runs before the app's KeyDown handlers; returns true when it used the key. */

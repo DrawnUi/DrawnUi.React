@@ -63,10 +63,29 @@ export class TextInputProxy {
     TextInputProxy.Sync(editor);
     // a touch press: the input takes focus in its touchend (FocusFromTap), the only place iOS opens the keyboard from; a
     // focus taken earlier would leave it focused with no keyboard
-    if (editor.Superview?.TouchPressed) return;
+    // inside the touchend (a Tapped handler focusing the field) the focus is taken now, the keyboard opens from it
+    if (editor.Superview?.TouchPressed && !TextInputProxy.TouchGesture) return;
     el.focus({ preventScroll: true });
     TextInputProxy.focusedNow = true;
     queueMicrotask(() => { TextInputProxy.focusedNow = false; });
+  }
+
+  /** A focused field's input has the browser's focus: a press on the canvas must keep it there. */
+  static HoldsFocus(): boolean {
+    const el = TextInputProxy.element;
+    return !!el && !!TextInputProxy.owner?.IsFocused && document.activeElement === el;
+  }
+
+  /**
+   * IsFocused = true on the field already focused: its input takes the browser's focus back when it lost it (inside a
+   * Tapped handler that is the touchend, where iOS opens the keyboard).
+   */
+  static Refocus(editor: SkiaEditor): void {
+    const el = TextInputProxy.element;
+    if (!el || TextInputProxy.owner !== editor || document.activeElement === el) return;
+    if (editor.Superview?.TouchPressed && !TextInputProxy.TouchGesture) return;
+    el.focus({ preventScroll: true });
+    TextInputProxy.Sync(editor);
   }
 
   /** The input got DOM focus in the task running now (Attach): a tap that focused the field needs nothing more. */
@@ -101,6 +120,7 @@ export class TextInputProxy {
     if (TextInputProxy.owner !== editor) return;
     TextInputProxy.owner = undefined;
     const el = TextInputProxy.element;
+    if (el) { el.setAttribute("aria-hidden", "true"); el.removeAttribute("aria-label"); el.removeAttribute("aria-description"); }
     if (!el || document.activeElement !== el) return;
     // a touch press may be moving to another field: the input keeps focus (the keyboard stays up, no hide and show) until
     // the touch ends (AfterTouchEnd); with no field then, it lets go
@@ -125,6 +145,11 @@ export class TextInputProxy {
     const hints: Record<string, string> = { Done: "done", Go: "go", Next: "next", Search: "search", Send: "send" };
     el.enterKeyHint = hints[editor.ReturnType] ?? (editor.IsMultiline ? "enter" : "done");
     el.spellcheck = editor.IsSpellCheckEnabled;
+    // while it has the focus a screen reader is on this input: it carries the field's name (hidden again on Detach)
+    el.removeAttribute("aria-hidden");
+    Attr(el, "aria-label", editor.AccessibilityLabel);
+    Attr(el, "aria-description", editor.AccessibilityHint);
+    el.setAttribute("aria-multiline", String(editor.IsMultiline));
   }
 
   /** Editor text / selection changed: mirror it (never while an IME composition is in flight). */
@@ -190,10 +215,14 @@ export class TextInputProxy {
         editor.StubPressEnter(false, false);
         // the soft keyboard's return key (done / go / search / send) in a single-line field ends editing and closes the
         // keyboard, as a MAUI single-line field; a physical keyboard's Enter keeps the field focused (the Blazor rule)
-        if (TextInputProxy.byTouch && !editor.IsMultiline && ["done", "go", "search", "send"].includes(el.enterKeyHint)) editor.IsFocused = false;
+        // (only while it still owns the keyboard: a TextSubmitted that focused the next field keeps that one focused)
+        if (TextInputProxy.owner === editor && TextInputProxy.byTouch && !editor.IsMultiline && ["done", "go", "search", "send"].includes(el.enterKeyHint)) editor.IsFocused = false;
       } else if (inserted) editor.StubTypeText(inserted);
       else editor.StubBackspace();
     } finally { TextInputProxy.applying = false; }
-    TextInputProxy.Sync(editor);
+    // the owner now: a handler may have moved the focus to another field, whose text the textarea must hold
+    if (TextInputProxy.owner) TextInputProxy.Sync(TextInputProxy.owner);
   }
 }
+
+function Attr(el: HTMLElement, name: string, value: string | undefined): void { if (value) el.setAttribute(name, value); else el.removeAttribute(name); }

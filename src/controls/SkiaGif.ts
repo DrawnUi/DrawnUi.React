@@ -99,7 +99,6 @@ export class SkiaGif extends AnimatedFramesRenderer {
   get Source(): string { return this.source; }
   set Source(v: string) { if (this.source !== v) { this.source = v; this.ReloadSource(); } }
 
-  override Start(delayMs = 0): void { if ((this.Animation?.TotalFrames ?? 0) > 0) super.Start(delayMs); }
 
   protected override OnAnimatorUpdated(value: number): void { this.Seek(value); }
   protected override NextChangeMs(value: number): number | undefined { return this.Animation && this.Animation.DurationMs > 0 ? this.Animation.NextFrameStartMs(value) : undefined; }
@@ -139,6 +138,8 @@ export class SkiaGif extends AnimatedFramesRenderer {
 
   /** Shows DefaultFrame (a frame index, -1 = last) when not playing. */
   protected override ApplyDefaultFrame(): void { if (!this.IsPlaying && this.Animation) this.ShowFrame(this.DefaultFrame); }
+  /** Played to its end: shows DefaultFrame. A Stop() keeps the frame it stopped at. */
+  protected override OnFinished(): void { if (!this.IsStopping && this.Animation) { this.ShowFrame(this.DefaultFrame); this.Update(); } super.OnFinished(); }
 
   SetAnimation(animation: GifAnimation, disposePrevious: boolean): void {
     if (!animation || animation === this.Animation) return;

@@ -4,7 +4,7 @@
 // reading order; Left / Right walk visually; the selection covers the right glyphs. Fonts as the DrawnUi.Rust test:
 // OpenSans, the Noto Sans Arabic subset and dev/fonts/NotoSansHebrew-Subset.ttf (OFL, from DrawnUi.Rust tests).
 import { readFileSync } from "node:fs";
-import { Super, SKRect, SkiaAccessibilityManager, HoverManager, SkiaLayout, SkiaEditor, type Canvas, type AnimatorBase, type GlyphBox } from "../src/index.ts";
+import { Super, SKRect, SkiaAccessibilityManager, HoverManager, SkiaLayout, SkiaEditor, SkiaLabel, type Canvas, type AnimatorBase, type GlyphBox } from "../src/index.ts";
 
 declare const CanvasKitInit: (o: { locateFile: () => string }) => Promise<any>;
 const ROOT = process.cwd();
@@ -28,7 +28,7 @@ class FakeCanvas {
 
 /** The hidden textarea the editor mirrors its text and caret into (TextInputProxy), as far as the editor uses it. */
 const field = { value: "", selectionStart: 0, selectionEnd: 0, style: {} as Record<string, string>, dataset: {} as Record<string, string>, inputMode: "", enterKeyHint: "", spellcheck: false,
-  setSelectionRange(a: number, b: number) { this.selectionStart = a; this.selectionEnd = b; }, focus() {}, blur() {}, addEventListener() {}, setAttribute() {} };
+  setSelectionRange(a: number, b: number) { this.selectionStart = a; this.selectionEnd = b; }, focus() {}, blur() {}, addEventListener() {}, setAttribute() {}, removeAttribute() {} };
 const g = globalThis as unknown as Record<string, unknown>;
 g.window = Object.assign(g.window ?? {}, { addEventListener() {}, removeEventListener() {}, focus() {}, setInterval, clearInterval, setTimeout, clearTimeout });
 g.document = { createElement: () => field, body: { appendChild() {} }, activeElement: null };
@@ -199,6 +199,10 @@ interface Caret { CaretRectLabelPx(i: number): SKRect | undefined; HitTestIndex(
     check("🙎🏽 is one step for Right (never between the person and the skin tone)", after === 5, `${after}`);
   }
 
+  // a direction mark at the paragraph's start sets its direction (the first strong character)
+  check("RLM before Latin: right to left", SkiaLabel.FirstStrongIsRtl("\u200FNX74 Naples"));
+  check("ALM before digits: right to left", SkiaLabel.FirstStrongIsRtl("\u061C18:40 \u0646\u0627\u0628\u0648\u0644\u064A".slice(0, 6)));
+  check("LRM before Arabic: left to right", !SkiaLabel.FirstStrongIsRtl("\u200E\u0646\u0627\u0628\u0648\u0644\u064A"));
   console.log(failures ? `FAIL: ${failures} checks` : "OK: editor caret in right-to-left text");
   process.exit(failures ? 1 : 0);
 })();

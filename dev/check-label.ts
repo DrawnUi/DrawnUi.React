@@ -1,6 +1,6 @@
 // Label rules as C# / DrawnUi.Rust (label_rules.rs), checked in Node (`npm run check:label`): the height limits the
 // lines (a box too short cuts the text with "…", at least one line kept); ParagraphSpacing above every paragraph after
-// the first; U+2028 breaks a line inside a paragraph; a run of spaces is one; default-ignorable code points no font
+// the first; U+2028 breaks a line inside a paragraph; every space is kept (as C#); default-ignorable code points no font
 // has (U+FE0F, joiners, tags) draw nothing and take no room; CharacterSpacing widens the line, and spaced text measures,
 // wraps and is cut at the width it draws (C# 7cf1007c, Rust label_spacing_grid); Japanese and Chinese break between
 // characters with kinsoku and a Latin word wider than the line breaks by characters (C# LabelCjkWrapTests, Rust
@@ -62,7 +62,7 @@ const WORDS = "The quick brown fox jumps over the lazy dog again and again";
   const sep = measure((l) => { l.Text = "a b"; l.ParagraphSpacing = 1; });
   check("U+2028 breaks the line, no paragraph space", lines(sep).join() === "a,b" && sep.MeasuredSize.Pixels.Height === Math.ceil(line * 2), `${lines(sep).join()} ${sep.MeasuredSize.Pixels.Height}`);
   check("an empty paragraph is a line", lines(measure((l) => { l.Text = "a\n\nb"; })).join("|") === "a||b");
-  check("a run of spaces is one", lines(measure((l) => { l.Text = "a   b"; })).join() === "a b");
+  check("a run of spaces is kept", lines(measure((l) => { l.Text = "a   b"; })).join() === "a   b");
 
   // default-ignorable code points no font has draw nothing and take no room (Rust label_ignorables)
   const width = (t: string, fallback = "") => measure((l) => { l.Text = t; l.FontSize = 40; if (fallback) l.FontFamilyFallback = fallback; }).MeasuredSize.Pixels.Width;

@@ -392,7 +392,7 @@ function AccessibilityOverlay({ view }: { view: CanvasView }) {
             onContextMenu={(e) => { if (view.OpenContextMenuFromKeyboard(n.Source, e.nativeEvent)) e.preventDefault(); }}
             onKeyDown={(e) => {
               // the canvas navigation gets the key first; the app's KeyDown runs after it with IsKeyHandled (6az)
-              if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (activate()) KeyboardManager.MarkKeyHandled(e.nativeEvent.code); }
+              if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (view.AccessibilityManager.ActivateFromKeyboard(n.Source)) KeyboardManager.MarkKeyHandled(e.nativeEvent.code); }
               else if (e.key === "Tab" && view.AccessibilityManager.KeyboardScope) {
                 // an open popup window keeps the keyboard: Tab goes round its stops (a menu is one stop)
                 e.preventDefault();
@@ -420,7 +420,7 @@ function AccessibilityOverlay({ view }: { view: CanvasView }) {
               n.Source.OnAccessibilityFocused(false);
               n.Source.NotifyAccessibilityFocused(false);
             }}>
-            {n.Label}
+            {n.Role === "textbox" || n.Role === "searchbox" ? n.Text : n.Label}
           </div>
         ) : (
           // static text is exposed as real (transparent) text content; aria-label only for roles that need a name

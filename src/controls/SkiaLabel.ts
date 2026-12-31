@@ -1,6 +1,6 @@
 import type { Font } from "canvaskit-wasm";
 import { type DrawingContext, SkiaControl } from "../core/SkiaControl";
-import { ControlTappedEventArgs, type GestureEventProcessingInfo, type SkiaGesturesParameters } from "../core/Gestures";
+import { ControlTappedEventArgs, GestureEventProcessingInfo, SKPoint, SkiaGesturesParameters, TouchActionEventArgs } from "../core/Gestures";
 import { KeyboardManager, type InputKey } from "../core/KeyboardManager";
 import { Super } from "../core/Super";
 import {
@@ -389,11 +389,21 @@ export class SkiaLabel extends SkiaControl {
         if (p > 0) { const next: Paragraph = []; if (seps[p - 1] === "\u2028") next.LineBreak = true; paragraphs.push(next); }
         const para = paragraphs[paragraphs.length - 1];
         const words = parts[p].split(" ");
+        // every space is kept: one is the gap before a word, more go into the word's text (at a paragraph's start all)
+        let prev = -1, last: Token | undefined;
         for (let w = 0; w < words.length; w++) {
           if (words[w] === "") continue;
-          para.push({ Text: words[w], Fonts: fonts, Span: span, SpaceBefore: w > 0 || (para.length > 0 && parts[p].startsWith(" ")) });
+          const spaces = prev < 0 ? w : w - prev;
+          prev = w;
+          const lead = para.length === 0 ? spaces : spaces - 1;
+          last = { Text: lead > 0 ? " ".repeat(lead) + words[w] : words[w], Fonts: fonts, Span: span, SpaceBefore: para.length > 0 && spaces > 0 };
+          para.push(last);
         }
-        if (parts[p].endsWith(" ") && para.length > 0) para[para.length - 1].TrailingSpace = true;
+        const trailing = prev < 0 ? 0 : words.length - 1 - prev;
+        // one trailing space stays the gap before the next span's word; several are text
+        if (trailing > 1 && last) last.Text += " ".repeat(trailing);
+        else if (trailing === 1 && last) last.TrailingSpace = true;
+        else if (parts[p].endsWith(" ") && para.length > 0) para[para.length - 1].TrailingSpace = true;
       }
     };
     if (this.Spans.length > 0) {
@@ -549,6 +559,9 @@ export class SkiaLabel extends SkiaControl {
   static FirstStrongIsRtl(text: string): boolean {
     for (const ch of text) {
       const cp = ch.codePointAt(0)!;
+      // direction marks count as the first strong letter: LRM left to right, RLM and ALM right to left
+      if (cp === 0x200e) return false;
+      if (cp === 0x200f || cp === 0x061c) return true;
       if (IsRtl(cp)) return true;
       if (/\p{L}/u.test(ch)) return false;
     }
@@ -706,7 +719,10 @@ export class SkiaLabel extends SkiaControl {
       left = Math.max(left, firstX - ends(first, firstX)[0]);
       right = Math.max(right, ends(last, lastX0)[1] - (last.X === undefined ? line.Width : lastEnd));
     }
-    return [Math.max(0, left), Math.max(0, right)];
+    // the box is rounded to whole pixels, so the widest line can end up to half a pixel past it
+    let widest = 0;
+    for (const line of this.lines) widest = Math.max(widest, line.Width);
+    return [Math.max(0, left), Math.max(0, right) + Math.max(0, widest - Math.round(widest))];
   }
 
   /**
@@ -748,7 +764,8 @@ export class SkiaLabel extends SkiaControl {
     for (const l of this.lines) width = Math.max(width, l.Width);
     const extra = this.EffectsExtra(scale);
     this.LayoutVersion++;
-    const size = ScaledSize.FromPixels(Math.ceil(width + extra.W) + px, Math.ceil(this.BlockHeight() + extra.H) + py, scale);
+    // whole pixels rounded, as C#: "Tab" at 16 px (27.56) is 28 wide, "Left" (28.35) 28
+    const size = ScaledSize.FromPixels(Math.round(width + extra.W) + px, Math.ceil(this.BlockHeight() + extra.H) + py, scale);
     // fit-content (drawnui-cross 6an): text that had to wrap needs the whole width it was given (min of max-content and it)
     if (this.wrapped && isFinite(widthConstraint)) this.fitContentPixels = { Width: widthConstraint, Height: size.Pixels.Height };
     return size;
@@ -1006,6 +1023,21 @@ export class SkiaLabel extends SkiaControl {
     if (super.WantsPointerCursor(x, y)) return true;
     for (const span of this.Spans) if (span.HasTapHandler && span.HitIsInside(x, y)) return true;
     return false;
+  }
+
+  /**
+   * Enter, Space or a screen reader's activation: a label whose whole text is a link follows it, wherever the text lies
+   * in the label's box. Any other label is tapped as every control.
+   */
+  override OnAccessibilityActivated(): void {
+    const texts = this.Spans.filter((span) => span.Text.trim() !== "");
+    if (texts.length === 0 || !texts.every((span) => span.HasTapHandler)) { super.OnAccessibilityActivated(); return; }
+    const r = this.OwnPixelRect();
+    const center = new SKPoint((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
+    const args = new TouchActionEventArgs();
+    args.Type = "Released"; args.Location = center; args.StartingLocation = center; args.Scale = this.RenderingScale;
+    this.OnSpanTapped(texts[0], SkiaGesturesParameters.Create("Tapped", args), new GestureEventProcessingInfo(center));
+    this.Repaint();
   }
 
   /** Return null to not consume the tap. */

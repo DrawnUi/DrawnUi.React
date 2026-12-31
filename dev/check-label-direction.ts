@@ -28,7 +28,7 @@ class FakeCanvas {
 
 /** The hidden textarea the editor mirrors its text and caret into (TextInputProxy), as far as the editor uses it. */
 const field = { value: "", selectionStart: 0, selectionEnd: 0, style: {} as Record<string, string>, dataset: {} as Record<string, string>, inputMode: "", enterKeyHint: "", spellcheck: false,
-  setSelectionRange(a: number, b: number) { this.selectionStart = a; this.selectionEnd = b; }, focus() {}, blur() {}, addEventListener() {}, setAttribute() {} };
+  setSelectionRange(a: number, b: number) { this.selectionStart = a; this.selectionEnd = b; }, focus() {}, blur() {}, addEventListener() {}, setAttribute() {}, removeAttribute() {} };
 const g = globalThis as unknown as Record<string, unknown>;
 g.window = Object.assign(g.window ?? {}, { addEventListener() {}, removeEventListener() {}, focus() {}, setInterval, clearInterval, setTimeout, clearTimeout });
 g.document = { createElement: () => field, body: { appendChild() {} }, activeElement: null };

@@ -55,7 +55,19 @@ function robot(root: SkiaControl) {
     canvas.ProcessPendingGestures();
     layout();
   };
-  return { down: (x: number, y: number) => send("Pressed", x, y), move: (x: number, y: number) => send("Moved", x, y), up: (x: number, y: number) => send("Released", x, y) };
+  /** A long press reported now at (x, y), as the C# test does while the finger is over another row. */
+  const longPress = (x: number, y: number) => {
+    const a = new TouchActionEventArgs(); a.Id = 1; a.Type = "Moved"; a.Location = new SKPoint(x, y); a.StartingLocation = a.Location; a.Scale = 1; a.Timestamp = (t += 16);
+    (canvas as unknown as { OnGestureEvent(a: TouchActionEventArgs, t: string): void }).OnGestureEvent(a, "LongPressing");
+    canvas.ProcessPendingGestures();
+  };
+  /** The touch context menu of the press, raised now at (x, y) (it follows the long press on touch, 6cb). */
+  const contextMenu = (x: number, y: number) => {
+    Object.assign(c, { Element: { getBoundingClientRect: () => ({ left: 0, top: 0 }) }, tooltipController: { CloseOnInput() {} } });
+    (globalThis as unknown as { MouseEvent: unknown }).MouseEvent ??= class {};
+    return (canvas as unknown as { RaiseTouchContextMenu(x: number, y: number): boolean }).RaiseTouchContextMenu(x, y);
+  };
+  return { down: (x: number, y: number) => send("Pressed", x, y), move: (x: number, y: number) => send("Moved", x, y), up: (x: number, y: number) => send("Released", x, y), longPress, contextMenu };
 }
 
 (async () => {
@@ -98,6 +110,54 @@ function robot(root: SkiaControl) {
     r.up(150, 130);
     check("strip in a vertical page scroll dragged left then up: the page stays", scrolled > 50 && maxPage < 1,
       `strip offset ${scrolled.toFixed(0)}, page moved ${maxPage.toFixed(1)}`);
+  }
+
+  {
+    // drawnui-cross 6n-5: a row dragged slowly by its grip; the page root (BlockGesturesBelow) consumes the long press
+    // reported on the way, while the finger is over another row: the drag stays with its row
+    const pans = [0, 0];
+    const root = new SkiaLayer(); root.WidthRequest = W; root.HeightRequest = H; root.BlockGesturesBelow = true;
+    root.ConsumeGestures = (_, e) => { if (e.Args.Type === "LongPressing") e.Consumed = true; };
+    let menus = 0;
+    root.ContextMenu = () => { menus++; return true; };
+    for (let i = 0; i < 2; i++) {
+      const row = new SkiaLayout(); row.HorizontalOptions = "Fill"; row.HeightRequest = 100; row.Margin = new Thickness(0, 100 + i * 120, 0, 0);
+      row.ConsumeGestures = (_, e) => { if (e.Args.Type === "Down" || e.Args.Type === "Panning") { if (e.Args.Type === "Panning") pans[i]++; e.Consumed = true; } };
+      root.AddSubView(row);
+    }
+    const r = robot(root);
+    r.down(200, 150);
+    for (let i = 1; i <= 8; i++) r.move(200, 150 + i * 15); // slowly down onto the second row (220..320)
+    r.longPress(200, 270);
+    r.contextMenu(200, 270); // and its touch context menu, taken by the root too
+    const before = [...pans];
+    for (let i = 1; i <= 5; i++) r.move(200, 270 + i * 5);
+    r.up(200, 295);
+    check("a long press and a context menu consumed by the page root in the middle of a drag: the moves stay with the dragged row", menus === 1 && pans[0] > before[0] && pans[1] === 0,
+      `menus ${menus}, first row ${before[0]} -> ${pans[0]} pans, second row ${pans[1]}`);
+  }
+
+  {
+    // drawnui-cross 6n-5: the grip is pressed and held still until the long press fires, only then dragged; the page
+    // root (BlockGesturesBelow) takes the long press and the touch context menu before the first move: the row follows
+    const pans = [0, 0];
+    const root = new SkiaLayer(); root.WidthRequest = W; root.HeightRequest = H; root.BlockGesturesBelow = true;
+    root.ConsumeGestures = (_, e) => { if (e.Args.Type === "LongPressing") e.Consumed = true; };
+    let menus = 0;
+    root.ContextMenu = () => { menus++; return true; };
+    for (let i = 0; i < 2; i++) {
+      const row = new SkiaLayout(); row.HorizontalOptions = "Fill"; row.HeightRequest = 100; row.Margin = new Thickness(0, 100 + i * 120, 0, 0);
+      row.ConsumeGestures = (_, e) => { if (e.Args.Type === "Down" || e.Args.Type === "Panning") { if (e.Args.Type === "Panning") pans[i]++; e.Consumed = true; } };
+      root.AddSubView(row);
+    }
+    const r = robot(root);
+    r.down(200, 150);
+    r.longPress(200, 150); // held still past the long press
+    r.contextMenu(200, 150);
+    for (let i = 1; i <= 10; i++) r.move(200, 150 + i * 15); // then dragged down over the second row
+    r.up(200, 300);
+    check("held until the long press, taken by the page root with its context menu, then dragged: the row follows", menus === 1 && pans[0] > 3 && pans[1] === 0,
+      `menus ${menus}, first row ${pans[0]} pans, second row ${pans[1]}`);
   }
 
   console.log(failures ? `FAIL: ${failures} checks` : "OK: the gesture stays with its owner");

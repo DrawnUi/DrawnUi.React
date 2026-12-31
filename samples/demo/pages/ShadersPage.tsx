@@ -7,7 +7,7 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   return (
     <SkiaShape Type="Rectangle" CornerRadius={8} BackgroundColor="#2B3035" HorizontalOptions="Fill">
       <SkiaStack Spacing={10} Padding={new Thickness(16, 12)}>
-        <SkiaLabel Text={title} FontSize={12} TextColor="#6EA8FE" FontAttributes="Bold" TextTransform="Uppercase" />
+        <SkiaLabel Text={title} FontSize={12} TextColor="#6EA8FE" FontAttributes="Bold" TextTransform="Uppercase" FontFamilyFallback="FontSymbols,FontSymbols2" />
         {children}
       </SkiaStack>
     </SkiaShape>

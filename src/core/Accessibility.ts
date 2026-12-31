@@ -59,6 +59,18 @@ interface GroupLayout {
 }
 interface GroupScroll { Content?: SkiaControl; ScrollToIndex(index: number, animate: boolean, option?: "Start" | "End"): void }
 const asLayout = (c: SkiaControl): GroupLayout | undefined => ("ChildrenFactory" in c && "Split" in c ? c as unknown as GroupLayout : undefined);
+type Carousel = SkiaControl & { IsCurrentSlide(slide: SkiaControl): boolean; TurnFromKey(key: InputKey): boolean };
+const asCarousel = (c: SkiaControl): Carousel | undefined => ("IsCurrentSlide" in c && "TurnFromKey" in c ? c as Carousel : undefined);
+
+/** On a slide of a SkiaCarousel that is not its current one. */
+function InOtherSlide(control: SkiaControl): boolean {
+  for (let slide: SkiaControl | undefined = control; slide?.Parent; slide = slide.Parent) {
+    const c = asCarousel(slide.Parent);
+    if (c && !c.IsCurrentSlide(slide)) return true;
+  }
+  return false;
+}
+
 const asScroll = (c: SkiaControl): GroupScroll | undefined => ("ScrollToIndex" in c && "ViewportOffsetY" in c ? c as unknown as GroupScroll : undefined);
 
 /**
@@ -84,6 +96,8 @@ export interface AccessibilityNode {
   Source: SkiaControl;
   /** A range control's value (aria-valuenow / min / max / valuetext); its name stays the app's label. */
   Value?: AccessibilityValue;
+  /** The typed text of a text field (its value; the name stays its label or placeholder); never a password's. */
+  Text?: string;
 }
 
 /**
@@ -104,7 +118,20 @@ export class SkiaAccessibilityManager {
   /** Minimum milliseconds between snapshot rebuilds. */
   MinUpdateIntervalMs = 1000;
   Snapshot: AccessibilityNode[] = [];
-  FocusedNode?: SkiaControl;
+  /** The control with the keyboard and screen-reader focus; every change raises OnFocusChanged. */
+  get FocusedNode(): SkiaControl | undefined { return this.focusedNode; }
+  set FocusedNode(node: SkiaControl | undefined) {
+    if (this.focusedNode === node) return;
+    this.focusedNode = node;
+    for (const cb of [...this.focusChanged]) cb(node);
+  }
+  private focusedNode?: SkiaControl;
+  private readonly focusChanged = new Set<(node: SkiaControl | undefined) => void>();
+  /**
+   * The keyboard and screen-reader focus moved, to `node` or to nothing (C# FocusChanged, Rust
+   * on_accessibility_focus_changed): an app lights the menu row the keyboard is on. Returns the unsubscribe function.
+   */
+  OnFocusChanged(cb: (node: SkiaControl | undefined) => void): () => void { this.focusChanged.add(cb); return () => this.focusChanged.delete(cb); }
 
   /** Subscribes to snapshot changes; returns the unsubscribe function. */
   OnChanged(cb: () => void): () => void { this.changed.add(cb); return () => this.changed.delete(cb); }
@@ -146,14 +173,41 @@ export class SkiaAccessibilityManager {
       node.Superview?.AccessibilityManager.ForceRebuildOnNextFrame(); // the new value is read right back, not a second later
       return true;
     }
-    return node.Superview?.AccessibilityManager.MoveInGroup(node, key) ?? false;
+    if (node.Superview?.AccessibilityManager.MoveInGroup(node, key)) return true;
+    // arrows that neither the control nor its group use turn the carousel around it; focus goes to the slide that comes
+    for (let p = node.Parent; p; p = p.Parent) { const c = asCarousel(p); if (c?.TurnFromKey(key)) return true; }
+    return false;
+  }
+
+  /** A carousel turned for the keyboard: at the end of the frame that draws its new slide, focus goes to its first stop. */
+  FocusSlideOf(carousel: SkiaControl): void { this.slideFocus = carousel; this.slideFocusDeadline = performance.now() + 3000; }
+  private slideFocus?: SkiaControl;
+  private slideFocusDeadline = 0;
+  private ProcessSlideFocus(scale: number, w: number, h: number, requestFrame: () => void): void {
+    const carousel = this.slideFocus!;
+    if (carousel.IsDisposed || performance.now() > this.slideFocusDeadline) { this.slideFocus = undefined; return; }
+    this.Rebuild(scale, w, h);
+    const first = this.Snapshot.find((n) => n.Source !== carousel && IsInside(n.Source, carousel) && n.CanInteract && this.IsTabStop(n.Source));
+    if (!first) { requestFrame(); return; }
+    this.slideFocus = undefined;
+    this.Focus(first.Source);
   }
 
   // ---- arrow-key groups (C# SkiaAccessibilityManager, "Arrow-key groups") ----
 
   /** Last focused node of each group: where Tab enters the group. */
   private readonly groupFocus = new WeakMap<SkiaControl, SkiaControl>();
-  private groupRequest?: { Group: SkiaControl; Scroll?: GroupScroll; Index: number; Step: number; Deadline: number; ScrollIssued: boolean };
+  private groupRequest?: { Group: SkiaControl; Scroll?: GroupScroll; Index: number; Step: number; Deadline: number; ScrollIssued: boolean; Activate?: boolean };
+
+  /**
+   * Enter / Space on `node` from the keyboard: while the keyboard is still on its way to another item of the same group
+   * (End, Home, a far arrow jump), the activation goes to that item once it has the focus.
+   */
+  ActivateFromKeyboard(node: SkiaControl): boolean {
+    const r = this.groupRequest;
+    if (r && IsInside(node, r.Group)) { r.Activate = true; node.Superview?.Update(); return true; }
+    return SkiaAccessibilityManager.Activate(node);
+  }
 
   /**
    * The arrow-key group around `control`: its nearest ancestor with a composite role (Aria.IsCompositeRole, e.g.
@@ -317,13 +371,13 @@ export class SkiaAccessibilityManager {
   private remembered?: { Group: SkiaControl; Holder: SkiaControl; Item: unknown };
 
   /** The templated list item behind `node`: the group, the layout holding the rows, and the item the row shows. */
-  private static ItemFocus(node: SkiaControl): { Group: SkiaControl; Holder: SkiaControl; Item: unknown } | undefined {
+  private static ItemFocus(node: SkiaControl): { Group: SkiaControl; Holder: SkiaControl; Item: unknown; Index: number; Count: number } | undefined {
     const found = SkiaAccessibilityManager.TryFindGroup(node);
     if (!found || !asLayout(found.Holder)?.IsTemplated || found.Item.BindingContext === undefined) return undefined;
-    return { Group: found.Group, Holder: found.Holder, Item: found.Item.BindingContext };
+    return { Group: found.Group, Holder: found.Holder, Item: found.Item.BindingContext, Index: found.Item.ContextIndex, Count: asLayout(found.Holder)?.ItemsSource?.length ?? 0 };
   }
 
-  private focusItem?: { Group: SkiaControl; Holder: SkiaControl; Item: unknown; Node: SkiaControl };
+  private focusItem?: { Group: SkiaControl; Holder: SkiaControl; Item: unknown; Index: number; Count: number; Node: SkiaControl };
 
   /**
    * Frame end: the focused row of a recycled list still shows the item it was focused for. When the row got another item,
@@ -339,7 +393,11 @@ export class SkiaAccessibilityManager {
     const cell = SkiaAccessibilityManager.TryFindGroup(node)?.Item;
     if (cell && cell.BindingContext === tracked.Item && !node.IsDisposed) return;
     this.focusItem = undefined;
-    const index = asLayout(tracked.Holder)?.ItemsSource?.indexOf(tracked.Item) ?? -1;
+    const source = asLayout(tracked.Holder)?.ItemsSource;
+    let index = source?.indexOf(tracked.Item) ?? -1;
+    // its item object was replaced (a new object for the same row, immutable state; nothing added or removed): the row at
+    // the same index keeps it
+    if (index < 0 && source && source.length === tracked.Count && tracked.Index >= 0 && tracked.Index < source.length) index = tracked.Index;
     // a keyboard move on the way (End, Page): the target takes the focus once drawn, the old row only lets it go
     const moving = this.groupRequest?.Group === tracked.Holder;
     const row = index >= 0 && !moving ? ItemAt(tracked.Holder, index) : undefined;
@@ -348,7 +406,7 @@ export class SkiaAccessibilityManager {
     this.FocusedNode = undefined;
     for (const cb of this.keyboardFocusRequested) cb(undefined);
     this.dirty = true;
-    if (index >= 0 || moving) this.Remember({ Group: tracked.Group, Holder: tracked.Holder, Item: tracked.Item });
+    if (index >= 0 || moving) this.Remember({ Group: tracked.Group, Holder: tracked.Holder, Item: index >= 0 ? source![index] : tracked.Item });
   }
 
   private Remember(item: { Group: SkiaControl; Holder: SkiaControl; Item: unknown }): void {
@@ -362,12 +420,14 @@ export class SkiaAccessibilityManager {
     KeyboardManager.UnsubscribeNavigation(this.onRememberedKey);
   }
 
-  /** Keys while the remembered item has no row: the arrows, Home, End and Page go on from it; Enter and Space do nothing. */
+  /** Keys while the remembered item has no row: the arrows, Home, End and Page go on from it; Enter and Space act only on a move's target. */
   private readonly onRememberedKey = (key: InputKey, e: KeyboardEvent): boolean => {
     const r = this.remembered;
     if (!r || KeyboardManager.IsOwnedByElement(e) || e.defaultPrevented) return false;
     if (r.Holder.IsDisposed) { this.Forget(); return false; }
     const pending = this.groupRequest?.Group === r.Holder ? this.groupRequest.Index : -1; // an arrow during a move goes on from its target
+    // Enter / Space during a move (End, then Enter at once): it acts on the item the keyboard is moving to
+    if (pending >= 0 && (e.key === "Enter" || e.key === " ")) { this.groupRequest!.Activate = true; e.preventDefault(); return true; }
     const index = pending >= 0 ? pending : asLayout(r.Holder)?.ItemsSource?.indexOf(r.Item) ?? -1;
     if (index < 0) { this.Forget(); return false; } // the item was removed from the list
     if (!this.MoveByIndex(r.Group, r.Holder, undefined, index, key)) return false;
@@ -423,7 +483,8 @@ export class SkiaAccessibilityManager {
     let next: SkiaControl | undefined;
     for (const m of AccessibilityModals) {
       if (m.IsDisposed || !m.IsVisible || m.Opacity <= 0 || AccessibilityManagerHiddenByAncestor(m)
-        || m.Superview?.AccessibilityManager !== this || !IsDrawn(m)) continue;
+        || m.Superview?.AccessibilityManager !== this || !IsDrawn(m)
+        || InClosedDrawer(m, m.GetAccessibilityPixelRect())) continue; // a sheet always flagged modal counts once it slides in
       if (!next || IsDrawnAbove(m, next)) next = m;
     }
     const previous = this.ActiveModal;
@@ -455,7 +516,16 @@ export class SkiaAccessibilityManager {
     const stops = this.Snapshot.filter((n) => n.CanInteract && this.IsTabStop(n.Source)).map((n) => n.Source);
     if (stops.length === 0) return undefined;
     let current = from ? stops.indexOf(from) : -1;
-    if (current < 0) current = forward ? -1 : stops.length;
+    if (current < 0) {
+      // a node in focus that is no stop any more (a button that disabled itself): from its place in the page
+      const order = this.Snapshot.map((n) => n.Source);
+      const place = from ? order.indexOf(from) : -1;
+      if (place >= 0) {
+        let before = -1;
+        for (let i = 0; i < stops.length; i++) { const at = order.indexOf(stops[i]); if (at >= 0 && at < place) before = i; }
+        current = forward ? before : before + 1;
+      } else current = forward ? -1 : stops.length;
+    }
     const next = forward ? current + 1 : current - 1;
     if (this.KeyboardScope) return stops[(next + stops.length) % stops.length];
     return next >= 0 && next < stops.length ? stops[next] : undefined;
@@ -483,6 +553,9 @@ export class SkiaAccessibilityManager {
       list = there.List; target = forward ? 0 : ItemCount(list) - 1;
       if (there.Cell.ContextIndex === target) return false;
     } else return false;
+    // a list with a group role (Aria.RoleList, a grid...) is one Tab stop: its rows are reached with the arrows
+    const group = SkiaAccessibilityManager.TryFindGroup(here ? from : next!)?.Group;
+    if (group && (group === list || IsInside(list, group))) return false;
     if (target < 0 || target >= ItemCount(list)) return false;
     this.groupRequest = { Group: list, Scroll: FindScroll(list), Index: target, Step: forward ? 1 : -1, Deadline: performance.now() + 3000, ScrollIssued: false };
     list.Superview?.Update();
@@ -503,7 +576,8 @@ export class SkiaAccessibilityManager {
       const inside = (c: SkiaControl) => { for (let p: SkiaControl | undefined = c; p; p = p.Parent) if (p === root) return true; return false; };
       const choice = (role: string) => role === Aria.RoleRadio || role === Aria.RoleMenuItemRadio || role === "option" || role === "tab";
       // a popup: the items of its arrow-key group; a modal: its first control that takes input
-      const items = this.Snapshot.filter((n) => n.CanInteract && inside(n.Source) && (this.focusAnyInside || SkiaAccessibilityManager.TryFindGroup(n.Source)));
+      // never the modal layer itself (a backdrop that closes it on a tap): the overlay gives it no element to focus
+      const items = this.Snapshot.filter((n) => n.CanInteract && n.Source !== root && inside(n.Source) && (this.focusAnyInside || SkiaAccessibilityManager.TryFindGroup(n.Source)));
       const target = items.find((n) => n.IsPressed === true && choice(n.Role)) ?? items[0];
       if (target) { this.FocusFromKeyboard(target.Source, scale, w, h); return; }
       // a modal with nothing to take input yet (its buttons show a moment later): looked at again on the next frames, for a moment
@@ -522,7 +596,7 @@ export class SkiaAccessibilityManager {
     const cell = ItemAt(request.Group, request.Index);
     if (cell && IsDrawn(cell)) {
       const node = FindTarget(cell);
-      if (node) { this.groupRequest = undefined; this.FocusFromKeyboard(node, scale, w, h); return; }
+      if (node) { this.groupRequest = undefined; this.FocusFromKeyboard(node, scale, w, h); if (request.Activate) SkiaAccessibilityManager.Activate(node); return; }
       // this item cannot take input: go on to the next one in the same direction
       request.Index += request.Step;
       if (request.Index < 0 || request.Index >= ItemCount(request.Group)) { this.groupRequest = undefined; return; }
@@ -607,6 +681,7 @@ export class SkiaAccessibilityManager {
       for (const cb of this.keyboardFocusRequested) cb(undefined);
     }
     if (this.appFocus) this.ProcessAppFocus(scale, canvasWidthPx, canvasHeightPx, requestFrame);
+    if (this.slideFocus && !this.appFocus) this.ProcessSlideFocus(scale, canvasWidthPx, canvasHeightPx, requestFrame);
     if (this.focusRequest || this.popupFocusRoot) this.ProcessFocusRequests(scale, canvasWidthPx, canvasHeightPx, requestFrame);
     this.appFocusThisFrame = false;
     if (this.nodes.size === 0 && this.Snapshot.length === 0) return;
@@ -641,7 +716,12 @@ export class SkiaAccessibilityManager {
       if (modal && this.IsOutsideModal(n)) continue; // a modal is shown: only its nodes, and those of popup windows over it
       if (AccessibilityManagerHiddenByAncestor(n)) continue; // e.g. the root page kept mounted under a pushed shell page
       const px = n.GetAccessibilityPixelRect();
-      if (px.Width <= 0 || px.Height <= 0) continue;
+      // a live region with no size yet (an empty status text) stays, so its first text is heard as a change
+      if (px.Width <= 0 || px.Height <= 0) { if (!n.AccessibilityLive) continue; px.Right = Math.max(px.Right, px.Left + 1); px.Bottom = Math.max(px.Bottom, px.Top + 1); }
+      // in the part of a drawer that is slid away: not heard until the drawer opens (its header stays)
+      if (InClosedDrawer(n, px)) continue;
+      // on another slide than the current one (a neighbour peeking in at the side): reached by turning the carousel
+      if (InOtherSlide(n)) continue;
       // nodes beyond the canvas stay in the tree (scroll content reachable with Tab, the overlay scrolls them into view);
       // only what is entirely outside a clipped canvas by more than a screen is dropped to keep the DOM small
       if (px.Right < -canvasWidthPx || px.Bottom < -canvasHeightPx || px.Left > 2 * canvasWidthPx || px.Top > 2 * canvasHeightPx) continue;
@@ -649,7 +729,7 @@ export class SkiaAccessibilityManager {
         Id: n.AccessibilityId, Label: n.AccessibilityLabel, Hint: n.AccessibilityHint, Role: n.AccessibilityRole!, Value: n.AccessibilityValue,
         Rect: new SKRect(px.Left / scale, px.Top / scale, px.Right / scale, px.Bottom / scale),
         CanInteract: n.AccessibilityCanInteract, IsPressed: n.AccessibilityIsPressed, Expanded: n.AccessibilityExpanded, Live: n.AccessibilityLive, Source: n,
-        Disabled: !n.AccessibilityCanInteract && Aria.IsInteractiveRole(n.AccessibilityRole),
+        Disabled: !n.AccessibilityCanInteract && Aria.IsInteractiveRole(n.AccessibilityRole), Text: n.GetAccessibilityText(),
       });
     }
     list = PresentationalChildren(list);
@@ -668,7 +748,7 @@ export class SkiaAccessibilityManager {
     for (let i = 0; i < a.length; i++) {
       const x = a[i], y = b[i];
       if (x.Source !== y.Source || x.Label !== y.Label || x.Hint !== y.Hint || x.Role !== y.Role || x.CanInteract !== y.CanInteract || x.Disabled !== y.Disabled
-        || x.IsPressed !== y.IsPressed || x.Expanded !== y.Expanded || x.Live !== y.Live || !SameValue(x.Value, y.Value)
+        || x.IsPressed !== y.IsPressed || x.Expanded !== y.Expanded || x.Live !== y.Live || x.Text !== y.Text || !SameValue(x.Value, y.Value)
         || Math.abs(x.Rect.Left - y.Rect.Left) > 0.5 || Math.abs(x.Rect.Top - y.Rect.Top) > 0.5
         || Math.abs(x.Rect.Right - y.Rect.Right) > 0.5 || Math.abs(x.Rect.Bottom - y.Rect.Bottom) > 0.5) return false;
     }
@@ -683,10 +763,10 @@ export class SkiaAccessibilityManager {
  * node loses its name and the heading says it.
  */
 /** Roles whose content is their look, not more nodes (ARIA "children presentational", C# Aria.ChildrenArePresentational). */
-const PresentationalChildrenRoles = new Set(["button", "checkbox", "radio", "switch", "tab", "option", "slider", "progressbar", "meter", "scrollbar", "separator", "img", "menuitemcheckbox", "menuitemradio"]);
+const PresentationalChildrenRoles = new Set(["button", "checkbox", "radio", "switch", "tab", "option", "slider", "progressbar", "meter", "scrollbar", "separator", "img", "menuitemcheckbox", "menuitemradio", "textbox", "searchbox"]);
 
 /**
- * The texts inside a button, a radio, a tab, a slider, an image... are its look: its name says them, so they are no nodes
+ * The texts inside a button, a radio, a tab, a slider, an image, a text field... are its look: its name says them, so they are no nodes
  * (C# SkiaAccessibilityManager.InsidePresentational). A control nested in it and selectable text stay; a link, a group,
  * a list keep their content.
  */
@@ -876,7 +956,8 @@ function FindTarget(item: SkiaControl): SkiaControl | undefined {
 
 /** The cell of a templated layout that holds a control, and that layout. */
 function TemplatedCellOf(control: SkiaControl): { List: SkiaControl; Cell: SkiaControl } | undefined {
-  for (let c: SkiaControl | undefined = control; c?.Parent; c = c.Parent) if (asLayout(c.Parent)?.IsTemplated) return { List: c.Parent, Cell: c };
+  // a carousel is no such list: Tab leaves it after its current slide
+  for (let c: SkiaControl | undefined = control; c?.Parent; c = c.Parent) if (asLayout(c.Parent)?.IsTemplated && !asCarousel(c.Parent)) return { List: c.Parent, Cell: c };
   return undefined;
 }
 
@@ -889,29 +970,41 @@ function TemplatedCellOf(control: SkiaControl): { List: SkiaControl; Cell: SkiaC
  * viewer's dots never interleave with the controls beside it.
  */
 function PageOrder(list: AccessibilityNode[], scale: number): AccessibilityNode[] {
-  interface Top { Rect: { Top: number; Left: number; Height: number }; Node?: AccessibilityNode; Scroll?: SkiaControl }
+  interface Top { Rect: { Top: number; Left: number; Height: number }; Node?: AccessibilityNode; Scroll?: SkiaControl; Depth: number }
+  const control = (t: Top) => (t.Node?.Source ?? t.Scroll)!;
+  const depth = (c: SkiaControl) => { let d = 0; for (let p = c.Parent; p; p = p.Parent) d++; return d; };
   const groups = new Map<SkiaControl, AccessibilityNode[]>();
   const tops: Top[] = [];
   for (const n of list) {
     const scroll = OutermostDrawnScroll(n.Source);
-    if (!scroll) { tops.push({ Rect: n.Rect, Node: n }); continue; }
+    if (!scroll) { tops.push({ Rect: n.Rect, Node: n, Depth: depth(n.Source) }); continue; }
     let members = groups.get(scroll);
     if (!members) {
       groups.set(scroll, members = []);
       const r = scroll.GetAccessibilityPixelRect();
-      tops.push({ Rect: { Top: r.Top / scale, Left: r.Left / scale, Height: r.Height / scale }, Scroll: scroll });
+      tops.push({ Rect: { Top: r.Top / scale, Left: r.Left / scale, Height: r.Height / scale }, Scroll: scroll, Depth: depth(scroll) });
     }
     members.push(n);
   }
-  tops.sort((a, b) => a.Rect.Top - b.Rect.Top || a.Rect.Left - b.Rect.Left);
-  // reading order: tops within half the smaller height form one row, read left to right (C# RectComparer + LeftComparer)
-  for (let start = 0, i = 1; i <= tops.length; i++) {
-    if (i < tops.length) {
-      const first = tops[start].Rect, next = tops[i].Rect;
-      if (next.Top - first.Top < Math.min(first.Height, next.Height) / 2) continue;
+  // a container before what it holds
+  tops.sort((a, b) => a.Rect.Top - b.Rect.Top || a.Rect.Left - b.Rect.Left || a.Depth - b.Depth);
+  // reading order: a node joins a row when its top or middle is within half the smaller height of every node already in
+  // it (its own ancestors excepted), so a row of vertically centered controls of different heights keeps its visual
+  // order and a text beside the middle of a tall picture is not in its title's row; a row reads left to right
+  const joins = (start: number, i: number) => {
+    const next = tops[i];
+    for (let k = start; k < i; k++) {
+      const member = tops[k];
+      if (IsInside(control(next), control(member))) continue;
+      const half = Math.min(member.Rect.Height, next.Rect.Height) / 2;
+      if (next.Rect.Top - member.Rect.Top >= half && Math.abs(next.Rect.Top + next.Rect.Height / 2 - member.Rect.Top - member.Rect.Height / 2) >= half) return false;
     }
+    return true;
+  };
+  for (let start = 0, i = 1; i <= tops.length; i++) {
+    if (i < tops.length && joins(start, i)) continue;
     if (i - start > 1) {
-      const row = tops.slice(start, i).sort((a, b) => a.Rect.Left - b.Rect.Left);
+      const row = tops.slice(start, i).sort((a, b) => a.Rect.Left - b.Rect.Left || a.Rect.Top - b.Rect.Top || a.Depth - b.Depth);
       for (let k = 0; k < row.length; k++) tops[start + k] = row[k];
     }
     start = i;
@@ -927,6 +1020,22 @@ function PageOrder(list: AccessibilityNode[], scale: number): AccessibilityNode[
     out.push(...members);
   }
   return out;
+}
+
+/**
+ * A control a SkiaDrawer has slid out of the place it takes when open. The drawer moves as a whole, so its open place is
+ * its own rect without its translation; a control scrolled out inside it counts by its scroll.
+ */
+function InClosedDrawer(control: SkiaControl, rect: SKRect): boolean {
+  let r = rect;
+  for (let p: SkiaControl | undefined = control; p; p = p.Parent) {
+    if ((r.Width <= 0 || r.Height <= 0) && asScroll(p)) r = p.GetAccessibilityPixelRect();
+    if (!("HeaderSize" in p && "Direction" in p && "IsOpen" in p) || (p.TranslationX === 0 && p.TranslationY === 0)) continue;
+    const open = p.GetAccessibilityPixelRect();
+    const left = open.Left - p.TranslationX * p.RenderingScale, top = open.Top - p.TranslationY * p.RenderingScale;
+    if (Math.min(r.Right, left + open.Width) - Math.max(r.Left, left) <= 1 || Math.min(r.Bottom, top + open.Height) - Math.max(r.Top, top) <= 1) return true;
+  }
+  return false;
 }
 
 /** The outermost scroll around a control that is on screen (has a drawn rect), undefined when none is. */

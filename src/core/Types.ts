@@ -18,6 +18,8 @@ export class Thickness {
     else { this.Left = a; this.Top = b; this.Right = c; this.Bottom = d ?? 0; }
   }
   static readonly Zero = new Thickness();
+  /** The same four sides. */
+  static Same(a: Thickness, b: Thickness): boolean { return a === b || (a.Left === b.Left && a.Top === b.Top && a.Right === b.Right && a.Bottom === b.Bottom); }
   private static warned?: Set<string>;
   /**
    * What a Thickness-typed property (Margin, Padding) is given, as a Thickness: a number is the same on every side

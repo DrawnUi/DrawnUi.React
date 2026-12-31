@@ -636,7 +636,10 @@ export class SkiaScroll extends SkiaControl {
     const f = field.GetAccessibilityPixelRect(), viewport = this.GetAccessibilityPixelRect();
     if (f.Width <= 0 || f.Height <= 0) return Number.NaN;
     const visibleBottom = Math.min(viewport.Bottom, top * k);
-    const need = (f.Bottom - visibleBottom) / k + this.AdaptToKeyboardGap;
+    // the gap only as far as the field still fits under the viewport's top: a field taller than the room keeps its bottom on
+    // the keyboard's top, never its top under what sits above the scroll (C# gap used = clamp(room - field, 0, gap))
+    const gap = Math.max(0, Math.min(this.AdaptToKeyboardGap, (visibleBottom - viewport.Top - f.Height) / k));
+    const need = (f.Bottom - visibleBottom) / k + gap;
     return need > 0 ? this.offsetY - need : Number.NaN;
   }
 
@@ -826,6 +829,14 @@ export class SkiaScroll extends SkiaControl {
   ScrollToTop(maxTimeSecs: number): void { this.ScrollTo(this.Orientation === "Horizontal" ? 0 : this.offsetX, this.Orientation === "Horizontal" ? this.offsetY : 0, maxTimeSecs); }
 
   ScrollToBottom(maxTimeSecs: number): void {
+    // a templated list sizes rows it has not measured by an estimate: the end is aimed again, as an index order, until
+    // the last row is measured (padding and footer included, it is the end of the content)
+    if (this.content instanceof SkiaLayout && this.content.IsTemplated && (this.content.ItemsSource?.length ?? 0) > 0) {
+      this.indexOrder = { Index: this.content.ItemsSource!.length - 1, Option: "End", Secs: maxTimeSecs, Stalled: 0, ContentEnd: true };
+      this.PursueIndexOrder();
+      this.Repaint();
+      return;
+    }
     if (this.Orientation === "Horizontal") this.ScrollTo(this.ContentOffsetBounds.Left, this.offsetY, maxTimeSecs);
     else this.ScrollTo(this.offsetX, this.ContentOffsetBounds.Top, maxTimeSecs);
   }
@@ -848,7 +859,7 @@ export class SkiaScroll extends SkiaControl {
    * viewport stands on it; an animated move goes on to a moved target in the time it has left, later corrections jump.
    * A press, the wheel or another scroll drops it; while it is open LoadMore waits.
    */
-  private indexOrder?: { Index: number; Option: RelativePositionType; Secs: number; Stalled: number };
+  private indexOrder?: { Index: number; Option: RelativePositionType; Secs: number; Stalled: number; ContentEnd?: boolean };
   private pursuing = false;
 
   /** One step of the open order (C# ExecuteScrollToIndexOrder, Rust `pursue`), at the start of every paint. */
@@ -858,7 +869,9 @@ export class SkiaScroll extends SkiaControl {
     const horizontal = this.Orientation === "Horizontal";
     const before = horizontal ? this.offsetX : this.offsetY;
     const running = horizontal ? this.animatorFlingX : this.animatorFlingY;
-    const aim = this.AimIndex(order.Index, order.Option);
+    let aim = this.AimIndex(order.Index, order.Option);
+    // ScrollToBottom: the end of the content, exact once its last row is measured
+    if (aim && order.ContentEnd) aim = { Offset: horizontal ? this.ContentOffsetBounds.Left : this.ContentOffsetBounds.Top, Exact: aim.Exact };
     let done = false;
     if (aim) {
       const c = this.ClampOffset(horizontal ? aim.Offset : this.offsetX, horizontal ? this.offsetY : aim.Offset, this.ContentOffsetBounds, true);
@@ -903,7 +916,7 @@ export class SkiaScroll extends SkiaControl {
     if (!horizontal && layout.Type === "Column" && layout.Split <= 1) {
       // The virtualized list: cells past the viewport are not realized, the structure knows their offsets.
       itemStart = (layout.DrawingRect.Top - this.content.DrawingRect.Top + layout.GetItemOffsetPixels(i)) / scale;
-      itemSize = (layout.GetItemOffsetPixels(i + 1) - layout.GetItemOffsetPixels(i)) / scale;
+      itemSize = (layout.GetItemOffsetPixels(i + 1) - layout.GetItemOffsetPixels(i)) / scale - layout.Spacing; // the row, not its gap
     } else {
       // A templated Row / Wrap / Grid realizes every item (C# non-list layouts are not virtualized): read the cell's
       // arranged rect, like C# reads the structure cell's Destination.

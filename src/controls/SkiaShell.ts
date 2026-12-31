@@ -222,6 +222,8 @@ interface PageEntry {
   /** Arguments that cannot travel in the route string (objects), kept for the page's whole life. */
   Memory?: ShellArguments;
   Host: SkiaLayer;
+  /** What had the keyboard when this page was pushed: it gets it back when the page goes. */
+  Opener?: SkiaControl;
   Body: SkiaLayer;
   /** No bar with ShowNavBar false. */
   Bar?: SkiaLayer;
@@ -941,6 +943,9 @@ export class SkiaShell extends SkiaLayer {
 
   private RemovePageHost(p: PageEntry): void {
     if (p.Host.IsDisposed) return;
+    // the keyboard was on this page (or nowhere): back to what opened it; a focus the app sets later wins
+    const mgr = this.Superview?.AccessibilityManager, keyboard = mgr?.FocusedNode, opener = p.Opener;
+    if (mgr && opener && !opener.IsDisposed && (!keyboard || keyboard.IsDisposed || IsInsideOf(keyboard, p.Host))) mgr.RequestKeyboardFocus(opener);
     this.RemoveSubView(p.Host);
     this.Detach(p.Content);
     this.Detach(p.BarContent);
@@ -982,12 +987,19 @@ export class SkiaShell extends SkiaLayer {
 
   /** Pops the top page; false when Navigating cancelled it (C# NavigationSource.Pop). */
   private async PopPage(animated: boolean): Promise<boolean> {
+    if (this.navigating) return false;
     const s = this.Stack;
     const current = s[s.length - 1];
     if (!current) return false;
     const below = s[s.length - 2];
     const belowRoute = below?.Route ?? "";
     if (!this.CanNavigate(belowRoute, "Pop", current.Host, current.Host)) return false;
+    this.navigating = true;
+    try { await this.RemoveTopPage(current, below, belowRoute, animated); } finally { this.navigating = false; }
+    return true;
+  }
+
+  private async RemoveTopPage(current: PageEntry, below: PageEntry | undefined, belowRoute: string, animated: boolean): Promise<void> {
     Send(current.Content, "OnDisappearing");
     await this.SlideOut(current, animated);
     for (const stack of this.stacks) { const i = stack.indexOf(current); if (i >= 0) stack.splice(i, 1); }
@@ -998,11 +1010,11 @@ export class SkiaShell extends SkiaLayer {
     this.Notify();
     this.NotifyNavigated(belowRoute, "Pop", below && !below.Host.IsDisposed ? below.Host : undefined);
     this.CheckRoute();
-    return true;
   }
 
   /** Pushes a registered route; `route` may carry a query ("detail?id=42") and/or explicit arguments (C# GoToAsync(route, animate, arguments)). */
   async GoToAsync(route: string, animated = true, args?: ShellArguments): Promise<void> {
+    if (this.navigating) return; // a page is opening or closing: a second call is ignored (C# _navigating)
     const { name, args: fromRoute } = SplitRoute(route);
     if (!this.Routes[name]) throw new Error(`DrawnUi: route '${name}' is not registered in SkiaShell.Routes`);
     this.EnsureContainers();
@@ -1011,6 +1023,15 @@ export class SkiaShell extends SkiaLayer {
     if (!this.CanNavigate(full, "Push", undefined, s[s.length - 1]?.Host)) return;
     const entry = this.CreatePage(full, args ? { ...fromRoute, ...args } : undefined, this.selected, s.length === 0);
     if (!entry) return;
+    this.navigating = true;
+    try { await this.PushPage(entry, full, animated); } finally { this.navigating = false; }
+  }
+  private navigating = false;
+
+  private async PushPage(entry: PageEntry, full: string, animated: boolean): Promise<void> {
+    const s = this.Stack;
+    const keyboard = this.Superview?.AccessibilityManager.FocusedNode;
+    if (keyboard && !keyboard.IsDisposed) entry.Opener = keyboard;
     Send(entry.Content, "OnAppearing");
     s.push(entry);
     this.PushHistory("page", this.NavigationStack);
@@ -1328,3 +1349,5 @@ export class SkiaShell extends SkiaLayer {
     })();
   }
 }
+
+function IsInsideOf(c: SkiaControl, root: SkiaControl): boolean { for (let p: SkiaControl | undefined = c; p; p = p.Parent) if (p === root) return true; return false; }
