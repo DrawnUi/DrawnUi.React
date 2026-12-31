@@ -43,14 +43,15 @@ g.getComputedStyle = () => ({ overflowX: "visible", overflowY: "visible" });
   canvas.Gestures = "Lock";
   const inner = canvas as unknown as { pendingGestures: SkiaGesturesParameters[]; activeTouchIds: Set<number> };
   const gestures = () => inner.pendingGestures;
-  let ms = 1; // event times are kept only up to performance.now()
+  // event times: real ones, 16 ms apart (the pan filters read the speed from them)
+  const sleep = (t: number) => new Promise((r) => setTimeout(r, t));
   const ptr = (type: string, id: number, x: number, primary: boolean) =>
-    fire(`el:${type}`, { type, pointerId: id, pointerType: "touch", isPrimary: primary, offsetX: x, offsetY: 100, clientX: x, clientY: 100, button: 0, buttons: type === "pointerup" ? 0 : 1, timeStamp: (ms += 16), preventDefault() {} });
-  const swipe = (id: number, x: number) => { ptr("pointerdown", id, x, true); for (let i = 1; i <= 10; i++) ptr("pointermove", id, x + i * 9, true); };
+    fire(`el:${type}`, { type, pointerId: id, pointerType: "touch", isPrimary: primary, offsetX: x, offsetY: 100, clientX: x, clientY: 100, button: 0, buttons: type === "pointerup" ? 0 : 1, timeStamp: performance.now(), preventDefault() {} });
+  const swipe = async (id: number, x: number) => { ptr("pointerdown", id, x, true); for (let i = 1; i <= 10; i++) { await sleep(16); ptr("pointermove", id, x + i * 9, true); } };
 
-  swipe(1, 100); // its pointerup / pointercancel / touchend never arrive
+  await swipe(1, 100); // its pointerup / pointercancel / touchend never arrive
   gestures().length = 0;
-  swipe(2, 100);
+  await swipe(2, 100);
   let gs = gestures();
   check("the lost finger is cancelled with no tap", gs.some((e) => e.Type === "Up" && e.Event.Id === 1) && !gs.some((e) => e.Type === "Tapped"), gs.map((e) => e.Type).join(","));
   const pans = gs.filter((e) => e.Type === "Panning");
@@ -58,23 +59,41 @@ g.getComputedStyle = () => ({ overflowX: "visible", overflowY: "visible" });
   ptr("pointerup", 2, 190, true);
   check("then nothing stays down", inner.activeTouchIds.size === 0);
 
-  swipe(3, 100);
+  await swipe(3, 100);
   fire("el:touchend", { type: "touchend", touches: { length: 0 }, changedTouches: [] });
   check("touchend with no touch left cancels a finger still counted", inner.activeTouchIds.size === 0);
-  swipe(4, 100);
+  await swipe(4, 100);
   fire("win:pagehide", {});
   check("pagehide cancels every finger", inner.activeTouchIds.size === 0);
-  swipe(5, 100);
+  await swipe(5, 100);
   doc.visibilityState = "hidden"; fire("doc:visibilitychange", {}); doc.visibilityState = "visible";
   check("a hidden page cancels every finger", inner.activeTouchIds.size === 0);
 
   gestures().length = 0;
   ptr("pointerdown", 6, 100, true);
   ptr("pointerdown", 7, 200, false);
-  fire("el:touchstart", { type: "touchstart", touches: { length: 2 } });
+  fire("el:touchstart", { type: "touchstart", touches: { length: 2 }, changedTouches: [] });
   ptr("pointermove", 7, 300, false);
   const last = gestures()[gestures().length - 1];
   check("a real pinch still pinches", last?.Type === "Panning" && last.Event.Manipulation?.TouchesCount === 2, `${last?.Type} ${last?.Event.Manipulation?.TouchesCount}`);
+
+  {
+    // second case (drawnui-cross 6n-2): one of two fingers is lost while the other stays down; Safari's identifiers can be negative
+    for (const id of [...inner.activeTouchIds]) ptr("pointercancel", id, 0, false);
+    const touch = (identifier: number, x: number) => ({ identifier, clientX: x, clientY: 100 });
+    const tev = (type: string, touches: unknown[], changed: unknown[]) => fire(`el:${type}`, { type, touches, changedTouches: changed, preventDefault() {} });
+    ptr("pointerdown", 11, 100, true); tev("touchstart", [touch(-7, 100)], [touch(-7, 100)]);
+    ptr("pointerdown", 12, 300, false); tev("touchstart", [touch(-7, 100), touch(123456789, 300)], [touch(123456789, 300)]);
+    // the first finger's end never arrives; the second moves
+    ptr("pointermove", 12, 320, false); tev("touchmove", [touch(123456789, 320)], [touch(123456789, 320)]);
+    check("second case: the lost finger is cancelled, the other stays down", !inner.activeTouchIds.has(11) && inner.activeTouchIds.has(12), [...inner.activeTouchIds].join(","));
+    ptr("pointerdown", 13, 100, false); tev("touchstart", [touch(123456789, 320), touch(-9, 100)], [touch(-9, 100)]);
+    check("second case: the next finger is a second finger with the one really down", inner.activeTouchIds.size === 2 && inner.activeTouchIds.has(13), [...inner.activeTouchIds].join(","));
+    ptr("pointerup", 13, 100, false); tev("touchend", [touch(123456789, 320)], [touch(-9, 100)]);
+    check("second case: a normal lift still ends with its pointerup", !inner.activeTouchIds.has(13) && inner.activeTouchIds.has(12));
+    ptr("pointerup", 12, 320, true); tev("touchend", [], [touch(123456789, 320)]);
+    check("second case: all up", inner.activeTouchIds.size === 0);
+  }
 
   console.log(failures ? `FAIL: ${failures} checks` : "OK: lost finger");
   process.exit(failures ? 1 : 0);
