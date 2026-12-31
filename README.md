@@ -49,6 +49,10 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.8.1
+
+- Labels sized by their text show it whole at every font size and screen scale
+
 ## What's new in 1.8.0
 
 - Lists draw rows that scroll into view without a stall: rows ahead are prepared between frames

@@ -1,6 +1,6 @@
 {
   "name": "drawnui-react",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "Canvas UI for React: Skia-drawn controls on CanvasKit with layouts, lists, gestures, animations and shaders, composed in JSX.",
   "license": "MIT",
   "author": "Nick Kovalsky (AppoMobi)",
@@ -87,6 +87,7 @@
     "check:label": "node dev/check.mjs dev/check-label.ts",
     "check:markdown-samples": "node dev/check.mjs dev/check-markdown-samples.ts",
     "check:label-baseline": "node dev/check.mjs dev/check-label-baseline.ts",
+    "check:label-own-width": "node dev/check.mjs dev/check-label-own-width.ts",
     "check:image": "node dev/check.mjs dev/check-image.ts",
     "check:longpress": "node dev/check.mjs dev/check-longpress.ts",
     "check:hidden": "node dev/check.mjs dev/check-hidden.ts",

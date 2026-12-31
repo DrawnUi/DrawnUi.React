@@ -338,7 +338,7 @@ export class SkiaLabel extends SkiaControl {
       const cps = Array.from(r.Text), widths = r.Font.getGlyphWidths(r.Font.getGlyphIDs(r.Text, cps.length));
       for (let i = 0; i < cps.length; i++) {
         if (k > 0 && SkiaLabel.CanBreakBetween(before, cps[i])) {
-          if (x - sp > maxWidth) return best;
+          if (Math.round(x - sp) > maxWidth) return best;
           best = k;
         }
         x += widths[i] + sp; before = cps[i]; k++;
@@ -476,7 +476,8 @@ export class SkiaLabel extends SkiaControl {
             ...(tok.SpaceBefore ? this.Segment(" ", tok.Fonts, tok.Span) : []),
           ];
           const spaceW = this.Width(space), wordW = this.Width(word);
-          if (!wrap || line.Width + spaceW + wordW - sp <= maxWidth || (line.Runs.length === 0 && wordW - sp <= maxWidth)) {
+          // C#: a word fits with 1 px of tolerance (the label reports its width in whole pixels, rounded)
+          if (!wrap || line.Width + spaceW + wordW - sp - maxWidth <= 1 || (line.Runs.length === 0 && wordW - sp - maxWidth <= 1)) {
             this.Append(line, space); this.Append(line, word);
             break;
           }
@@ -494,7 +495,7 @@ export class SkiaLabel extends SkiaControl {
             for (const ch of Array.from(r.Text)) {
               const run = this.Segment(ch, r.Fonts, r.Span);
               const chW = this.Width(run);
-              if (line.Runs.length > 0 && line.Width + chW - sp > maxWidth) { out.push(line); line = this.NewLine(); line.Wrap = true; this.wrapped = true; }
+              if (line.Runs.length > 0 && Math.round(line.Width + chW - sp) > maxWidth) { out.push(line); line = this.NewLine(); line.Wrap = true; this.wrapped = true; }
               this.Append(line, run);
             }
           }
@@ -524,7 +525,7 @@ export class SkiaLabel extends SkiaControl {
       // the paragraph's following lines join it, only as much as can still show
       if (this.lineBreakMode === "TailTruncation" && last.Runs.length > 0) {
         const { Ascent, Descent } = last;
-        for (let j = kept; j < out.length && out[j].Wrap && last.Width - sp <= maxWidth; j++) {
+        for (let j = kept; j < out.length && out[j].Wrap && Math.round(last.Width - sp) <= maxWidth; j++) {
           const next = out[j];
           if (next.Wrap === "space" && next.Runs.length > 0) this.Append(last, this.Segment(" ", next.Runs[0].Fonts, next.Runs[0].Span));
           this.Append(last, next.Runs);
@@ -538,7 +539,8 @@ export class SkiaLabel extends SkiaControl {
         const fonts = tailRun ? tailRun.Fonts : this.mainFonts!;
         const ell = this.Segment("…", fonts, tailRun?.Span);
         const ellW = this.Width(ell);
-        while (last.Runs.length > 0 && last.Width + ellW - sp > maxWidth) {
+        // C# CutLineToFit: a character fits while its rounded width stays within the line
+        while (last.Runs.length > 0 && Math.round(last.Width + ellW - sp) > maxWidth) {
           const r = last.Runs[last.Runs.length - 1];
           const cps = Array.from(r.Text);
           cps.pop();
