@@ -88,11 +88,13 @@ export class SkiaLayout extends SkiaControl {
    */
   Type: LayoutType | ShapeType = "Absolute";
   /** Space between children in points, for Column, Row and Wrap. */
-  Spacing = 0;
+  private _spacing = 0;
+  get Spacing(): number { return this._spacing; }
+  set Spacing(v: number) { if (this._spacing === v) return; this._spacing = v; this.LayoutPropertyChanged(); }
   private padding: Thickness = Thickness.Zero;
   /** Space inside the layout around its children (points); a number is the same on every side (`Thickness.From`). */
   get Padding(): Thickness { return this.padding; }
-  set Padding(v: ThicknessValue) { this.padding = Thickness.From(v); }
+  set Padding(v: ThicknessValue) { const t = Thickness.From(v); if (Thickness.Same(this.padding, t)) return; this.padding = t; this.LayoutPropertyChanged(); }
 
   // ---- grid (same names as DrawnUi; definitions as "*, 2*, Auto, 100" or an array) ----
   ColumnDefinitions?: string | GridLength[];

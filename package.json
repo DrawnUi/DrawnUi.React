@@ -97,6 +97,7 @@
     "check:velocity": "node dev/check.mjs dev/check-velocity.ts",
     "check:scroll-index": "node dev/check.mjs dev/check-scroll-index.ts",
     "check:scroll-edges": "node dev/check.mjs dev/check-scroll-edges.ts",
+    "check:cell-size-request": "node dev/check.mjs dev/check-cell-size-request.ts",
     "check:scroll-chaining": "node dev/check.mjs dev/check-scroll-chaining.ts",
     "check:culling": "node dev/check.mjs dev/check-culling.ts",
     "check:responds": "node dev/check.mjs dev/check-responds.ts",
