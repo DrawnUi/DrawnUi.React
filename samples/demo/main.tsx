@@ -9,6 +9,9 @@ import { AppContent, Startup } from "./app";
 const stamp = Super.ResolveAssetUrl;
 Super.ResolveAssetUrl = (s) => /^([a-z]+:|\/)/i.test(s) ? stamp(s) : import.meta.env.BASE_URL + stamp(s);
 
+// the shell moves to a screen's clean address (/react-pong-game/): the icon keeps the address it was loaded from
+for (const icon of document.querySelectorAll<HTMLLinkElement>("link[rel~=icon]")) icon.href = icon.href;
+
 await Startup();
 
 function App() {
