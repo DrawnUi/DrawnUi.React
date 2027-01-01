@@ -125,10 +125,9 @@ export class SkiaImage extends SkiaControl {
   private loadCancel?: AbortController;
 
   /**
-   * Retries after a failed load (DrawnUI for Rust `retry_loading`): 0 = none, N = up to N tries after the first
-   * failure, -1 = until the source changes. Waits from each failure: 1 s, 4 s, 15 s, then 15 s. Every control showing
-   * the same source shares one timer and one request. The browser's `online` event reloads every failed image whatever
-   * this value. Error is raised once per failed try.
+   * How often a failed load is tried again: 0 = never, N = up to N more tries, -1 = until the source changes. Waits 1
+   * s, 4 s, then 15 s between tries. Controls showing the same source share one request, and failed images load again
+   * when the browser is back online. Error is raised once per failed try.
    */
   RetryLoading = 1;
   /** The last try of the current source failed. */

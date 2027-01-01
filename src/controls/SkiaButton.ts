@@ -27,9 +27,9 @@ export class SkiaButton extends SkiaLayout {
   FontSize = 15;
   /** Font of the caption. Empty = the default font. */
   FontFamily = "";
-  /** Glyph fallback chain for the label (React extension, same semantics as SkiaLabel.FontFamilyFallback). */
+  /** Font aliases tried in order, separated by commas, for a character the main font has no glyph for. */
   FontFamilyFallback = "";
-  /** Frame corner radius, points (DrawnUi default look uses 8). */
+  /** Corner radius of the frame, in points. */
   CornerRadius: CornerRadius | number = 8;
   /** Color of the outline. Default: Transparent, no outline. */
   StrokeColor: Color = Colors.Transparent;
@@ -39,9 +39,8 @@ export class SkiaButton extends SkiaLayout {
   IsPressed = false;
   private respondsToGestures = true;
   /**
-   * False switches the button off for the user: taps, presses and keyboard activation do nothing (no Tapped, Down, Up),
-   * a tap on it does not reach controls under it, and screen readers report it disabled. Code can still change it.
-   * Same property as on toggles, sliders, scrolls and drawers (drawnui-cross 6w). Default true.
+   * False switches the button off for the user: taps, presses and keyboard activation do nothing, a tap on it does not
+   * reach controls under it, and screen readers report it disabled. Your code can still change it. Default true.
    */
   get RespondsToGestures(): boolean { return this.respondsToGestures; }
   set RespondsToGestures(v: boolean) { if (this.respondsToGestures !== v) { this.respondsToGestures = v; this.NotifyAccessibility(); } }
@@ -50,7 +49,7 @@ export class SkiaButton extends SkiaLayout {
   set IsDisabled(v: boolean) { this.RespondsToGestures = !v; }
   /** Keeps a drag that starts on the button, so the scroll around it does not move. */
   LockPanning = false;
-  /** Touch feedback played on Down (DrawnUi SkiaButton.ApplyEffect). */
+  /** Touch feedback played when the button is pressed. */
   ApplyEffect: SkiaTouchAnimation = "Ripple"; // C# default
   /** Number of times the button was pressed. */
   TotalDown = 0;

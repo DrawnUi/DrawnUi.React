@@ -47,8 +47,8 @@ export class SkiaDrawer extends SnappingLayout {
     if (this.SnapPoints.length === 2) this.ScrollToOffset(v ? this.SnapPoints[0] : this.SnapPoints[1], SKPoint.Empty, this.Animated && this.wasDrawn);
   }
   /**
-   * The drawer starts moving from open to closed (IsOpen = false, a swipe release, code): raised once the move is under
-   * way, before it ends (C# internal ClosingStarted; SkiaShell takes a modal out of its stack here).
+   * The drawer starts to close, by IsOpen = false, a swipe or your code. Raised once the move is under way, before it
+   * ends.
    */
   ClosingStarted?: (sender: SkiaDrawer) => void;
 

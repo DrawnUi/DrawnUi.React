@@ -123,8 +123,8 @@ export class SkiaLayout extends SkiaControl {
   /** Number of columns for Column, Wrap and templated Grid content. 0 = no fixed number. */
   Split = 0;
   /**
-   * Masonry with Split 0: the narrowest a column may be (points), so the layout has as many columns as fit its width,
-   * counted again on every resize; the cells fill their column. 0 = one column (C# MinimumColumnWidth).
+   * Masonry with Split 0: the narrowest a column may be, in points. The layout has as many columns as fit its width,
+   * counted again on every resize, and the cells fill their column. 0 = one column.
    */
   MinimumColumnWidth = 0;
   /**
@@ -156,7 +156,7 @@ export class SkiaLayout extends SkiaControl {
   private measuredWidthPx = 0;
 
   // ---- MeasureVisible (DrawnUi experimental strategy): measured prefix + average estimate for the rest ----
-  /** Items measured per idle slice before the estimate is refreshed (DrawnUi BackgroundMeasurementBatchSize). */
+  /** How many items are measured in each idle moment before the estimate is refreshed. */
   BackgroundMeasurementBatchSize = 10;
   /** Free template views kept ready besides the visible ones; the pool is warmed up to it after the first paint (DrawnUi). */
   ReserveTemplates = 2;
@@ -316,7 +316,7 @@ export class SkiaLayout extends SkiaControl {
     return true;
   }
 
-  /** Factory creating one cell (DrawnUi DataTemplate). Cells receive the item as BindingContext. */
+  /** Creates one cell. Each cell gets its item as BindingContext. */
   get ItemTemplate(): (() => SkiaControl) | undefined { return this.itemTemplate; }
   set ItemTemplate(value: (() => SkiaControl) | undefined) {
     if (this.itemTemplate === value) return;

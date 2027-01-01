@@ -142,9 +142,10 @@ export interface CanvasProps {
   BackgroundColor?: Color;
   RenderingMode?: RenderingModeType;
   /**
-   * Disabled (default) / Enabled / Lock, like DrawnUi Canvas.Gestures. Enabled shares input with the page like MAUI's
-   * Enabled inside a native scroll view: a touch pan along an axis the page can scroll scrolls the page, and the wheel
-   * scrolls it unless a control used the wheel. A page that cannot scroll keeps every touch. Lock keeps all input.
+   * How the canvas uses touch, mouse and wheel. Disabled (default): it takes no input. Enabled: it shares input with
+   * the page: a touch pan along an axis the page can scroll scrolls the page, and the wheel scrolls it unless a
+   * control used the wheel; on a page that cannot scroll the canvas keeps every touch. Lock: it keeps all input, for
+   * games and full-screen apps.
    */
   Gestures?: GesturesMode;
   /** While nothing has keyboard focus, an arrow key starts keyboard navigation as the first Tab does (off by default: games keep their arrows). */

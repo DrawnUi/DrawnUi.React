@@ -280,8 +280,8 @@ export class SkiaSlider extends SkiaControl {
     return true;
   }
   /**
-   * End between Min and Max, read as the number, or "20 – 80" in range mode; the step is the arrow key's. The name is
-   * the app's AccessibilityLabel only (C# used to make the value the name, drawnui-cross 6c).
+   * The value screen readers hear: End between Min and Max as a number, or "20 – 80" in range mode. The arrow keys
+   * move it by one step. The name comes from AccessibilityLabel.
    */
   override get AccessibilityValue(): import("../core/Accessibility").AccessibilityValue {
     return { Now: this.end, Min: this.Min, Max: this.Max, Step: this.Step > 0 ? this.Step : (this.Max - this.Min) / 100, Text: this.EnableRange ? `${this.start} – ${this.end}` : "" };

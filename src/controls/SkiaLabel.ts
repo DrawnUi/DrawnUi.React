@@ -103,8 +103,8 @@ export class SkiaLabel extends SkiaControl {
   get FontFamily(): string { return this.fontFamily; }
   set FontFamily(v: string) { this.Set("fontFamily" as keyof this, v as this[keyof this]); }
   /**
-   * Alias (or comma-separated chain of aliases) tried per codepoint when the main font has no glyph,
-   * e.g. "FontSymbols,FontSymbols2" from `AddSymbols()`. Same idea as C# FontFamilyFallback, extended to a chain.
+   * Font alias, or several separated by commas, tried in order for a character the main font has no glyph for, e.g.
+   * "FontSymbols,FontSymbols2" from `AddSymbols()`.
    */
   get FontFamilyFallback(): string { return this.fontFamilyFallback; }
   set FontFamilyFallback(v: string) { this.Set("fontFamilyFallback" as keyof this, v as this[keyof this]); }

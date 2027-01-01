@@ -194,7 +194,7 @@ export class SkiaControl {
   get HeightRequest(): number { return this._heightRequest; }
   set HeightRequest(v: number) { if (this._heightRequest === v) return; this._heightRequest = v; this.LayoutPropertyChanged(); }
   private _maximumWidthRequest: number = -1;
-  /** Caps the available size (points); a Fill control fills only up to it and stays start-aligned, like DrawnUi. -1 = none. */
+  /** The widest the control may be, in points. A Fill control fills up to it and stays at the start. -1 = no limit. */
   get MaximumWidthRequest(): number { return this._maximumWidthRequest; }
   set MaximumWidthRequest(v: number) { if (this._maximumWidthRequest === v) return; this._maximumWidthRequest = v; this.LayoutPropertyChanged(); }
   private _maximumHeightRequest: number = -1;
@@ -218,8 +218,8 @@ export class SkiaControl {
   get Margin(): Thickness { return this.margin; }
   set Margin(v: ThicknessValue) { const t = Thickness.From(v); if (Thickness.Same(this.margin, t)) return; this.margin = t; this.LayoutPropertyChanged(); }
   /**
-   * DrawnUi LockRatio: 0 = off; positive = square of the LARGER of the two sizes (requests or constraints),
-   * negative = square of the SMALLER one. Infinite sides are ignored, so WidthRequest=150 + LockRatio=1 = 150x150.
+   * Keeps the control square: positive uses the larger of the two sizes, negative the smaller one, 0 = off. Infinite
+   * sides are ignored, so WidthRequest=150 with LockRatio=1 gives 150 x 150.
    */
   private _lockRatio = 0;
   get LockRatio(): number { return this._lockRatio; }
@@ -260,10 +260,10 @@ export class SkiaControl {
    * TranslationZ).
    */
   TranslationZ = 0;
-  /** Pivot for Rotation/Scale/Skew as a fraction of the box (MAUI default 0.5). */
+  /** Pivot for rotation, scale and skew as a fraction of the control's box. 0.5, the default, is the middle. */
   AnchorX = 0.5;
   AnchorY = 0.5;
-  /** 0..1, applied as a layer alpha over the whole subtree (MAUI VisualElement.Opacity). */
+  /** 0 to 1, applied to the control and everything in it as one layer. */
   Opacity = 1;
   /** Clip everything this control draws (content, children, effects per ClipEffects) to its DrawingRect. */
   IsClippedToBounds = false;
@@ -284,7 +284,7 @@ export class SkiaControl {
   HorizontalFillRatio = 1;
   VerticalFillRatio = 1;
 
-  /** Sets ScaleX and ScaleY together (MAUI Scale). */
+  /** Sets ScaleX and ScaleY together. */
   get Scale(): number { return this.ScaleX; }
   set Scale(v: number) { this.ScaleX = v; this.ScaleY = v; }
   get HasTransform(): boolean {
@@ -293,10 +293,13 @@ export class SkiaControl {
   private get Has3d(): boolean { return this.RotationX !== 0 || this.RotationY !== 0 || this.RotationZ !== 0 || this.TranslationZ !== 0; }
   /** Matrix applied at the last render (canvas space), undefined when none; gestures map through its inverse. */
   RenderTransformMatrix?: number[];
-  /** Generic numeric parameters (DrawnUi Value1/Value2): SkiaShape Arc uses start angle / sweep angle in degrees. */
+  /**
+   * A number whose meaning depends on the control. SkiaShape Arc reads it as an angle in degrees: Value1 is the start,
+   * Value2 the sweep.
+   */
   Value1 = 0;
   Value2 = 0;
-  /** Extra points beyond the viewport a virtualized layout keeps realized (DrawnUi VirtualisationInflated). */
+  /** Extra points around the viewport where a virtualized layout keeps its cells ready. */
   VirtualisationInflated = 0;
 
   // ---- data binding (MAUI BindableObject subset) ----
@@ -438,10 +441,9 @@ export class SkiaControl {
   // ---- hover (drawnui-cross 6m, C# ReceivesHover / IsHovered / HoverChanged) ----
   private receivesHover?: boolean;
   /**
-   * Whether this control takes mouse hover: the canvas sets IsHovered while the mouse is over it. Opt-in: false by
-   * default, true by default only in the controls that always had hover (SkiaButton, SkiaSlider, the toggles,
-   * SkiaRadioButton, SkiaCarousel, SkiaDrawer), never because a control has a tap handler. A HoverChanged handler turns
-   * it on (C# fluent OnHovered) unless it is set.
+   * Makes the control follow the mouse: the canvas sets IsHovered while the mouse is over it. On by default for
+   * SkiaButton, SkiaSlider, the toggles, SkiaRadioButton, SkiaCarousel and SkiaDrawer. A HoverChanged handler turns it
+   * on for any control; a tap handler alone does not.
    */
   get ReceivesHover(): boolean { return this.receivesHover ?? (this.HoverChanged ? true : this.ReceivesHoverByDefault()); }
   set ReceivesHover(value: boolean) { this.receivesHover = value; }
@@ -565,9 +567,9 @@ export class SkiaControl {
   static MultiTapGapMsDefault = 350;
   private multiTap?: { count: number; time: number; x: number; y: number; item: unknown };
   /**
-   * Context-menu request over this control (right click, long press on touch, Menu key). Return true to handle it:
-   * the browser's own canvas menu is suppressed. Routed deepest child first, then parents, then Canvas.ContextMenu.
-   * Not in DrawnUi.Net (a web concept).
+   * Someone asked for a menu on this control: a right click, a long press on touch, or the Menu key. Return true when
+   * you show your own menu, and the browser's menu stays closed. The deepest control is asked first, then its parents,
+   * then the canvas.
    */
   ContextMenu?: (sender: SkiaControl, e: ContextMenuEventArgs) => boolean | void;
   ChildTapped?: (sender: SkiaControl, e: ControlTappedEventArgs) => void;
@@ -614,9 +616,8 @@ export class SkiaControl {
   // ---- state (pixels) ----
   MeasuredSize: ScaledSize = ScaledSize.Default;
   /**
-   * The size the control's content needs, in pixels with its margins, after the last measure: as MeasuredSize but a Fill
-   * axis keeps the content's size instead of taking the whole constraint (fit-content: requests, min / max applied). A
-   * stack that sizes itself to its children on the cross axis reads it (drawnui-cross 6an).
+   * The size the content needs after the last measure, in pixels with margins. Like MeasuredSize, but a Fill axis
+   * reports the size of its content instead of the whole constraint.
    */
   FitPixels = { Width: 0, Height: 0 };
   /** Set by MeasureAbsolute when the content's fit size differs from the size it returns (a layout with Fill children). */
@@ -781,9 +782,9 @@ export class SkiaControl {
   }
   set AccessibilityRole(v: string | undefined) { if (this.accessibilityRole !== v) { this.accessibilityRole = v; this.AccessibilityChanged(); } }
   /**
-   * On an arrow-key group (a container with a composite role such as `Aria.RoleMenu` or `Aria.RoleList`): the arrows go
-   * round, from the last item to the first and back, instead of stopping at the ends, as in desktop menus. Home / End
-   * unchanged. Default false (C# KeyboardWrap, Rust keyboard_wrap).
+   * For a container with a role such as `Aria.RoleMenu` or `Aria.RoleList`: the arrow keys go round, from the last
+   * item to the first and back, as in desktop menus, instead of stopping at the ends. Home and End work the same
+   * either way. Default false.
    */
   KeyboardWrap = false;
   private accessibilityModal = false;
@@ -871,9 +872,9 @@ export class SkiaControl {
 
   private accessibilityTextSelectable = false;
   /**
-   * Opt-in (React extension, off by default): the control's text is rendered as real, invisible DOM text in the
-   * accessibility overlay with pointer events, so the browser selects / copies it like HTML. Pointer input over the
-   * text then goes to the selection, not to the drawn control — never enable it on gesture-driven controls.
+   * Puts the text as real, invisible text into the accessibility overlay, so the browser selects and copies it like
+   * HTML. Off by default. Pointer input over the text then goes to the selection, so leave it off on controls that
+   * react to gestures.
    */
   get AccessibilityTextSelectable(): boolean { return this.accessibilityTextSelectable; }
   set AccessibilityTextSelectable(v: boolean) { if (this.accessibilityTextSelectable !== v) { this.accessibilityTextSelectable = v; this.AccessibilityChanged(); } }
@@ -1729,9 +1730,9 @@ export class SkiaControl {
   }
 
   /**
-   * DrawnUi IsParentIndependent: this control's size never changes the layout around it, so its own invalidation
-   * stops here (ancestors composite again, nothing above re-measures). It measures itself again in its last slot when it
-   * draws with NeedMeasure set. Used by SkiaScroll for its scroll bars and by SkiaLabelFps.
+   * The control's size never changes the layout around it, so its own changes stop here and nothing above it is
+   * measured again. It measures itself again in its last place when it needs to. SkiaScroll uses it for its scroll
+   * bars.
    */
   IsParentIndependent = false;
   /** The slot its parent last arranged it in (a parent-independent control measures itself again there). */
