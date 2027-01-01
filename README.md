@@ -57,6 +57,7 @@ DrawnUI is MIT licensed in every language and on every platform: desktop, mobile
   - A frosted glass panel (`SkiaBackdrop`) directly inside a scroll: set `AutoCache={false}` on that scroll
 - All 148 named colors, in any case, as color strings and in `Colors`
 - Screen readers read list rows exactly where they are drawn
+- ScrollToIndex centers a row exactly, also in a scroll with a Header
 - Clearer descriptions for the public API
 
 ## What's new in 1.8.1

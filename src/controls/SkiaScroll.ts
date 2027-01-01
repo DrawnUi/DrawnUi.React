@@ -934,9 +934,10 @@ export class SkiaScroll extends SkiaControl {
       itemStart = (horizontal ? r.Left - c.Left : r.Top - c.Top) / scale;
       itemSize = (horizontal ? r.Width : r.Height) / scale;
     }
+    // Center and End count the header before the content, as drawn; Start keeps the header before the row
     let target = itemStart;
-    if (option === "End") target -= viewport - itemSize;
-    else if (option === "Center") target -= (viewport - itemSize) / 2;
+    if (option === "End") target += this.HeaderExtentPts - (viewport - itemSize);
+    else if (option === "Center") target += this.HeaderExtentPts - (viewport - itemSize) / 2;
     return { Offset: -target, Exact: layout.IsItemMeasured(i) };
   }
 

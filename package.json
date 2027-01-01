@@ -98,6 +98,7 @@
     "check:wheel-routing": "node dev/check.mjs dev/check-wheel-routing.ts",
     "check:velocity": "node dev/check.mjs dev/check-velocity.ts",
     "check:scroll-index": "node dev/check.mjs dev/check-scroll-index.ts",
+    "check:scroll-index-header": "node dev/check.mjs dev/check-scroll-index-header.ts",
     "check:scroll-edges": "node dev/check.mjs dev/check-scroll-edges.ts",
     "check:cell-size-request": "node dev/check.mjs dev/check-cell-size-request.ts",
     "check:list-row-growth": "node dev/check.mjs dev/check-list-row-growth.ts",
