@@ -1,6 +1,6 @@
 import { type DrawingContext, SkiaControl } from "../core/SkiaControl";
 import { Super } from "../core/Super";
-import { type Color, type RelativePositionType, SKRect, ScaledSize, type ScrollOrientation, type SnapToChildrenType } from "../core/Types";
+import { type Color, type RelativePositionType, SKRect, ScaledSize, type ScrollOrientation, type SkiaCacheType, type SnapToChildrenType } from "../core/Types";
 import { SkiaLayout } from "./SkiaLayout";
 import { type IScrollBar, type ScrollBarVisibility, SkiaScrollBar } from "./SkiaScrollBar";
 import type { IRefreshIndicator } from "./RefreshIndicator";
@@ -390,6 +390,11 @@ export class SkiaScroll extends SkiaControl {
   private OffsetJumped(): void { if (!this.MovesContent()) this.Superview?.Hover?.RequestCheck(); }
   /** Hover waits while the content glides, flings, bounces or follows a pan (C# IsScrolling). */
   override MovesContent(): boolean { return this.IsScrolling || this.IsUserPanning || !!this.draggedScrollBar; }
+  /**
+   * C# AutoCache: at rest the scroll keeps what the viewport shows as one picture (Operations), while it moves it draws
+   * with the app's own UseCache. ScrollBy and other code-driven moves count as moving.
+   */
+  protected override AutoCacheType(): SkiaCacheType | undefined { return this.content && !this.MovesContent() ? "Operations" : undefined; }
 
   private readonly animatorFlingX = new ScrollFlingAnimator(this);
   private readonly animatorFlingY = new ScrollFlingAnimator(this);
@@ -459,6 +464,7 @@ export class SkiaScroll extends SkiaControl {
 
   constructor() {
     super();
+    this.AutoCache = true;
     this.animatorFlingX.OnUpdated = (v) => { this.ViewportOffsetX = this.ClampOffset(v, 0, this.ContentOffsetBounds).X; this.UpdateImageHold(); };
     this.animatorFlingY.OnUpdated = (v) => { this.ViewportOffsetY = this.ClampOffset(0, v, this.ContentOffsetBounds).Y; this.UpdateImageHold(); };
     this.bounceX.OnUpdated = (v) => { this.ViewportOffsetX = v; };
@@ -731,6 +737,7 @@ export class SkiaScroll extends SkiaControl {
     this.OverscrollDistance = this.CalculateOverscrollDistance(this.offsetX, this.offsetY);
     this.CheckNeedRefresh();
     this.TrackIndex();
+    this.InvalidateCache(); // its own picture (AutoCache at rest) shows another part of the content now
     this.RepaintComposition(); // a scroll inside a cached parent: that parent must re-record (its own cache is None by default)
     this.Scrolled?.(this, { Units: new SKPoint(this.offsetX, this.offsetY), Pixels: new SKPoint(this.offsetX * this.RenderingScale, this.offsetY * this.RenderingScale) });
   }
