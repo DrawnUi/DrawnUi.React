@@ -49,6 +49,15 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.9.0
+
+- Double and triple taps: `MultiTapped` with `NumberOfTaps`, also from the keyboard and screen readers
+- Submenus open beside their menu with `Beside` in popup window options
+- Scrolls at rest and sliding drawers draw as one picture, for smoother frames
+- All 148 named colors, in any case, as color strings and in `Colors`
+- Screen readers read list rows exactly where they are drawn
+- Clearer descriptions for the public API
+
 ## What's new in 1.8.1
 
 - Labels sized by their text show it whole at every font size and screen scale
