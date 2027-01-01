@@ -54,6 +54,7 @@ DrawnUI is MIT licensed in every language and on every platform: desktop, mobile
 - Double and triple taps: `MultiTapped` with `NumberOfTaps`, also from the keyboard and screen readers
 - Submenus open beside their menu with `Beside` in popup window options
 - Scrolls at rest and sliding drawers draw as one picture, for smoother frames
+  - A frosted glass panel (`SkiaBackdrop`) directly inside a scroll: set `AutoCache={false}` on that scroll
 - All 148 named colors, in any case, as color strings and in `Colors`
 - Screen readers read list rows exactly where they are drawn
 - Clearer descriptions for the public API
