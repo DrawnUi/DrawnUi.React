@@ -222,6 +222,7 @@
     "check:stack-fill-text": "node dev/check.mjs dev/check-stack-fill-text.ts",
     "check:multi-tap": "node dev/check.mjs dev/check-multi-tap.ts",
     "check:auto-cache": "node dev/check.mjs dev/check-auto-cache.ts",
+    "check:named-colors": "node dev/check.mjs dev/check-named-colors.ts",
     "check:image-color-effects": "node dev/check.mjs dev/check-image-color-effects.ts",
     "check:editor-rightpress": "node dev/check.mjs dev/check-editor-rightpress.ts",
     "browser:touch-contextmenu": "node dev/check-touch-contextmenu.mjs",

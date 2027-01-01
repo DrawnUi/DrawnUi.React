@@ -1,4 +1,4 @@
-import { Thickness } from "./Types";
+import { Colors, Thickness } from "./Types";
 import { StylesCollection } from "./Styles";
 // the "full" build: same API plus Skottie (SkiaLottie) and the paragraph module; +0.9 MB raw over the default build
 import CanvasKitInit from "canvaskit-wasm/bin/full/canvaskit.js";
@@ -239,18 +239,20 @@ export class Super {
    * (alpha FIRST — CSS puts it last, CanvasKit's own parser would read "#22FFFFFF" as opaque cyan).
    * rgb()/rgba() strings are passed to CanvasKit as is.
    */
+  private static readonly namedColors = new Map<string, string>(Object.entries(Colors).map(([k, v]) => [k.toLowerCase(), v]));
   static ParseColor(color: string): Float32Array {
     let c = Super.colorCache.get(color);
     if (c) return c;
-    if (color.startsWith("#")) {
-      let h = color.slice(1);
+    const text = Super.namedColors.get(color.toLowerCase()) ?? color; // MAUI color names, any case, as .NET reads them
+    if (text.startsWith("#")) {
+      let h = text.slice(1);
       if (h.length === 3 || h.length === 4) h = [...h].map((ch) => ch + ch).join("");
       let a = 1, rgb = h;
       if (h.length === 8) { a = parseInt(h.slice(0, 2), 16) / 255; rgb = h.slice(2); }
       const r = parseInt(rgb.slice(0, 2), 16) / 255, g = parseInt(rgb.slice(2, 4), 16) / 255, b = parseInt(rgb.slice(4, 6), 16) / 255;
       c = Super.CK.Color4f(r, g, b, a);
     } else {
-      c = Super.CK.parseColorString(color);
+      c = Super.CK.parseColorString(text);
     }
     Super.colorCache.set(color, c);
     return c;
