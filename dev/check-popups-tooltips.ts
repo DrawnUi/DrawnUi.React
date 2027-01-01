@@ -177,6 +177,30 @@ const element = {
   check("a popup at a control near the bottom: above it", !!m4 && m4.Bottom === 330, `${m4?.Top}..${m4?.Bottom}`);
   fire("blur", {}); frame();
   check("window blur closes it", !canvas.HasPopupWindows);
+  { // Beside: a submenu opens next to its menu, never over it (C# PopupWindowTests Beside_...)
+    const sub = (w: number, h: number) => { const l = new SkiaLayer(); l.WidthRequest = w; l.HeightRequest = h; l.BackgroundColor = "#505A78"; return l; };
+    const open = (x: number, y: number, subW: number, subH: number, byPoint = false) => {
+      while (canvas.HasPopupWindows) key("Escape");
+      const m = menu(["a", "b", "c"], () => {}); canvas.OpenPopupWindow(m, new SKPoint(x, y)); frame();
+      const line = m.Views[1], lr = line.DrawingRect, s2 = sub(subW, subH);
+      canvas.OpenPopupWindow(s2, byPoint ? new SKPoint(lr.Right - 1, lr.Top) : line, { Beside: true }); frame();
+      return { m: m.DrawingRect, lr, s: s2.DrawingRect };
+    };
+    for (const byPoint of [false, true]) {
+      const a1 = open(100, 50, 120, 60, byPoint);
+      check(`Beside${byPoint ? " at a point in the menu" : ""}: right of the menu, top level with its line`, a1.s.Left === a1.m.Right && a1.s.Top === a1.lr.Top, `${a1.s.Left},${a1.s.Top} menu right ${a1.m.Right}, line top ${a1.lr.Top}`);
+      const a2 = open(380, 50, 120, 60, byPoint);
+      check(`Beside${byPoint ? " at a point in the menu" : ""}: no room on the right, left of the menu`, a2.s.Right === a2.m.Left && a2.s.Top === a2.lr.Top, `${a2.s.Left}..${a2.s.Right} menu left ${a2.m.Left}`);
+    }
+    const a3 = open(100, 300, 120, 90);
+    check("Beside near the bottom: moved up only as far as needed", a3.s.Left === a3.m.Right && a3.s.Bottom === H, `${a3.s.Top}..${a3.s.Bottom}`);
+    const a4 = open(200, 50, 300, 60);
+    check("Beside without room on either side: the roomier side, kept inside", a4.s.Left === W - 300 && a4.s.Width === 300, `${a4.s.Left}..${a4.s.Right}`);
+    const s5 = sub(100, 40); canvas.OpenPopupWindow(s5, save, { Beside: true }); frame();
+    check("Beside at a control outside any popup: beside its own edges", s5.DrawingRect.Left === save.DrawingRect.Right && s5.DrawingRect.Top === save.DrawingRect.Top, `${s5.DrawingRect.Left},${s5.DrawingRect.Top}`);
+    while (canvas.HasPopupWindows) key("Escape");
+    frame();
+  }
   move(300, 170); frame(); await sleep(80); frame();
   const p5 = canvas.OpenPopupWindow(menu(["X"], () => {}), new SKPoint(20, 20));
   frame();

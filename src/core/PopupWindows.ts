@@ -56,9 +56,16 @@ export interface PopupWindowOptions {
   Cpu?: boolean;
   /** Shows only, as a tooltip: takes no input, has no accessibility node, Escape and a press outside leave it open. */
   Passive?: boolean;
+  /**
+   * Opens beside the anchor, as a submenu does: its left edge at the anchor's right edge, tops level. Without room there it
+   * goes to the other side, its right edge at the anchor's left edge. An anchor inside another popup window (a menu line,
+   * or a point in it) counts with that popup's edges, so the two never overlap. A left or right Margin of the content is
+   * the gap between them. Default: false.
+   */
+  Beside?: boolean;
 }
 
-interface PopupWindow { Id: PopupId; Root: SkiaControl; Anchor: PopupAnchor; Options: PopupWindowOptions; Rect: SKRect; LeftAt: number; Opener?: SkiaControl }
+interface PopupWindow { Id: PopupId; Root: SkiaControl; Anchor: PopupAnchor; Options: PopupWindowOptions; Rect: SKRect; PlacedAt?: SKRect; LeftAt: number; Opener?: SkiaControl }
 
 /** The canvas side the layer needs. */
 interface PopupHostCanvas {
@@ -188,6 +195,33 @@ export class PopupLayer {
     return new SKRect(left, top, left + Math.round(w), top + Math.round(h));
   }
 
+  /**
+   * Where a popup with Beside goes for `anchor` (pixels): right of it, left of it without room there, on the roomier side
+   * without room on either (equal: right), then kept inside (C# PopupLayer.PlaceBeside, Rust place_popup_beside).
+   */
+  static PlaceBeside(anchor: SKRect, w: number, h: number, bounds: SKRect): SKRect {
+    w = Math.max(0, Math.min(w, bounds.Width));
+    h = Math.max(0, Math.min(h, bounds.Height));
+    const roomRight = bounds.Right - anchor.Right, roomLeft = anchor.Left - bounds.Left;
+    const right = w <= roomRight || (w > roomLeft && roomRight >= roomLeft);
+    const left = Math.round(Math.min(Math.max(right ? anchor.Right : anchor.Left - w, bounds.Left), bounds.Right - w));
+    const top = Math.round(Math.min(Math.max(anchor.Top, bounds.Top), bounds.Bottom - h));
+    return new SKRect(left, top, left + Math.round(w), top + Math.round(h));
+  }
+
+  /** The anchor's height with the left and right edges of the popup window it is in, if any (pixels). */
+  private BesideEdges(popup: PopupWindow, anchor: SKRect): SKRect {
+    for (let i = this.popups.indexOf(popup) - 1; i >= 0; i--) {
+      const parent = this.popups[i], at = parent.PlacedAt;
+      if (parent.Options.Passive || !at) continue;
+      let inside: boolean;
+      if (popup.Anchor.Control) { let c: SkiaControl | undefined = popup.Anchor.Control; while (c && c !== parent.Root) c = c.Parent; inside = !!c; }
+      else { const x = (anchor.Left + anchor.Right) / 2, y = (anchor.Top + anchor.Bottom) / 2; inside = x >= at.Left - 2 && x <= at.Right + 2 && y >= at.Top - 2 && y <= at.Bottom + 2; } // a mark at the corner belongs to it
+      if (inside) return new SKRect(at.Left, anchor.Top, at.Right, anchor.Bottom);
+    }
+    return anchor;
+  }
+
   /** Measures, places and draws every popup over the content, inside `bounds` (canvas pixels). */
   Draw(ctx: DrawingContext, bounds: SKRect): void {
     const scale = ctx.Scale;
@@ -195,7 +229,11 @@ export class PopupLayer {
       const root = p.Root;
       const size = root.Measure(bounds.Width, bounds.Height, scale).Pixels;
       if (size.Width <= 0 || size.Height <= 0) continue;
-      p.Rect = PopupLayer.Place(p.Anchor.Pixels(scale), p.Anchor.IsPoint, size.Width, size.Height, bounds);
+      const anchor = p.Anchor.Pixels(scale);
+      p.Rect = p.Options.Beside ? PopupLayer.PlaceBeside(this.BesideEdges(p, anchor), size.Width, size.Height, bounds)
+        : PopupLayer.Place(anchor, p.Anchor.IsPoint, size.Width, size.Height, bounds);
+      const m = root.Margin;
+      p.PlacedAt = new SKRect(p.Rect.Left + m.Left * scale, p.Rect.Top + m.Top * scale, p.Rect.Right - m.Right * scale, p.Rect.Bottom - m.Bottom * scale);
       root.Arrange(p.Rect, root.WidthRequest, root.HeightRequest, scale);
       root.Render({ Context: ctx.Context, Destination: p.Rect, Scale: scale });
     }
