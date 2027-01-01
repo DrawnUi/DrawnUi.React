@@ -74,6 +74,7 @@
     "browser:primary-tap": "node dev/check-primary-tap-browser.mjs",
     "browser:fiddle": "node dev/check-fiddle-browser.mjs",
     "check:recycling": "node dev/check.mjs dev/check-recycling.ts",
+    "check:recycled-a11y-place": "node dev/check.mjs dev/check-recycled-a11y-place.ts",
     "check:keyboard": "node dev/check.mjs dev/check-keyboard.ts",
     "check:wheel": "node dev/check.mjs dev/check-wheel.ts",
     "check:children": "node dev/check.mjs dev/check-children.tsx",

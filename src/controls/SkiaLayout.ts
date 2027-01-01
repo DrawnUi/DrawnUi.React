@@ -1107,6 +1107,9 @@ export class SkiaLayout extends SkiaControl {
     let resized = false;
     for (let i = first; i < n && y <= visBottom; i++) {
       let h = this.MvMeasure(i, width, scale, false);
+      // the view starts in the gap after this row: it is not drawn, so it gets no view (a bound view that is not drawn
+      // keeps an old place in the accessibility tree)
+      if (i === first && y + h < visTop && i + 1 < n) { first = i + 1; y += h + gap; continue; }
       const view = this.ChildrenFactory.GetOrCreateViewForIndex(i);
       // a row on screen that took a new size: the rows after it and the list length follow (drawnui-cross 6n-5)
       if (view) { const real = view.Measure(width, Infinity, scale).Pixels.Height; if (real !== h) { this.MvResize(i, real, gap); h = real; resized = true; } }
