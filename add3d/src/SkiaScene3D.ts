@@ -9,7 +9,7 @@ import { Player3D } from "./player";
 import { Slot, type PostChain3D } from "./sksl";
 import { INSTANCE_FLOATS, Renderer3D, RenderTarget, type RenderItem } from "./renderer";
 import { InstancedMesh3D, type MeshInstance3D } from "./instances";
-import { Finish3D, LOCAL, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
+import { Finish3D, LOCAL, Looks, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
 import { Add3dSettings, CameraViewProj, Look, ShadowQuality3D, type Camera3D, type SceneAnimationEnded, type SceneHit, type Texture3D, ToneMapping, type Bloom, type Fog, type AmbientOcclusion, type LightShafts, type MirrorFloor, type MotionBlur, type DepthOfField } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
@@ -487,7 +487,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     const o = this.byName.get(name);
     const i = o?.Model.Scene.MaterialNamed(material) ?? -1;
     if (!o || o.Batch || i < 0) return false;
-    (o.Materials[i] ??= {}).Color = color ? ColorLinear(color) : undefined;
+    Looks.Change(o.Materials, i).Color = color ? ColorLinear(color) : undefined;
     this.Redraw();
     return true;
   }
@@ -508,7 +508,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     const o = this.byName.get(name);
     const i = o?.Model.Scene.MaterialNamed(material) ?? -1;
     if (!o || o.Batch || i < 0) return false;
-    set(o.Materials[i] ??= {});
+    set(Looks.Change(o.Materials, i));
     this.Redraw();
     return true;
   }
@@ -518,7 +518,7 @@ export class SkiaScene3D extends SkiaControl implements IPrefetch3D {
     const o = this.byName.get(name);
     const i = o?.Model.Scene.MaterialNamed(material) ?? -1;
     if (!o || i < 0) return false;
-    (o.Materials[i] ??= {}).Image = image?.Pixels;
+    Looks.Change(o.Materials, i).Image = image?.Pixels;
     this.Redraw();
     return true;
   }

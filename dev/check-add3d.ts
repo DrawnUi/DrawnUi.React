@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { Super } from "../src/index.ts";
 import { FromTRS, Invert, Mul, Decompose, SlerpInto, Mat4Identity } from "../add3d/src/math.ts";
-import { Scene3D, LOCAL } from "../add3d/src/scene.ts";
+import { Scene3D, LOCAL, Looks, type Overrides } from "../add3d/src/scene.ts";
 import { Player3D } from "../add3d/src/player.ts";
 import { MaxJoints } from "../add3d/src/renderer.ts";
 
@@ -14,6 +14,19 @@ const ROOT = process.cwd();
 let failures = 0;
 const check = (name: string, ok: boolean, detail = "") => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? ` (${detail})` : ""}`); };
 const near = (a: number, b: number, e = 1e-4) => Math.abs(a - b) <= e;
+
+// The look on screen is kept from the first change until a picture shows the wanted one.
+{
+  const look: Overrides = [undefined];
+  Looks.Change(look, 0).Roughness = 0.1;
+  check("a look never drawn is not kept", !Looks.Before(look));
+  Looks.Drawn(look);
+  Looks.Change(look, 0).Roughness = 0.2;
+  Looks.Change(look, 0).Roughness = 0.3;
+  check("the look on screen is kept, not one between", Looks.Before(look)?.[0]?.Roughness === 0.1 && look[0]!.Roughness === 0.3);
+  Looks.Drawn(look);
+  check("the new look was drawn: nothing kept", !Looks.Before(look));
+}
 
 (async () => {
   (Super as unknown as { CK: unknown }).CK = await CanvasKitInit({ locateFile: () => `${ROOT}/node_modules/canvaskit-wasm/bin/full/canvaskit.wasm` });

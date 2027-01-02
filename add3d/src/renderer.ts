@@ -10,7 +10,7 @@ import type { Image, Surface } from "canvaskit-wasm";
 import { ColorSrgb } from "./colors";
 import { Super, type Canvas } from "drawnui-react/core";
 import { Invert, MsaaSamples, Mul, Normalize, Transform4, type Mat4, type Vec3 } from "./math";
-import type { Image3D, Material3D, MaterialOverride, MorphWeights, Primitive3D, Scene3D } from "./scene";
+import { Looks, type Image3D, type Material3D, type MaterialOverride, type MorphWeights, type Primitive3D, type Scene3D } from "./scene";
 import { LevelOf, StartLevels } from "./lod";
 import { Look, type Bloom, type DepthOfField, ToneMapping, FogKind, type Fog, type MotionBlur } from "./types";
 import { PostPrograms, type Post3D } from "./post";
@@ -412,6 +412,8 @@ export class Renderer3D {
   /** Drawing (or asking for the programs of) the shadow maps. */
   private mapping = false;
   private angleD3d?: boolean;
+  /** An object waits for its new look and is drawn in the one it had. */
+  private late = false;
 
   /**
    * The browser draws through ANGLE on Direct3D (Windows). It builds a fragment shader ahead for its first color target
@@ -426,12 +428,14 @@ export class Renderer3D {
   }
 
   /**
-   * Asks for every program this frame draws with. False = something the whole frame needs, or the new look of an object
-   * on screen, is still being built: the control keeps its last picture (DrawnUI for Rust keeps).
+   * Asks for every program this frame draws with. An object on screen whose new look is still being built is drawn in the
+   * one it had (`Late`), and everything goes on moving. False = something the whole frame needs is still being built: the
+   * control keeps its last picture (DrawnUI for Rust keeps, draw_looks).
    */
   private Programs(target: RenderTarget, items: RenderItem[], count: number, style: RenderStyle): boolean {
     if (!this.parallel) return true;
     let all = true;
+    this.late = false;
     const soon = (vs: string, fs: string) => { all = this.linker.Soon(vs, fs) && all; };
     if (style.Bloom || style.DepthOfField || style.PostChain || style.AmbientOcclusion || style.LightShafts?.On || style.MotionBlur) all = this.post!.Soon(style.PostChain) && all;
     if (style.Environment && !this.envPrefilter) soon(PostVs, EnvPrefilterFs);
@@ -445,10 +449,10 @@ export class Renderer3D {
     };
     const plain = new Map<Scene3D, boolean>();
     const shown = target.Owner === this && target.Image ? target.Shown : target.Shown = new WeakSet();
-    for (let o = 0; o < count; o++) {
-      const item = items[o], scene = item.Scene;
+    const has = (item: RenderItem, materials: RenderItem["Materials"]) => {
+      const scene = item.Scene;
       let own = false;
-      for (let m = 0; m < item.Materials.length && !own; m++) own = !!item.Materials[m]?.Slots || !!item.Materials[m]?.OwnSlots;
+      for (let m = 0; m < materials.length && !own; m++) own = !!materials[m]?.Slots || !!materials[m]?.OwnSlots;
       let ready = own ? undefined : plain.get(scene);
       if (ready === undefined) {
         ready = true;
@@ -456,7 +460,7 @@ export class Renderer3D {
           if (node.Mesh < 0 || node.Mesh >= scene.Meshes.length) continue;
           const skinned = node.Skin >= 0 && node.Skin < scene.Skins.length;
           for (const p of scene.Meshes[node.Mesh]) {
-            const changed = p.Material >= 0 ? item.Materials[p.Material] : undefined;
+            const changed = p.Material >= 0 ? materials[p.Material] : undefined;
             const slots = changed?.OwnSlots ? changed.Slots : MergeSlots(style.Slots, changed?.Slots);
             const cut = scene.Materials[p.Material]?.Mask !== undefined, colored = !item.Instances && p.Colors.length > 0;
             ready = built(skinned && p.Skinned, cut, slots, colored) && ready;
@@ -469,9 +473,18 @@ export class Renderer3D {
         }
         if (!own) plain.set(scene, ready);
       }
-      if (ready) shown.add(item.Pose);
-      else if (shown.has(item.Pose)) all = false;
+      return ready;
+    };
+    for (let o = 0; o < count; o++) {
+      const item = items[o];
+      if (has(item, item.Materials)) shown.add(item.Pose);
+      else if (shown.has(item.Pose)) {
+        const old = Looks.Before(item.Materials);
+        if (old && has(item, old)) { item.Materials = old; this.late = true; }
+        else all = false;
+      }
     }
+    if (all) for (let o = 0; o < count; o++) if (shown.has(items[o].Pose)) Looks.Drawn(items[o].Materials);
     return all;
   }
 
@@ -872,6 +885,7 @@ export class Renderer3D {
       this.Waiting = true;
       return target.Owner === this ? target.Image : undefined;
     }
+    this.Waiting = this.late;
     this.Begin();
     this.EnsureTarget(target, w, h, style.Samples, surface);
     if (!target.Image) { this.End(surface); return undefined; }

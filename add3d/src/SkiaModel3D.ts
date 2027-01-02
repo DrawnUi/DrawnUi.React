@@ -9,7 +9,7 @@ import { MovedBounds, OWN_LIGHT, ShadowsOf, MirrorOf } from "./shadows";
 import { Player3D } from "./player";
 import { Slot, type PostChain3D } from "./sksl";
 import { Renderer3D, RenderTarget, type RenderItem } from "./renderer";
-import { Finish3D, LOCAL, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
+import { Finish3D, LOCAL, Looks, Scene3D, type Image3D, type MaterialOverride, type MorphWeights } from "./scene";
 import { Look, LoadState3D, type ModelHit, type PointOnScreen, type Texture3D, ToneMapping, type Bloom, type Fog, type AmbientOcclusion, type LightShafts, type MirrorFloor, type MotionBlur, type DepthOfField } from "./types";
 import type { Model3D } from "./shapes";
 import { Prefetch3D, type IPrefetch3D } from "./prefetch";
@@ -656,7 +656,7 @@ export class SkiaModel3D extends SkiaControl implements IPrefetch3D {
   }
 
   private Material(name: string): number { return this.scene?.MaterialNamed(name) ?? -1; }
-  private Override(i: number): MaterialOverride { return this.materials[i] ??= {}; }
+  private Override(i: number): MaterialOverride { return Looks.Change(this.materials, i); }
 
   /** Recolors a material by name (a part of the model: skin, armor); undefined = the file's color. A texture is tinted by it. */
   SetMaterialColor(name: string, color: string | undefined): boolean {

@@ -106,6 +106,29 @@ export interface MaterialOverride {
   OwnSlots?: boolean;
 }
 
+/** The materials of an object as the app set them. */
+export type Overrides = (MaterialOverride | undefined)[];
+
+/**
+ * The look an object had in its last picture, kept while the programs of its new one are built (DrawnUI for Rust Looks).
+ * Every setter goes through Change.
+ */
+const drawn = new WeakSet<ArrayLike<MaterialOverride | undefined>>();
+const before = new WeakMap<ArrayLike<MaterialOverride | undefined>, Overrides>();
+export const Looks = {
+  /** The override to write to. */
+  Change(materials: Overrides, i: number): MaterialOverride {
+    if (drawn.delete(materials)) before.set(materials, materials.map((m) => m && { ...m }));
+    return materials[i] ??= {};
+  },
+  Before: (materials: ArrayLike<MaterialOverride | undefined>) => before.get(materials),
+  /** A picture shows the wanted look. */
+  Drawn(materials: ArrayLike<MaterialOverride | undefined>): void {
+    drawn.add(materials);
+    before.delete(materials);
+  },
+};
+
 /** A finish from code, as DrawnUi.Net Finish3D: non-finite values give none (zeros). */
 export const Finish3D = {
   Glass: (amount: number, ior: number, depth: number): [number, number, number] =>
