@@ -244,9 +244,11 @@ export class SkiaShape extends SkiaLayout {
     // C# PaintWithShadowsInternal: the fill is drawn once per shadow with its shadow under it; a hollow shape
     // (ClipBackgroundColor) clips its own outline away so only the shadow outside remains. A solid fill takes a blurred
     // copy of its shape (a mask filter, Skia's fast path for rects and rounded rects); a drop-shadow image filter gives
-    // the same pixels but blurs a whole layer the size of the shape. Gradient and blend-mode fills keep the image filter:
-    // their shadow follows the fill's alpha (C# 5eb55954e).
-    const solid = !(this.FillGradient && this.FillGradientPaintsBackground()) && this.FillBlendMode === "SrcOver";
+    // the same pixels but blurs a whole layer the size of the shape. A fully opaque gradient takes the mask too (its shadow
+    // is the shape's); other gradients and blend-mode fills keep the image filter: their shadow follows the fill's alpha
+    // (C# 5eb55954e and its opaque-gradient rule).
+    const gradient = this.FillGradient && this.FillGradientPaintsBackground() ? this.FillGradient : undefined;
+    const solid = this.FillBlendMode === "SrcOver" && (!gradient || SkiaShape.OpaqueGradient(gradient));
     for (const shadow of this.shadows) {
       const paint = this.CreateBackgroundPaint(rect);
       if (this.ClipBackgroundColor) paint.setColor(Super.ParseColor(this.StrokeColor === Colors.Transparent ? Colors.Black : this.StrokeColor));
@@ -255,6 +257,7 @@ export class SkiaShape extends SkiaLayout {
       if (solid) {
         const fill = paint.getColor(), c = SkiaShape.ShadowColor(shadow);
         const shadowPaint = paint.copy();
+        shadowPaint.setShader(null); // the shadow is the shape in the shadow color, the fill keeps its gradient
         shadowPaint.setColor(CK.Color4f(c[0], c[1], c[2], c[3] * fill[3]));
         const mask = this.ShadowMask(shadow.Blur * ctx.Scale);
         if (mask) shadowPaint.setMaskFilter(mask);
@@ -279,6 +282,16 @@ export class SkiaShape extends SkiaLayout {
       paint.delete();
     }
     path.delete();
+  }
+
+  /**
+   * A gradient that paints every pixel of the shape fully opaque: every color alpha 255, opacity 1 or more, no Decal tile
+   * mode (it leaves the outside empty), not Conical (a two-point conical gradient can leave parts unpainted), no blend mode.
+   */
+  private static OpaqueGradient(g: SkiaGradient): boolean {
+    const type = g.Type ?? "Linear";
+    if (type === "None" || type === "Conical" || g.TileMode === "Decal" || (g.Opacity ?? 1) < 1 || (g.BlendMode && g.BlendMode !== "SrcOver")) return false;
+    return !!g.Colors?.length && g.Colors.every((c) => Super.ParseColor(c)[3] >= 1);
   }
 
   /** C# PaintBevelEffect: two stroked edge paths (top/left and bottom/right) in the light / shadow colors. */

@@ -49,6 +49,10 @@ property names, layout and drawing rules. What you learn here works there, and s
 
 DrawnUI is MIT licensed in every language and on every platform: desktop, mobile, web and embedded devices. Ship it in commercial products with no attribution badge, no about screen and no per-device royalty.
 
+## What's new in 1.9.1
+
+- Shadows under gradient fills draw faster
+
 ## What's new in 1.9.0
 
 - Double and triple taps: `MultiTapped` with `NumberOfTaps`, also from the keyboard and screen readers
