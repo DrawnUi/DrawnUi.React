@@ -6,6 +6,7 @@ import type { Shafts3D } from "./lights";
 import { PostDofFs, PostDownFs, PostLastFs, PostUpFs, PostVs, PostAoBlurFs, PostAoFs, PostShaftsFs, PostTilesFs, PostNearFs, PostBlurFs } from "./shaders.g";
 import type { Bloom, DepthOfField, MotionBlur } from "./types";
 import type { Mat4 } from "./math";
+import type { Linker } from "./linker";
 import { GlslDeclarations, Kind, SkslPrelude, SlotCode, type Decl, type PostChain3D } from "./sksl";
 
 /** What the app's SkSL reads: iTime, its uniforms, its images (`uniform shader`) as textures. */
@@ -32,6 +33,8 @@ export interface Post3D {
   Frame: WebGLFramebuffer; Color: WebGLTexture; Depth: WebGLRenderbuffer;
   /** The scene frame's second target: the move since the frame before (.rg) and / or the depth (1 - z, .ba after the move); null when nothing reads it. */
   Second: WebGLTexture | null;
+  /** The scene's depth buffer copied into a texture, from which Second is filled in its own frame; null = the surfaces write Second. */
+  FromDepth: { Frame: WebGLFramebuffer; Texture: WebGLTexture; Second: WebGLFramebuffer } | null;
   /** Velocity in .rg, the depth in .ba (both written). */
   Ba: boolean;
   /** Motion blur: the blurred scene at half size, the moves of blocks, of tiles and of each tile's neighbourhood; null without it. */
@@ -50,12 +53,25 @@ export interface Post3D {
   Route?: PostChain3D;
 }
 
+/** The depth buffer written as the surfaces write it (DEPTH_OUT, main_fs.glsl). */
+const PostDepthFs = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_depth;
+out vec4 o_color;
+void main() {
+    float far = 1.0 - texelFetch(u_depth, ivec2(gl_FragCoord.xy), 0).r;
+    float far_hi = unpackHalf2x16(packHalf2x16(vec2(far, 0.0)) & 0xFFFCu).x;
+    o_color = vec4(far_hi, far_hi > 0.0 ? (far - far_hi) / far_hi * 256.0 : 0.0, 0.0, 1.0);
+}`;
+
+const Passes = [PostDownFs, PostUpFs, PostLastFs, PostDofFs, PostAoFs, PostAoBlurFs, PostShaftsFs, PostTilesFs, PostNearFs, PostBlurFs, PostDepthFs];
+
 /** The program and uniform places of one post pass. */
 interface Pass { Program: WebGLProgram; U: Record<string, WebGLUniformLocation | null> }
 
 /** Per WebGL context: the post programs, made the first time a control asks for post. */
 export class PostPrograms {
-  private down?: Pass; private up?: Pass; private last?: Pass; private dof?: Pass; private ao?: Pass; private aoBlur?: Pass; private shafts?: Pass;
+  private depth?: Pass; private down?: Pass; private up?: Pass; private last?: Pass; private dof?: Pass; private ao?: Pass; private aoBlur?: Pass; private shafts?: Pass;
   private tiles?: Pass; private near?: Pass; private blur?: Pass;
   private vao: WebGLVertexArrayObject | null = null;
   /** The app's post stages by text, recent first, failures kept so a bad text compiles once (DrawnUI for Rust: 16). */
@@ -63,18 +79,27 @@ export class PostPrograms {
   /** The GL cannot draw into half floats (no EXT_color_buffer_float): post stays off, said once. */
   NoHalfFloat = false;
 
-  constructor(private readonly gl: WebGL2RenderingContext) {
+  /** angle: the browser draws through Direct3D (Renderer3D.AngleD3d). */
+  constructor(private readonly gl: WebGL2RenderingContext, private readonly linker: Linker, private readonly angle: boolean) {
     if (!gl.getExtension("EXT_color_buffer_float")) {
       this.NoHalfFloat = true;
       console.warn("[SkiaModel3D] this GPU cannot draw into half-float targets; bloom and depth of field are off");
     }
   }
 
+  /** The passes and this chain's stages are there, or asked for and linked: drawing with them will not wait. */
+  Soon(chain: PostChain3D | undefined): boolean {
+    let all = true;
+    if (!this.last) for (const fs of Passes) all = this.linker.Soon(PostVs, fs) && all;
+    chain?.Passes.forEach((pass, i) => {
+      const inner = i + 1 < chain.Passes.length;
+      if (!this.stages.some((e) => e.Source === pass.Shader && e.Intermediate === inner)) all = this.linker.Soon(PostVs, PostPrograms.StageText(pass.Shader, inner).Fs) && all;
+    });
+    return all;
+  }
+
   private Link(fs: string, names: string[]): Pass {
-    const gl = this.gl, p = gl.createProgram()!;
-    const add = (type: number, text: string) => { const s = gl.createShader(type)!; gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(p, s); return s; };
-    const v = add(gl.VERTEX_SHADER, PostVs), f = add(gl.FRAGMENT_SHADER, fs);
-    gl.linkProgram(p);
+    const gl = this.gl, { Program: p, Vs: v, Fs: f } = this.linker.Take(PostVs, fs);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS))
       console.warn(`[SkiaModel3D] post shader: ${gl.getShaderInfoLog(f) || gl.getShaderInfoLog(v) || "did not link"}`);
     gl.deleteShader(v); gl.deleteShader(f);
@@ -87,14 +112,18 @@ export class PostPrograms {
   private static readonly LAST = ["u_scene", "u_bloom", "u_strength", "u_tone", "u_exposure", "u_blur", "u_blurred", "u_near", "u_aa", "u_ao_on", "u_ao",
     "u_shafts_on", "u_shafts", "u_shafts_color", "u_dof_on", "u_dofed", "u_dof_depth", "u_dof_ba", "u_dof_inverse", "u_dof"];
 
+  private static StageText(text: string, intermediate: boolean): { Fs: string; Decls: Decl[] } {
+    const Decls: Decl[] = [];
+    const code = SlotCode(undefined, text, Decls);
+    const Fs = PostLastFs.replace("//DUI_POST_BEGIN", "#define DUI_POST").replace("//DUI_POST\n", SkslPrelude + GlslDeclarations(Decls) + code);
+    return { Fs: intermediate ? Fs.replace("#define DUI_POST", "#define DUI_INTERMEDIATE\n#define DUI_POST") : Fs, Decls };
+  }
+
   /** The last pass with the app's SkSL `post` (an intermediate stage when asked), compiled the first time; undefined when it fails. */
   private Stage(text: string, intermediate: boolean): Stage | undefined {
     const at = this.stages.findIndex((e) => e.Source === text && e.Intermediate === intermediate);
     if (at >= 0) { const e = this.stages.splice(at, 1)[0]; this.stages.unshift(e); return e.Stage; }
-    const decls: Decl[] = [];
-    const code = SlotCode(undefined, text, decls);
-    let fs = PostLastFs.replace("//DUI_POST_BEGIN", "#define DUI_POST").replace("//DUI_POST\n", SkslPrelude + GlslDeclarations(decls) + code);
-    if (intermediate) fs = fs.replace("#define DUI_POST", "#define DUI_INTERMEDIATE\n#define DUI_POST");
+    const { Fs: fs, Decls: decls } = PostPrograms.StageText(text, intermediate);
     const pass = this.Link(fs, [...PostPrograms.LAST, "u_previous", "u_input", "iTime", "iResolution", ...decls.map((d) => d.Name)]);
     const stage = pass.Program ? { ...pass, Decls: decls } : undefined;
     this.stages.unshift({ Source: text, Intermediate: intermediate, Stage: stage });
@@ -143,6 +172,7 @@ export class PostPrograms {
     this.tiles = this.Link(PostTilesFs, ["u_velocity", "u_scale", "u_size", "u_tile", "u_step", "u_max"]);
     this.near = this.Link(PostNearFs, ["u_tiles"]);
     this.blur = this.Link(PostBlurFs, ["u_scene", "u_velocity", "u_near", "u_shutter", "u_samples", "u_size"]);
+    this.depth = this.Link(PostDepthFs, ["u_depth"]);
     this.vao = this.gl.createVertexArray();
   }
 
@@ -164,6 +194,7 @@ export class PostPrograms {
     const m = p.Motion ? [p.Motion.Blurred, p.Motion.Blocks, p.Motion.Tiles, p.Motion.Near] : [];
     for (const l of [...p.Down, ...p.Up, ...p.Extra, ...(p.Dof ? [p.Dof] : []), ...(p.Ao ?? []), ...(p.Shafts ?? []), ...m]) { gl.deleteFramebuffer(l.Frame); gl.deleteTexture(l.Texture); }
     gl.deleteFramebuffer(p.Frame); gl.deleteTexture(p.Color); gl.deleteRenderbuffer(p.Depth); gl.deleteTexture(p.Second);
+    if (p.FromDepth) { gl.deleteFramebuffer(p.FromDepth.Frame); gl.deleteTexture(p.FromDepth.Texture); gl.deleteFramebuffer(p.FromDepth.Second); }
     gl.deleteFramebuffer(p.Msaa); gl.deleteRenderbuffer(p.MsaaColor); gl.deleteRenderbuffer(p.MsaaDepth); gl.deleteRenderbuffer(p.MsaaSecond);
   }
 
@@ -185,8 +216,22 @@ export class PostPrograms {
     gl.bindRenderbuffer(gl.RENDERBUFFER, Depth);
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, Depth);
-    let Second: WebGLTexture | null = null;
-    if (second) {
+    let Second: WebGLTexture | null = null, FromDepth: Post3D["FromDepth"] = null;
+    // ANGLE builds a shader for its first target only: there the surfaces keep one, and the depth is read from the depth
+    // buffer after the scene. Motion blur needs the surfaces to write their move.
+    if (second && !motion && this.angle) {
+      const s = this.HalfLevel(w, h, true);
+      Second = s.Texture;
+      const Texture = gl.createTexture()!, Frame = gl.createFramebuffer()!;
+      gl.bindTexture(gl.TEXTURE_2D, Texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+      for (const [name, value] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, name, value);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, Frame);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, Texture, 0);
+      gl.drawBuffers([gl.NONE]);
+      FromDepth = { Frame, Texture, Second: s.Frame };
+      gl.bindFramebuffer(gl.FRAMEBUFFER, scene.Frame);
+    } else if (second) {
       const s = this.HalfLevel(w, h, !ba);
       gl.deleteFramebuffer(s.Frame);
       Second = s.Texture;
@@ -208,7 +253,7 @@ export class PostPrograms {
     const half = (l: [number, number]) => this.HalfLevel(Math.max(1, l[0]), Math.max(1, l[1]));
     const cut = (side: number): [number, number] => [Math.ceil(w / side), Math.ceil(h / side)];
     const Motion = motion ? { Blurred: half([w >> 1, h >> 1]), Blocks: half(cut(BLUR_BLOCK)), Tiles: half(cut(BLUR_TILE)), Near: half(cut(BLUR_TILE)) } : null;
-    const post: Post3D = { W: w, H: h, Frame: scene.Frame, Color: scene.Texture, Depth, Second, Ba: ba, Motion, Down, Up, Dof, Ao, Shafts, Msaa: null, MsaaColor: null, MsaaDepth: null, MsaaSecond: null, Samples: samples, Extra: [] };
+    const post: Post3D = { W: w, H: h, Frame: scene.Frame, Color: scene.Texture, Depth, Second, FromDepth, Ba: ba, Motion, Down, Up, Dof, Ao, Shafts, Msaa: null, MsaaColor: null, MsaaDepth: null, MsaaSecond: null, Samples: samples, Extra: [] };
     if (samples > 1) {
       const rb = (format: number) => { const r = gl.createRenderbuffer()!; gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, format, w, h); return r; };
       post.Msaa = gl.createFramebuffer();
@@ -217,7 +262,7 @@ export class PostPrograms {
       gl.bindFramebuffer(gl.FRAMEBUFFER, post.Msaa);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, post.MsaaColor);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, post.MsaaDepth);
-      if (second) {
+      if (second && !FromDepth) {
         post.MsaaSecond = rb(ba ? gl.RGBA16F : gl.RG16F);
         gl.bindFramebuffer(gl.FRAMEBUFFER, post.Msaa);
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.RENDERBUFFER, post.MsaaSecond);
@@ -249,10 +294,15 @@ export class PostPrograms {
   /** Resolves the multisampled frame into the scene frame, one target at a time. */
   Resolve(p: Post3D): void {
     const gl = this.gl;
+    if (p.FromDepth) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, p.Msaa ?? p.Frame);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, p.FromDepth.Frame);
+      gl.blitFramebuffer(0, 0, p.W, p.H, 0, 0, p.W, p.H, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    }
     if (!p.Msaa) return;
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, p.Msaa);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, p.Frame);
-    if (p.Second) {
+    if (p.MsaaSecond) {
       gl.readBuffer(gl.COLOR_ATTACHMENT0);
       gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
       gl.blitFramebuffer(0, 0, p.W, p.H, 0, 0, p.W, p.H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -280,6 +330,13 @@ export class PostPrograms {
     const bind = (unit: number, t: WebGLTexture | null) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); };
     // the depth is in .ba after the move when both are written
     const ba = p.Ba ? 1 : 0;
+    if (p.FromDepth) {
+      gl.useProgram(this.depth!.Program);
+      into(p.FromDepth.Second, p.W, p.H);
+      bind(0, p.FromDepth.Texture);
+      gl.uniform1i(this.depth!.U.u_depth, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
     // motion blur: the largest move in each tile, then in each tile's neighbourhood, then the scene gathered along the moves
     let blurred: [WebGLTexture, WebGLTexture] | null = null;
     if (motion && p.Motion && p.Second) {

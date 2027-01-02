@@ -14,6 +14,7 @@ import type { Image3D, Material3D, MaterialOverride, MorphWeights, Primitive3D, 
 import { LevelOf, StartLevels } from "./lod";
 import { Look, type Bloom, type DepthOfField, ToneMapping, FogKind, type Fog, type MotionBlur } from "./types";
 import { PostPrograms, type Post3D } from "./post";
+import { Linker } from "./linker";
 import { GlslDeclarations, Kind, Slot, SkslPrelude, SlotCode, type Decl, type PostChain3D } from "./sksl";
 import { GlState } from "./glstate";
 import { MainFs, MainVs, Shadow } from "./shaders.g";
@@ -56,7 +57,7 @@ const WithInstancePan = (vs: string) => vs.replace("mat4 m = model * skin;", `#i
  * own variants (`DUI_SKINNED`, `DUI_CUT`), so the others never pay for them. No mirror floor here: its clip is compiled
  * out, as DrawnUi.Net does for scenes without one.
  */
-export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[], shadows = 0, lights = false, mirror = false, colored = false): { Vs: string; Fs: string; Decls: Decl[] } {
+export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[], shadows = 0, lights = false, mirror = false, colored = false, depth = false): { Vs: string; Fs: string; Decls: Decl[] } {
   // surfaces with vertex colors: the program for one surface at a time (the instanced one uses all 16 inputs; DrawnUI for Rust 7c872f9)
   const header = `#version 300 es\n${colored ? "" : "#define DUI_INSTANCING\n"}#define DUI_MAX_JOINTS ${maxJoints}\n#define DUI_MORPH\n`;
   const decls: Decl[] = [];
@@ -77,7 +78,8 @@ export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, 
   const fs = slots(mirror ? MainFs : MainFs.replace("if (u_mirror_fade.x > 0.0)", "if (false)"), [Slot.Color, Slot.Alpha, Slot.Normal, Slot.Glow], (cut ? "#define DUI_CUT\n" : "") + (lights ? "#define DUI_LIGHTS\n" : ""), library)
     // the shadow maps it reads, before the shadow code (DrawnUI for Rust slot_texts)
     .replace("#version 300 es\n", shadows > 0 ? `${header}#define DUI_SHADOWS ${shadows}\n` : header);
-  return { Vs: vs, Fs: fs, Decls: decls };
+  // into a shadow map on ANGLE: no color declared (Renderer3D.AngleD3d; DrawnUI for Rust without_color)
+  return { Vs: vs, Fs: depth ? fs.replace("layout(location=0) out vec4 o_color;", "vec4 o_color;").replace("layout(location=1) out vec4 o_velocity;", "vec4 o_velocity;") : fs, Decls: decls };
 }
 
 /** A slot list's cache key (one per array, the arrays are replaced, never changed). */
@@ -291,6 +293,8 @@ export class RenderTarget {
   BehindHalf = false;
   /** With bloom or depth of field: the half-float scene frame and the passes after it. */
   Post?: Post3D;
+  /** The objects (by their Pose) it has shown. */
+  Shown = new WeakSet<Float32Array>();
 }
 
 /**
@@ -392,14 +396,83 @@ export class Renderer3D {
 
   /** Starts compiling and linking one program variant without asking for its status (drawnui-cross 6bn). */
   private StartVariant(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[], colored = false): Program3D {
-    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${colored ? "C" : ""}${SlotKey(slots)}${this.shadowCount ? `#${this.shadowCount}` : ""}${this.lightValues ? "L" : ""}${this.mirroring ? "M" : ""}`;
+    const depth = this.mapping && this.AngleD3d, shadows = depth ? 0 : this.shadowCount;
+    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${colored ? "C" : ""}${SlotKey(slots)}${shadows ? `#${shadows}` : ""}${this.lightValues ? "L" : ""}${this.mirroring ? "M" : ""}${depth ? "D" : ""}`;
     let v = this.programs.get(key);
     if (v) return v;
-    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots, this.shadowCount, !!this.lightValues, this.mirroring, colored);
+    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots, shadows, !!this.lightValues, this.mirroring, colored, depth);
     v = { Vs: this.Shader(gl.VERTEX_SHADER, texts.Vs), Fs: this.Shader(gl.FRAGMENT_SHADER, texts.Fs), Program: gl.createProgram(), Decls: texts.Decls };
     if (v.Program && v.Vs && v.Fs) { gl.attachShader(v.Program, v.Vs); gl.attachShader(v.Program, v.Fs); gl.linkProgram(v.Program); }
     this.programs.set(key, v);
     return v;
+  }
+
+  /** The passes' programs, built by the browser while frames go on. */
+  private linker!: Linker;
+  /** Drawing (or asking for the programs of) the shadow maps. */
+  private mapping = false;
+  private angleD3d?: boolean;
+
+  /**
+   * The browser draws through ANGLE on Direct3D (Windows). It builds a fragment shader ahead for its first color target
+   * only; drawn into two targets, or into a shadow map with none, the shader is built again inside that draw (seconds).
+   */
+  private get AngleD3d(): boolean {
+    if (this.angleD3d === undefined) {
+      const gl = this.gl, info = gl.getExtension("WEBGL_debug_renderer_info");
+      this.angleD3d = `${info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)}`.includes("Direct3D");
+    }
+    return this.angleD3d;
+  }
+
+  /**
+   * Asks for every program this frame draws with. False = something the whole frame needs, or the new look of an object
+   * on screen, is still being built: the control keeps its last picture (DrawnUI for Rust keeps).
+   */
+  private Programs(target: RenderTarget, items: RenderItem[], count: number, style: RenderStyle): boolean {
+    if (!this.parallel) return true;
+    let all = true;
+    const soon = (vs: string, fs: string) => { all = this.linker.Soon(vs, fs) && all; };
+    if (style.Bloom || style.DepthOfField || style.PostChain || style.AmbientOcclusion || style.LightShafts?.On || style.MotionBlur) all = this.post!.Soon(style.PostChain) && all;
+    if (style.Environment && !this.envPrefilter) soon(PostVs, EnvPrefilterFs);
+    if (style.Environment?.Background && !this.envBack) soon(PostVs, EnvBackgroundFs);
+    if (this.shadowCount > 0 && style.Shadows!.Ground > 0 && !this.ground) soon(GROUND_VS, GROUND_FS);
+    if (style.Blobs?.Strip.length && !this.blob) soon(BLOB_VS, BLOB_FS);
+    // every surface's: a scene drawn many times with no slots of its own is looked at once
+    const built = (skinned: boolean, cut: boolean, slots: readonly (string | undefined)[] | undefined, colored: boolean) => {
+      const v = this.StartVariant(skinned, cut, slots, colored);
+      return !v.Program || !!v.U || this.gl.getProgramParameter(v.Program, this.parallel!.COMPLETION_STATUS_KHR) === true;
+    };
+    const plain = new Map<Scene3D, boolean>();
+    const shown = target.Owner === this && target.Image ? target.Shown : target.Shown = new WeakSet();
+    for (let o = 0; o < count; o++) {
+      const item = items[o], scene = item.Scene;
+      let own = false;
+      for (let m = 0; m < item.Materials.length && !own; m++) own = !!item.Materials[m]?.Slots || !!item.Materials[m]?.OwnSlots;
+      let ready = own ? undefined : plain.get(scene);
+      if (ready === undefined) {
+        ready = true;
+        for (const node of scene.Nodes) {
+          if (node.Mesh < 0 || node.Mesh >= scene.Meshes.length) continue;
+          const skinned = node.Skin >= 0 && node.Skin < scene.Skins.length;
+          for (const p of scene.Meshes[node.Mesh]) {
+            const changed = p.Material >= 0 ? item.Materials[p.Material] : undefined;
+            const slots = changed?.OwnSlots ? changed.Slots : MergeSlots(style.Slots, changed?.Slots);
+            const cut = scene.Materials[p.Material]?.Mask !== undefined, colored = !item.Instances && p.Colors.length > 0;
+            ready = built(skinned && p.Skinned, cut, slots, colored) && ready;
+            if (this.shadowCount > 0 && this.AngleD3d) {
+              this.mapping = true;
+              ready = built(skinned && p.Skinned, cut, slots, colored) && ready;
+              this.mapping = false;
+            }
+          }
+        }
+        if (!own) plain.set(scene, ready);
+      }
+      if (ready) shown.add(item.Pose);
+      else if (shown.has(item.Pose)) all = false;
+    }
+    return all;
   }
 
   /** Why slot programs did not compile, one line each; empty = none. */
@@ -453,8 +526,8 @@ export class Renderer3D {
     // slots that did not compile: the surfaces draw plain (DrawnUI for Rust)
     if (!v.Program) return SlotKey(slots) ? this.Use(skinned, cut, undefined, colored) : undefined;
     if (!v.U) {
-      // a slot program still compiling in the GPU process: its surfaces wait, as in DrawnUI for Rust (no frame waits)
-      if (v.Decls.length + SlotKey(slots).length > 0 && this.parallel && gl.getProgramParameter(v.Program, this.parallel.COMPLETION_STATUS_KHR) !== true) {
+      // a program still compiling in the GPU process: its surfaces wait, as in DrawnUI for Rust (no frame waits)
+      if (this.parallel && gl.getProgramParameter(v.Program, this.parallel.COMPLETION_STATUS_KHR) !== true) {
         this.Waiting = true;
         return undefined;
       }
@@ -789,12 +862,21 @@ export class Renderer3D {
     if (!surface || w <= 0 || h <= 0 || this.gl.isContextLost()) return undefined;
     const gl = this.gl;
     if (!this.ready) this.FinishProgram();
+    this.linker ??= new Linker(gl);
+    this.post ??= new PostPrograms(gl, this.linker, this.AngleD3d);
+    const shadows = style.Shadows?.Casters.length ? style.Shadows : undefined;
+    this.shadowCount = shadows ? Math.min(shadows.Casters.length, 2) : 0;
+    this.lightValues = style.Lights?.length ? LightValues(style.Lights, !!style.Environment) : undefined;
+    this.Waiting = false;
+    if (!this.Programs(target, items, count, style)) {
+      this.Waiting = true;
+      return target.Owner === this ? target.Image : undefined;
+    }
     this.Begin();
     this.EnsureTarget(target, w, h, style.Samples, surface);
     if (!target.Image) { this.End(surface); return undefined; }
     // bloom or depth of field: the scene goes into the half-float frame, the last pass into the control's texture
     const dof = !!style.DepthOfField;
-    this.post ??= new PostPrograms(gl);
     const ao = !!style.AmbientOcclusion;
     const shafts = !!style.LightShafts?.On;
     const motion = !!style.MotionBlur;
@@ -813,7 +895,7 @@ export class Renderer3D {
     gl.clearColor(0, 0, 0, 0);
     gl.clearDepth(1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    if (post?.Second) gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]);
+    if (post?.Second && !post.FromDepth) gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
     gl.frontFace(gl.CCW);
@@ -836,13 +918,10 @@ export class Renderer3D {
     gl.activeTexture(gl.TEXTURE0 + ENV_ROUGH_UNIT); gl.bindSampler(ENV_ROUGH_UNIT, null); gl.bindTexture(gl.TEXTURE_2D, env?.[1] ?? null);
     gl.activeTexture(gl.TEXTURE0);
     this.frame = { ViewProj: viewProj, Camera: viewProj, Eye: Eye(viewProj), Style: style, W: w, H: h, Target: target, Copied: false, Fb: fb!, Post: post, Pick: 0 };
-    const shadows = style.Shadows?.Casters.length ? style.Shadows : undefined;
-    this.shadowCount = shadows ? Math.min(shadows.Casters.length, 2) : 0;
     this.lightValues = style.Lights?.length ? LightValues(style.Lights, !!env) : undefined;
     if (shadows) this.ShadowMaps(target, shadows, items, count, fb!, w, h);
     this.frameSet.clear();
     this.current = undefined;
-    this.Waiting = false;
     this.envOn = !!env;
     // the mirror floor first: the scene mirrored across the floor (its turn flips the triangles' winding), faded, over
     // nothing; the camera above the floor sees it behind everything that stands on the floor (DrawnUI for Rust)
@@ -950,6 +1029,7 @@ export class Renderer3D {
       gl.cullFace(gl.BACK);
       this.pass = { Outline: false, Blend: false };
       this.Waiting = false;
+      this.mapping = true;
       for (let k = 0; k < n; k++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, t.ShadowFrames[k]);
         gl.viewport(0, 0, s.Map, s.Map);
@@ -959,6 +1039,7 @@ export class Renderer3D {
         this.frameSet.clear(); this.passSet.clear(); this.current = undefined;
         for (let o = 0; o < count; o++) if (items[o].Casts !== false) this.DrawItem(items[o], false, false);
       }
+      this.mapping = false;
       this.frame = main;
       // a program still compiling drew nothing into the maps: drawn again next frame
       if (this.Waiting) t.ShadowKey = -1;
@@ -991,8 +1072,7 @@ export class Renderer3D {
   private ScreenProgram(fsText: string, names: string[], what: string): { Program: WebGLProgram | null; U: Record<string, WebGLUniformLocation | null> } {
     const gl = this.gl;
     this.postVao ??= gl.createVertexArray()!;
-    const vs = this.Shader(gl.VERTEX_SHADER, PostVs), fs = this.Shader(gl.FRAGMENT_SHADER, fsText), p = gl.createProgram();
-    if (p && vs && fs) { gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p); }
+    const { Program: p, Fs: fs } = this.linker.Take(PostVs, fsText);
     const ok = !!p && gl.getProgramParameter(p, gl.LINK_STATUS);
     if (!ok) console.warn(`[SkiaModel3D] ${what} did not link: ${p ? gl.getProgramInfoLog(p) : ""} ${fs ? gl.getShaderInfoLog(fs) : ""}`);
     const U: Record<string, WebGLUniformLocation | null> = {};
@@ -1023,10 +1103,9 @@ export class Renderer3D {
   private EnvTextures(raw: EnvData): [WebGLTexture, WebGLTexture] | undefined {
     if (this.envs.has(raw.Id)) return this.envs.get(raw.Id) ?? undefined;
     const gl = this.gl;
-    this.post ??= new PostPrograms(gl);
     this.envPrefilter ??= this.ScreenProgram(EnvPrefilterFs, ["u_src", "u_rough", "u_samples", "u_texel", "u_last", "u_size", "u_y0"], "the environment prefilter");
     const pf = this.envPrefilter;
-    if (this.post.NoHalfFloat || !pf.Program) {
+    if (this.post!.NoHalfFloat || !pf.Program) {
       console.warn("[SkiaModel3D] this GPU cannot draw into half-float targets; the environment is off");
       this.envs.set(raw.Id, null);
       return undefined;
@@ -1125,8 +1204,7 @@ export class Renderer3D {
   /** A floor program (shadow floor, blobs): position at attribute 0, its uniforms' places. */
   private FloorProgram(vsText: string, fsText: string, names: string[]): { Program: WebGLProgram | null; Vao: WebGLVertexArrayObject; Vbo: WebGLBuffer; U: Record<string, WebGLUniformLocation | null> } {
     const gl = this.gl;
-    const vs = this.Shader(gl.VERTEX_SHADER, vsText), fs = this.Shader(gl.FRAGMENT_SHADER, fsText), p = gl.createProgram();
-    if (p && vs && fs) { gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p); }
+    const { Program: p, Fs: fs } = this.linker.Take(vsText, fsText);
     const ok = !!p && gl.getProgramParameter(p, gl.LINK_STATUS);
     if (!ok) console.warn(`[SkiaModel3D] a shadow floor did not link: ${p ? gl.getProgramInfoLog(p) : ""} ${fs ? gl.getShaderInfoLog(fs) : ""}`);
     const vao = gl.createVertexArray()!, vbo = gl.createBuffer()!;
@@ -1251,7 +1329,7 @@ export class Renderer3D {
   /** What opaque surfaces write into the second target: 1 the move since the frame before, 2 the depth, 3 both. */
   private SecondOut(): number {
     const p = this.frame.Post;
-    return !p?.Second ? 0 : p.Motion ? (p.Ba ? 3 : 1) : 2;
+    return !p?.Second || p.FromDepth ? 0 : p.Motion ? (p.Ba ? 3 : 1) : 2;
   }
 
   /** Where a node drawn with `model` was the frame before (the camera then, its matrix then; a new one: where it is now). */
