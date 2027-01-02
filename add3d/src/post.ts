@@ -33,7 +33,7 @@ export interface Post3D {
   Frame: WebGLFramebuffer; Color: WebGLTexture; Depth: WebGLRenderbuffer;
   /** The scene frame's second target: the move since the frame before (.rg) and / or the depth (1 - z, .ba after the move); null when nothing reads it. */
   Second: WebGLTexture | null;
-  /** The scene's depth buffer copied into a texture, from which Second is filled in its own frame; null = the surfaces write Second. */
+  /** The scene's depth buffer copied into a texture, from which Second is filled in its own frame; with motion blur the depth the surfaces' moves are drawn with there. Null = the surfaces write Second with their color. */
   FromDepth: { Frame: WebGLFramebuffer; Texture: WebGLTexture; Second: WebGLFramebuffer } | null;
   /** Velocity in .rg, the depth in .ba (both written). */
   Ba: boolean;
@@ -218,9 +218,9 @@ export class PostPrograms {
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, Depth);
     let Second: WebGLTexture | null = null, FromDepth: Post3D["FromDepth"] = null;
     // ANGLE builds a shader for its first target only: there the surfaces keep one, and the depth is read from the depth
-    // buffer after the scene. Motion blur needs the surfaces to write their move.
-    if (second && !motion && this.angle) {
-      const s = this.HalfLevel(w, h, true);
+    // buffer after the scene, or with motion blur drawn on its own with the surfaces' moves (Renderer3D.Moves).
+    if (second && this.angle) {
+      const s = this.HalfLevel(w, h, !ba);
       Second = s.Texture;
       const Texture = gl.createTexture()!, Frame = gl.createFramebuffer()!;
       gl.bindTexture(gl.TEXTURE_2D, Texture);
@@ -230,6 +230,10 @@ export class PostPrograms {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, Texture, 0);
       gl.drawBuffers([gl.NONE]);
       FromDepth = { Frame, Texture, Second: s.Frame };
+      if (motion) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, s.Frame);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, Texture, 0);
+      }
       gl.bindFramebuffer(gl.FRAMEBUFFER, scene.Frame);
     } else if (second) {
       const s = this.HalfLevel(w, h, !ba);
@@ -294,7 +298,7 @@ export class PostPrograms {
   /** Resolves the multisampled frame into the scene frame, one target at a time. */
   Resolve(p: Post3D): void {
     const gl = this.gl;
-    if (p.FromDepth) {
+    if (p.FromDepth && !p.Motion) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, p.Msaa ?? p.Frame);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, p.FromDepth.Frame);
       gl.blitFramebuffer(0, 0, p.W, p.H, 0, 0, p.W, p.H, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
@@ -330,7 +334,7 @@ export class PostPrograms {
     const bind = (unit: number, t: WebGLTexture | null) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); };
     // the depth is in .ba after the move when both are written
     const ba = p.Ba ? 1 : 0;
-    if (p.FromDepth) {
+    if (p.FromDepth && !p.Motion) {
       gl.useProgram(this.depth!.Program);
       into(p.FromDepth.Second, p.W, p.H);
       bind(0, p.FromDepth.Texture);

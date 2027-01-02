@@ -57,7 +57,7 @@ const WithInstancePan = (vs: string) => vs.replace("mat4 m = model * skin;", `#i
  * own variants (`DUI_SKINNED`, `DUI_CUT`), so the others never pay for them. No mirror floor here: its clip is compiled
  * out, as DrawnUi.Net does for scenes without one.
  */
-export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[], shadows = 0, lights = false, mirror = false, colored = false, depth = false): { Vs: string; Fs: string; Decls: Decl[] } {
+export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, sksl?: readonly (string | undefined)[], shadows = 0, lights = false, mirror = false, colored = false, depth = false, moves = false): { Vs: string; Fs: string; Decls: Decl[] } {
   // surfaces with vertex colors: the program for one surface at a time (the instanced one uses all 16 inputs; DrawnUI for Rust 7c872f9)
   const header = `#version 300 es\n${colored ? "" : "#define DUI_INSTANCING\n"}#define DUI_MAX_JOINTS ${maxJoints}\n#define DUI_MORPH\n`;
   const decls: Decl[] = [];
@@ -78,6 +78,9 @@ export function ProgramTexts(maxJoints: number, skinned: boolean, cut: boolean, 
   const fs = slots(mirror ? MainFs : MainFs.replace("if (u_mirror_fade.x > 0.0)", "if (false)"), [Slot.Color, Slot.Alpha, Slot.Normal, Slot.Glow], (cut ? "#define DUI_CUT\n" : "") + (lights ? "#define DUI_LIGHTS\n" : ""), library)
     // the shadow maps it reads, before the shadow code (DrawnUI for Rust slot_texts)
     .replace("#version 300 es\n", shadows > 0 ? `${header}#define DUI_SHADOWS ${shadows}\n` : header);
+  // the surfaces' moves alone, on ANGLE: cut surfaces keep their holes, the compiler drops what comes after (DrawnUi.Net MovesOf)
+  if (moves) return { Vs: vs, Fs: fs.replace("layout(location=0) out vec4 o_color;", "vec4 o_color;").replace("layout(location=1) out vec4 o_velocity;", "layout(location=0) out vec4 o_velocity;")
+    .replace("if (u_pick == 3) { o_color = vec4(0.0); return; }", "o_color = vec4(0.0); return;"), Decls: decls };
   // into a shadow map on ANGLE: no color declared (Renderer3D.AngleD3d; DrawnUI for Rust without_color)
   return { Vs: vs, Fs: depth ? fs.replace("layout(location=0) out vec4 o_color;", "vec4 o_color;").replace("layout(location=1) out vec4 o_velocity;", "vec4 o_velocity;") : fs, Decls: decls };
 }
@@ -396,11 +399,11 @@ export class Renderer3D {
 
   /** Starts compiling and linking one program variant without asking for its status (drawnui-cross 6bn). */
   private StartVariant(skinned: boolean, cut: boolean, slots?: readonly (string | undefined)[], colored = false): Program3D {
-    const depth = this.mapping && this.AngleD3d, shadows = depth ? 0 : this.shadowCount;
-    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${colored ? "C" : ""}${SlotKey(slots)}${shadows ? `#${shadows}` : ""}${this.lightValues ? "L" : ""}${this.mirroring ? "M" : ""}${depth ? "D" : ""}`;
+    const depth = this.mapping && this.AngleD3d, moves = this.moving, shadows = depth || moves ? 0 : this.shadowCount;
+    const key = `${skinned ? 1 : 0}${cut ? 1 : 0}${colored ? "C" : ""}${SlotKey(slots)}${shadows ? `#${shadows}` : ""}${this.lightValues ? "L" : ""}${this.mirroring ? "M" : ""}${depth ? "D" : ""}${moves ? "V" : ""}`;
     let v = this.programs.get(key);
     if (v) return v;
-    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots, shadows, !!this.lightValues, this.mirroring, colored, depth);
+    const gl = this.gl, texts = ProgramTexts(this.maxJoints, skinned, cut, slots, shadows, !!this.lightValues, this.mirroring, colored, depth, moves);
     v = { Vs: this.Shader(gl.VERTEX_SHADER, texts.Vs), Fs: this.Shader(gl.FRAGMENT_SHADER, texts.Fs), Program: gl.createProgram(), Decls: texts.Decls };
     if (v.Program && v.Vs && v.Fs) { gl.attachShader(v.Program, v.Vs); gl.attachShader(v.Program, v.Fs); gl.linkProgram(v.Program); }
     this.programs.set(key, v);
@@ -411,6 +414,9 @@ export class Renderer3D {
   private linker!: Linker;
   /** Drawing (or asking for the programs of) the shadow maps. */
   private mapping = false;
+  /** Motion blur on ANGLE: the surfaces write their color alone and their moves are drawn by themselves (Moves), being drawn now. */
+  private apart = false;
+  private moving = false;
   private angleD3d?: boolean;
   /** An object waits for its new look and is drawn in the one it had. */
   private late = false;
@@ -468,6 +474,11 @@ export class Renderer3D {
               this.mapping = true;
               ready = built(skinned && p.Skinned, cut, slots, colored) && ready;
               this.mapping = false;
+            }
+            if (this.apart && !scene.Materials[p.Material]?.Blend && !slots?.[Slot.Alpha]) {
+              this.moving = true;
+              ready = built(skinned && p.Skinned, cut, slots, colored) && ready;
+              this.moving = false;
             }
           }
         }
@@ -881,6 +892,7 @@ export class Renderer3D {
     this.shadowCount = shadows ? Math.min(shadows.Casters.length, 2) : 0;
     this.lightValues = style.Lights?.length ? LightValues(style.Lights, !!style.Environment) : undefined;
     this.Waiting = false;
+    this.apart = !!style.MotionBlur && !this.post.NoHalfFloat && this.AngleD3d;
     if (!this.Programs(target, items, count, style)) {
       this.Waiting = true;
       return target.Owner === this ? target.Image : undefined;
@@ -895,6 +907,7 @@ export class Renderer3D {
     const shafts = !!style.LightShafts?.On;
     const motion = !!style.MotionBlur;
     const post = target.Post = this.post.Ensure(target.Post, !!style.Bloom || dof || !!style.PostChain || ao || shafts || motion, dof, style.PostChain, ao, shafts, motion, w, h, target.Samples);
+    this.apart &&= !!post;
     const fb = post ? post.Msaa ?? post.Frame : target.MsaaFrame ?? target.Frame;
     // a new panorama's levels are drawn first: that pass sets its own frame, viewport and state
     const env = style.Environment ? this.EnvTextures(style.Environment.Data) : undefined;
@@ -937,6 +950,7 @@ export class Renderer3D {
     this.frameSet.clear();
     this.current = undefined;
     this.envOn = !!env;
+    if (this.apart) this.Moves(post!, items, count, style, viewProj, fb!);
     // the mirror floor first: the scene mirrored across the floor (its turn flips the triangles' winding), faded, over
     // nothing; the camera above the floor sees it behind everything that stands on the floor (DrawnUI for Rust)
     const mirrorVp = style.Mirror ? MirrorViewProj(style.Mirror, viewProj) : undefined;
@@ -993,6 +1007,38 @@ export class Renderer3D {
     }
     this.End(surface);
     return target.Image;
+  }
+
+  /** The second target by itself: the same surfaces at the same places, the nearest one's move and depth (DrawnUi.Net DrawMoves). */
+  private Moves(post: Post3D, items: RenderItem[], count: number, style: RenderStyle, viewProj: Mat4, fb: WebGLFramebuffer): void {
+    const gl = this.gl, main = this.frame;
+    this.moving = true;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, post.FromDepth!.Second);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const draw = (outlined: boolean) => {
+      for (let pass = outlined ? 0 : 1; pass < 2; pass++) {
+        this.pass = { Outline: pass === 0, Blend: false };
+        this.passSet.clear();
+        gl.cullFace(pass === 0 ? gl.FRONT : gl.BACK);
+        const target = pass === 0 ? style.OutlineTarget : undefined;
+        for (let o = 0; o < count; o++) if (!target || target[0] === o) this.DrawItem(items[o], pass === 0, false, target?.[1]);
+      }
+    };
+    const mirrored = style.Mirror ? MirrorViewProj(style.Mirror, viewProj) : undefined;
+    if (mirrored) {
+      this.frame = { ...main, ViewProj: mirrored, Eye: Eye(mirrored) };
+      this.mirroring = true;
+      gl.frontFace(gl.CW);
+      draw(false);
+      gl.frontFace(gl.CCW);
+      this.mirroring = false;
+      this.frame = main;
+      this.frameSet.clear(); this.current = undefined;
+    }
+    draw(style.Outline > 0);
+    this.moving = false;
+    this.frameSet.clear(); this.passSet.clear(); this.current = undefined;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   }
 
   private noShadow?: WebGLTexture;
@@ -1343,7 +1389,7 @@ export class Renderer3D {
   /** What opaque surfaces write into the second target: 1 the move since the frame before, 2 the depth, 3 both. */
   private SecondOut(): number {
     const p = this.frame.Post;
-    return !p?.Second || p.FromDepth ? 0 : p.Motion ? (p.Ba ? 3 : 1) : 2;
+    return !p?.Second || (p.FromDepth && !this.moving) ? 0 : p.Motion ? (p.Ba ? 3 : 1) : 2;
   }
 
   /** Where a node drawn with `model` was the frame before (the camera then, its matrix then; a new one: where it is now). */
