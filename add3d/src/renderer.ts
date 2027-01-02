@@ -235,6 +235,14 @@ void main() {
 const sceneIds = new WeakMap<object, number>();
 let lastSceneId = 0;
 const bits = new Uint32Array(1), floatBits = new Float32Array(bits.buffer);
+/**
+ * Shadow maps in 16-bit depth instead of 24: the browsers of iPhone and iPad, where the phones up to A16 compare a finer
+ * map without smoothing (small steps along shadow edges). 16 bits are smooth on all. An iPad asking for desktop sites
+ * says MacIntel, with touch points.
+ */
+const CoarseShadows = typeof navigator !== "undefined"
+  && (/iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+
 function ShadowKey(s: Shadows3D, items: RenderItem[], count: number): number {
   let h = 2166136261;
   const mix = (v: number) => { h = Math.imul(h ^ v, 16777619) >>> 0; };
@@ -1172,7 +1180,7 @@ export class Renderer3D {
   private DepthTexture(size = 1): WebGLTexture {
     const gl = this.gl, t = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, size, size, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, CoarseShadows ? gl.DEPTH_COMPONENT16 : gl.DEPTH_COMPONENT24, size, size, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
